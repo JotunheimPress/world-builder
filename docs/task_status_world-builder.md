@@ -15,6 +15,8 @@ with Rhapsode and The Spire VR runtime.
 | WB-003 | Document shared-LLM behavior and request queuing | ✓ |
 | WB-004 | Design asset pipeline and storage | ✓ |
 | WB-005 | Define authentication, multi-user, and network model | ✓ |
+| WB-007 | Create `world-builder` repository skeleton | ✓ |
+| WB-014 | Create `docs/task_status_world-builder.md` | ✓ |
 
 ## Open tasks
 
@@ -22,14 +24,12 @@ with Rhapsode and The Spire VR runtime.
 |---|---|---|---|---|
 | WB-002 | Design editor toolset for non-Godot users | P3 | WB-001 | — |
 | WB-006 | Document OpenSim reference findings | P3 | WB-001 | WB-002 |
-| WB-007 | Create `world-builder` repository skeleton | P1 | WB-DISC-001 | WB-008 |
 | WB-008 | Implement text-to-JSON prompt builder and GBNF grammar | P1 | WB-003, WB-004, WB-007 | WB-009 |
 | WB-009 | Implement FastAPI service and standalone SPA | P1 | WB-005, WB-008 | WB-010, WB-012 |
 | WB-010 | Implement host-side Godot builder and project template | P1 | WB-004, WB-009 | WB-011 |
 | WB-011 | Integrate Meshy.ai synchronous model generation | P2 | WB-004, WB-010 | — |
 | WB-012 | Register World Builder in `ai-stack/stack` | P2 | WB-009 | — |
 | WB-013 | Create `docs/world-builder-architecture.md` | P1 | WB-DISC-001 | — |
-| WB-014 | Create `docs/task_status_world-builder.md` | P1 | WB-DISC-001 | — |
 | WB-015 | Evaluate dedicated world-builder LLM | P5 | WB-009 | — |
 
 ## Task details
@@ -96,6 +96,7 @@ with Rhapsode and The Spire VR runtime.
 
 ### WB-007 — Create `world-builder` repository skeleton
 - **Priority:** P1
+- **Status:** Completed.
 - **Description:** Create the new repo with `README.md`, `CLAUDE.md`,
   `.gitignore`, `Containerfile`, `run-podman.sh`, `compose.yaml`, `main.py`,
   `run.py`, `models/`, `services/`, `templates/`, `static/`, and
