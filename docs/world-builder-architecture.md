@@ -1,6 +1,7 @@
 # world-builder — architecture overview
 
-**World Builder** (working nickname **Huge Tracks of Land / HTOL**) is a set of
+**World Builder** (final brand name TBD; the docs use `world-builder` as the
+placeholder repo and product name) is a set of
 tools for generating Godot 4 VR scenes from text prompts and for editing those
 scenes without requiring the user to work directly inside the Godot editor. The
 beta goal is a single, end-to-end proof of concept: a text prompt describing a
@@ -95,7 +96,19 @@ For the beta, the user-facing flow is:
 | Godot builder | Host-side Godot 4 script/CLI that consumes JSON and emits scene files | `godot_builder/` |
 | Project template | Minimal Godot project the builder opens before importing a scene | `templates/godot_project/` |
 | Container launcher | `run-podman.sh` and `Containerfile` for the API service | `Containerfile`, `run-podman.sh` |
-| Frontend SPA | Web UI for standalone scene generation and status | `templates/index.html`, `static/js/app.js`, `static/css/style.css` |
+| Frontend | Web UI for standalone scene generation and status | `templates/index.html`, `static/js/app.js`, `static/css/style.css` (pending WB-017) |
+
+> **Frontend framework decision pending (WB-017).** The rest of the umbrella has
+> moved off the no-build vanilla-JS SPA pattern: AI Ecosystem (`ai-stack/stack-ui`)
+> converted to **pytincture + wapyt** (Python-in-the-browser via Pyodide) on
+> 2026-10-26, and Iguana Studio followed on 2026-10-27. Before implementing
+> WB-009, decide whether World Builder adopts the `appcode/` + `service.py` +
+> `ui/` layout (closest analog: `ai-stack/stack-ui/`) or remains a deliberate
+> vanilla-JS exception. If adopting pytincture, two documented gotchas apply:
+> plain routes (`/api/health`, `/upload`, `/outputs/...`) must be mounted *in
+> front of* the pytincture app (it registers a catch-all route), and the browser
+> packager only follows name-style imports (`from ui.common import spawn`),
+> never module imports.
 
 ## 3. App registry / entry points
 
@@ -140,6 +153,15 @@ python run.py                # uvicorn dev launcher with autoreload
   container** for the beta.
 - For the beta, the LLM produces a **single JSON payload** describing a small
   scene (e.g., one room).
+- **Context budget discipline.** The shared backend now serves models that may
+  emit reasoning tags (e.g., GLM-4.5/4.6 Air with NoThink fallback). The prompt
+  builder should adopt the same budgeting used by Rhapsode/Companion:
+  reserve context for continuation rounds (`muninn.context.reply_reserve(…,
+  continue_rounds=3)` style) and fit the prompt to the context window before
+  generation, then guard with `muninn.text.strip_reasoning` before GBNF/JSON
+  parsing. On a 12 GB card the context window is tight enough that window-
+  fitting is a correctness requirement, not politeness — an oversized prompt
+  silently truncates the scene description off the front.
 - The output is constrained with a **GBNF grammar** so the result is valid JSON
   and only contains supported scene object types. This mirrors the approach
   already used by Rhapsode's narrative engine.
@@ -152,8 +174,14 @@ python run.py                # uvicorn dev launcher with autoreload
   - Request a custom Meshy model (with its own text prompt) when primitives are
     insufficient.
 - Because the same KoboldCPP instance serves both narrative and world-builder
-  requests, requests are serialized through a single queue. This is acceptable
-  for the beta; a dedicated world-builder LLM is a future optimization.
+  requests, requests are serialized through a single queue. On the development
+  host this is also a **VRAM constraint, not just a latency one**: a multi-room
+  scene generation monopolizes the queue and the visible VRAM that Rhapsode and
+  Companion need. Cap per-request `max_length` deliberately and keep beta scene
+  sizes small. A dedicated world-builder LLM is **physically impossible on a
+  single 12 GB card** (two models cannot be resident concurrently; per-request
+  model swapping would thrash both queue and VRAM) — see WB-015 for the reworked
+  evaluation framing.
 
 ### 4.2 Meshy.ai model generation
 
@@ -161,6 +189,11 @@ python run.py                # uvicorn dev launcher with autoreload
 - When a custom model is needed, the LLM also produces a text prompt for Meshy.
 - For the beta, Meshy is called **synchronously** during scene generation.
   Asynchronous job polling with status endpoints is future work.
+- **Meshy keeps the asset pipeline off the local GPU entirely.** This is a
+  feature on the 12 GB development host, not just a beta simplification: remote
+  3D asset generation costs zero local VRAM, while any local image-model path
+  (ComfyUI textures) competes with the loaded LLM for the same card. See §10
+  and §12.
 - Generated models are downloaded into the scene project's `assets/` folder.
   The Godot builder moves reusable models into `data/library/models/meshy/` and
   records them in `data/library/manifest.json`.
@@ -251,12 +284,34 @@ is human-readable (e.g., `"Tavern Common Room"`).
 4. Steps 3–10 from the standalone flow run.
 5. The resulting `.pack` is made available to The Spire VR runtime.
 
+> **Rhapsode's contract is richer than "sends a text prompt" (WB-016).** Since
+> the 2026-11-05 sync, Rhapsode tracks **scene presence** (who is in-scene,
+> exits, "nobody when the player is alone"), a **quest ledger** narrated into
+> the story, and **per-NPC state** (witnessed moments, per-NPC feelings,
+> relationship milestones, restated physical limits) in
+> `ai-story-maker/models/schema.py`, `ai-story-maker/services/scene.py`, and
+> `ai-story-maker/services/quests.py`. The bare prose handoff above should grow
+> a **Rhapsode → World Builder scene-description adapter** that maps that
+> structured state into WB scene JSON instead of relying on prompt text alone.
+> A side benefit on the 12 GB host: presence-aware scene descriptions mean
+> World Builder generates *only what is in-scene* — fewer objects per
+> generation, smaller JSON bursts, less queue/VRAM pressure.
+
 ## 6. Security model
 
 - **Single-user / no auth.** World Builder is a local creative tool like
   Rhapsode and Iguana Studio; it does not use accounts.
-- **Binds to all interfaces** on its chosen port so a VR headset on the same LAN
-  can reach it. It is intended for trusted local networks.
+- **Same-origin enforcement on writes.** Following the pytincture baseline now
+  used across the umbrella, mutating endpoints accept only `application/json`
+  requests from the same origin (validate `Origin` / `Sec-Fetch-Site`); a
+  cross-origin form cannot satisfy this. If the pytincture frontend is adopted
+  (WB-017), its framework provides this guarantee for BFF writes automatically.
+- **LAN-aware Host check instead of blanket trust.** World Builder still binds
+  to all interfaces on its chosen port so a VR headset on the same LAN can
+  reach it, but it should adopt the iguana_studio pattern (commit `1eb1f3b`):
+  a Host check that admits the machine's own hostnames/LAN names and rejects
+  unrecognized `Host` headers, rather than accepting anything that arrives.
+  It is intended for trusted local networks.
 - **Meshy API key protection.** The key is stored in a settings file with 0600
   permissions and read from `MESHY_SETTINGS`. A production distribution model
   for the key is still TBD.
@@ -283,8 +338,16 @@ is human-readable (e.g., `"Tavern Common Room"`).
 
 - **Beta first.** Prove the prompt → JSON → Godot scene path before optimizing
   latency, streaming, or VRAM handoff.
+- **One 12 GB card serves everything.** KoboldCPP, ComfyUI, and any GPU work
+  share a single 12 GB card in development. Every design decision that touches
+  the GPU must account for contention; anything that cannot fit alongside a
+  loaded LLM is out of scope for dev (see §10 and §12).
 - **Grammar-constrained JSON.** Use GBNF to keep the LLM output valid and
   bounded, matching Rhapsode's narrative-engine approach.
+- **Strip reasoning before parsing.** Run output through a
+  `muninn.text.strip_reasoning`-style guard before GBNF/JSON parsing; the
+  shared backend may serve models that emit reasoning tags despite NoThink
+  selection.
 - **Primitive-first geometry.** Prefer Godot primitives; only call Meshy when
   the LLM decides primitives are insufficient.
 - **Synchronous external calls in beta.** Meshy is called synchronously for
@@ -315,29 +378,54 @@ is human-readable (e.g., `"Tavern Common Room"`).
 
 ## 10. Resource budget / gotchas
 
-- Target hardware is a 12 GB NVIDIA GPU with roughly 9 GB of usable VRAM for
-  LLMs.
-- World Builder shares the same KoboldCPP backend as Rhapsode and Companion, so
-  requests are serialized through a single queue.
+- **Development target is a single 12 GB NVIDIA GPU** with roughly 9 GB of
+  usable VRAM for LLMs. This is the *only* verified host profile: every claim
+  in this doc is "verified on 12 GB." (Umbrella host-profile work such as
+  ai-stack's `stack route` / HALO_PLAN describes deployment appliances that do
+  not exist in the development environment; World Builder's code should read
+  GPU/back-end configuration from the environment rather than hardcode 12 GB,
+  so the same checkout runs correctly if a larger host ever appears — but no
+  beta assumption may depend on one.)
+- **World Builder is a burst consumer on a shared card.** It shares the same
+  KoboldCPP backend as Rhapsode and Companion, so requests are serialized
+  through a single queue — and on 12 GB that queue is a *VRAM* constraint, not
+  just a latency one: a multi-room scene monopolizes visible VRAM the other
+  frontends need. Cap per-request `max_length`; keep beta scenes small.
 - Beta turnaround time may be slow; optimization is explicitly out of scope for
   the first proof of concept.
-- Meshy.ai is a remote paid API; synchronous calls add network latency and cost.
+- Meshy.ai is a remote paid API; synchronous calls add network latency and
+  cost. On the plus side it costs **zero local VRAM** — keep 3D asset
+  generation remote for as long as possible.
 - Godot 4 scene files can reference external resources by relative path; moving
   output files after generation may break those references.
-- ComfyUI may eventually be needed for textures; VRAM contention with KoboldCPP
-  will need to be managed.
+- **Texture generation rules (if/when ComfyUI is used, see §12):**
+  - Only SD 1.5-class checkpoints are known to coexist with a loaded LLM on
+    12 GB; SDXL alongside a loaded LLM OOMs, and WAN-scale video needs the
+    card exclusively.
+  - Smaller-step-count turbo models (e.g., Iguana Studio's Z-Image Turbo) are
+    plausible quality upgrades but are **untested on 12 GB alongside a loaded
+    LLM** — step count does not guarantee smaller VRAM residency.
+  - ComfyUI holds VRAM after a job: every texture run must be followed by
+    `POST /free` (`unload_models: true, free_memory: true`) before scene
+    generation resumes, or the next KoboldCPP request OOMs.
+  - FLUX.2/WAN-class generation is out of scope on 12 GB; it belongs to larger
+    deployment hosts only.
+  - A legitimate alternative is to defer textures entirely for beta: Meshy
+    already covers 3D assets off-GPU.
 
 ## 11. Brittle seams
 
 | Seam | Location | Why it exists | Mitigation |
 |---|---|---|---|
-| Shared KoboldCPP queue | `services/kobold.py` / `ai-stack/koboldcpp` | World Builder reuses the same model/backend as Rhapsode | Document request queuing; consider dedicated LLM later |
-| Synchronous Meshy calls | `services/meshy.py` | Chosen for beta simplicity | Add async job polling and status endpoints later |
+| Shared KoboldCPP queue | `services/kobold.py` / `ai-stack/koboldcpp` | World Builder reuses the same model/backend as Rhapsode | Document request queuing; on 12 GB a dedicated LLM is impossible — manage via request caps and scene-size limits (WB-015) |
+| Shared 12 GB VRAM | KoboldCPP ↔ ComfyUI ↔ builder | One card serves text, image, and future texture work | `/free` after every ComfyUI job; SD 1.5-class models only while an LLM is loaded |
+| Synchronous Meshy calls | `services/meshy.py` | Chosen for beta simplicity; also keeps asset generation off the local GPU | Add async job polling and status endpoints later |
 | Meshy API key distribution | `MESHY_SETTINGS` file | No production distribution model yet | Restrict file permissions; design production key model later |
 | Host-side Godot builder | `godot_builder/` | Avoids containerizing Godot before workflow is proven | Document host Godot 4.4 dependency; plan container path later |
 | JSON → Godot mapping | prompt grammar + builder | Godot node names and JSON field names must stay in sync | Version the JSON schema and test round-trips |
 | Output path references | `.tscn` / `.pack` | Godot resources reference paths | Keep generated assets and scenes in stable relative locations |
 | Asset manifest vs database | `data/library/manifest.json` | Simple JSON index for beta | Migrate to a real database if the library grows large |
+| Reasoning-tag leakage | KoboldCPP → GBNF parser | Shared backend may serve reasoning models (GLM-4.5/4.6 Air) | Strip reasoning tags before JSON parsing (`muninn.text.strip_reasoning`) |
 
 ## 12. Extension points
 
@@ -350,8 +438,8 @@ is human-readable (e.g., `"Tavern Common Room"`).
 | Containerized Godot builder | Add `Containerfile` and orchestration in `run-podman.sh` |
 | Editor toolset | Add frontend panels and Godot PACK re-import |
 | VR runtime integration | Define `.pack` consumption contract with The Spire |
-| Procedural textures | Integrate ComfyUI or another image backend |
-| Dedicated world-builder LLM | Add a new KoboldCPP app registration and model swap logic |
+| Procedural textures | Integrate ComfyUI or another image backend — SD 1.5-class only while an LLM is loaded on 12 GB, mandatory `POST /free` after each job; FLUX.2/WAN-class is out of scope in dev |
+| Dedicated world-builder LLM | Not feasible on a single 12 GB card (no concurrent model residency); re-evaluate only as a smaller/quantized scene-specialized GGUF in the *same* slot, or on a larger deployment host (WB-015) |
 | Multi-scene story projects | Extend project template to hold multiple `.tscn` files |
 
 ## 13. Related docs
@@ -370,5 +458,10 @@ is human-readable (e.g., `"Tavern Common Room"`).
 | App registry | `ai-stack/stack` |
 | KoboldCPP backend | `ai-stack/koboldcpp/Containerfile`, `ai-stack/koboldcpp/start.sh` |
 | Narrative engine JSON/grammar patterns | `ai-story-maker/rhapsode/grammar.py`, `ai-story-maker/rhapsode/models.py` |
+| Rhapsode scene-state contract (WB-016 adapter) | `ai-story-maker/models/schema.py`, `ai-story-maker/services/scene.py`, `ai-story-maker/services/quests.py` |
+| Kobold client context budgeting / reasoning strip | `ai-story-maker/services/kobold.py`, `companion/services/kobold.py` (muninn utilities: `reply_reserve`, `strip_reasoning`) |
+| Eval harness pattern | `ai-story-maker/eval/story_memory/run.py`, `companion/eval/companion_memory/run.py` |
 | Container patterns | `companion/Containerfile`, `companion/run-podman.sh` |
-| Frontend SPA patterns | `companion/templates/index.html`, `companion/static/js/app.js` |
+| Frontend SPA patterns (legacy) | `companion/templates/index.html`, `companion/static/js/app.js` |
+| pytincture + wapyt patterns (if adopted per WB-017) | `ai-stack/stack-ui/appcode/`, `ai-stack/stack-ui/service.py`, `ai-stack/stack-ui/CLAUDE.md` |
+| ComfyUI free/unload endpoint | `ai-stack/comfyui/`, `iguana_studio/comfyui-auto/client.py` |

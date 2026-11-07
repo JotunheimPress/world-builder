@@ -1,5 +1,22 @@
 # WORLD-BUILDER task status
 
+> **Updated 2026-11-05** after the submodule sync (ai-stack, ai-story-maker,
+> companion, iguana_studio, pantheon). Changes: WB-015 reworked (dedicated LLM
+> is impossible on the 12 GB dev host), WB-008 acceptance extended (context
+> budgeting + reasoning strip), and new tasks WB-016 (Rhapsode scene adapter),
+> WB-017 (frontend framework decision), WB-018 (scene-JSON eval harness).
+>
+> **Updated 2026-11-07** planning session. Changes: WB-017 **decided** —
+> World Builder converts to pytincture + wapyt; remaining work is library
+> review and a conversion plan. WB-016 reframed around a canonical internal
+> `SceneDescription` schema with three input adapters (standalone prompt,
+> Rhapsode, scene-edit instruction) — standalone use is a first-class path,
+> Rhapsode is one adapter among several. New task WB-019 (LLM-driven scene
+> modification with patch/delta grammar). WB-013 marked completed. WB-007's
+> ai-story-maker SPA copy-list annotated as superseded by the WB-017 decision.
+> The universal installer is now tracked separately in
+> `docs/task_status_installer.md` + `docs/installer-architecture.md`.
+
 ## Scope
 
 Tasks specific to the `world-builder` repository: text-to-scene generation,
@@ -16,6 +33,7 @@ with Rhapsode and The Spire VR runtime.
 | WB-004 | Design asset pipeline and storage | ✓ |
 | WB-005 | Define authentication, multi-user, and network model | ✓ |
 | WB-007 | Create `world-builder` repository skeleton | ✓ |
+| WB-013 | Create `docs/world-builder-architecture.md` | ✓ |
 | WB-014 | Create `docs/task_status_world-builder.md` | ✓ |
 
 ## Open tasks
@@ -24,13 +42,16 @@ with Rhapsode and The Spire VR runtime.
 |---|---|---|---|---|
 | WB-002 | Design editor toolset for non-Godot users | P3 | WB-001 | — |
 | WB-006 | Document OpenSim reference findings | P3 | WB-001 | WB-002 |
-| WB-008 | Implement text-to-JSON prompt builder and GBNF grammar | P1 | WB-003, WB-004, WB-007 | WB-009 |
-| WB-009 | Implement FastAPI service and standalone SPA | P1 | WB-005, WB-008 | WB-010, WB-012 |
+| WB-008 | Implement text-to-JSON prompt builder and GBNF grammar | P1 | WB-003, WB-004, WB-007, WB-016 | WB-009, WB-018, WB-019 |
+| WB-009 | Implement FastAPI service and pytincture + wapyt front-end | P1 | WB-005, WB-008, WB-017 | WB-010, WB-012 |
 | WB-010 | Implement host-side Godot builder and project template | P1 | WB-004, WB-009 | WB-011 |
 | WB-011 | Integrate Meshy.ai synchronous model generation | P2 | WB-004, WB-010 | — |
 | WB-012 | Register World Builder in `ai-stack/stack` | P2 | WB-009 | — |
-| WB-013 | Create `docs/world-builder-architecture.md` | P1 | WB-DISC-001 | — |
-| WB-015 | Evaluate dedicated world-builder LLM | P5 | WB-009 | — |
+| WB-015 | Evaluate dedicated world-builder LLM | P5 | WB-009, WB-018 | — |
+| WB-016 | Define canonical `SceneDescription` schema + Rhapsode adapter | P2 | WB-003 | WB-008, WB-019 |
+| WB-017 | Adopt pytincture + wapyt frontend (library review + conversion plan) | P1 | WB-005 | WB-009 |
+| WB-018 | Create scene-JSON eval harness | P2 | WB-008 | WB-015 |
+| WB-019 | Design LLM-driven scene modification (edit-instruction → patch/delta) | P2 | WB-008, WB-016 | WB-009 |
 
 ## Task details
 
@@ -78,6 +99,10 @@ with Rhapsode and The Spire VR runtime.
 ### WB-005 — Define authentication, multi-user, and network model
 - **Priority:** P2
 - **Status:** Completed — decisions captured in `docs/world-builder-architecture.md` §6.
+  *(Note 2026-11-05: §6 was extended after the sync — mutating endpoints must
+  enforce same-origin JSON writes (pytincture baseline), and the all-interfaces
+  bind should gain the iguana_studio-style LAN-aware Host check rather than
+  blanket trust.)*
 - **Description:** Decide whether World Builder is single-user/no-auth like
   Rhapsode and Iguana Studio, or multi-user like Companion, and whether it
   binds to all interfaces or loopback only. Decide how the Meshy API key is
@@ -107,6 +132,10 @@ with Rhapsode and The Spire VR runtime.
 - **Bootstrap approach:** The umbrella intentionally repeats proven patterns.
   Copy the following files from `ai-story-maker` as the starting skeleton,
   then strip or adapt the Rhapsode-specific pieces:
+  *(Note 2026-11-07: the SPA-related copies below are **superseded** by the
+  WB-017 decision — the `templates/` + `static/` SPA skeleton will be replaced
+  by a pytincture + wapyt `appcode/` + `service.py` front-end. The container,
+  launcher, and requirements copies remain valid starting points.)*
   - `ai-story-maker/main.py` — FastAPI app + Jinja2 shell + `StaticFiles` +
     lifespan handler. Keep health checks; remove story/RPG routes.
   - `ai-story-maker/run.py` — uvicorn dev launcher with hot reload.
@@ -138,20 +167,33 @@ with Rhapsode and The Spire VR runtime.
 - **Description:** Build the KoboldCPP prompt and GBNF grammar that emits a valid
   JSON scene description from a text prompt. Define Pydantic models for rooms,
   objects, lights, player spawn, navigation, and collision.
-- **Cross-references:** Depends on WB-003, WB-004, WB-007. Blocks WB-009.
+- **Cross-references:** Depends on WB-003, WB-004, WB-007. Blocks WB-009,
+  WB-018.
 - **Acceptance:** A sample prompt can be sent to KoboldCPP and produce valid
   scene JSON.
+- **Context budget requirements (added 2026-11-05):** fit the prompt to the
+  context window before generation, reserving room for continuation rounds
+  (`muninn.context.reply_reserve(…, continue_rounds=3)` pattern), and strip
+  reasoning tags (`muninn.text.strip_reasoning` pattern) before GBNF/JSON
+  parsing. On the 12 GB host the context window is tight; window-fitting is a
+  correctness requirement.
 - **Bootstrap approach:** Reuse the existing KoboldCPP native-client pattern
   from `ai-story-maker/rhapsode/llm.py` (grammar + seed + generation recording)
   and the GBNF construction patterns from
   `ai-story-maker/rhapsode/grammar.py`. Adapt Pydantic model conventions from
   `ai-story-maker/rhapsode/models.py` for scene/room/object/lighting schemas.
 
-### WB-009 — Implement FastAPI service and standalone SPA
+### WB-009 — Implement FastAPI service and pytincture + wapyt front-end
 - **Priority:** P1
-- **Description:** Build the FastAPI app with `/api/scenes` and health endpoints,
-  plus a vanilla-JS SPA for submitting prompts and viewing status.
-- **Cross-references:** Depends on WB-005, WB-008. Blocks WB-010, WB-012.
+- **Description:** Build the FastAPI service with `/api/scenes` and health
+  endpoints, plus a pytincture + wapyt web front-end (per the WB-017 decision)
+  for submitting prompts, viewing generation status, browsing the asset
+  library, and issuing scene-edit instructions (WB-019). The legacy
+  `templates/index.html` + `static/js/app.js` SPA skeleton is replaced.
+  Mount plain routes (`/api/health`, `/outputs/...`) *in front of* the
+  pytincture catch-all, and use name-style imports only
+  (`from ui.common import spawn`) for the browser packager.
+- **Cross-references:** Depends on WB-005, WB-008, WB-017. Blocks WB-010, WB-012.
 - **Acceptance:** The web UI can submit a prompt and receive a scene ID.
 
 ### WB-010 — Implement host-side Godot builder and project template
@@ -197,9 +239,103 @@ with Rhapsode and The Spire VR runtime.
 
 ### WB-015 — Evaluate dedicated world-builder LLM
 - **Priority:** P5
-- **Description:** After the beta is working, evaluate whether scene-generation
-  throughput or quality would benefit from a dedicated KoboldCPP instance with
-  a model specialized for structured JSON/scene output.
-- **Cross-references:** Depends on WB-009.
+- **Description (reworked 2026-11-05):** The original framing (a dedicated
+  KoboldCPP instance for scene generation) is **physically impossible on the
+  12 GB development host** — two models cannot be resident concurrently, and
+  swapping the shared model per request would thrash both the queue and VRAM.
+  After the beta is working and WB-018 has produced eval data, evaluate only:
+  (a) whether a smaller/quantized scene-specialized GGUF in the *same* backend
+  slot improves fit-band results, or (b) defer the dedicated-LLM question to a
+  larger deployment host. Every outcome must state "verified on 12 GB" and
+  avoid Halo-style host assumptions.
+- **Cross-references:** Depends on WB-009, WB-018.
 - **Acceptance:** A decision note exists recommending whether to keep the
-  shared LLM or add a dedicated backend.
+  shared LLM, swap in a specialized model, or defer — with the 12 GB constraint
+  stated explicitly.
+
+### WB-016 — Define canonical `SceneDescription` schema + Rhapsode adapter
+- **Priority:** P2
+- **Description (reframed 2026-11-07):** World Builder is a **standalone
+  toolset first** — Rhapsode is one input source among several, not the only
+  one. Define an internal canonical scene schema (`models/schema.py`) that is
+  a **superset** of Rhapsode's scene state, with three input adapters
+  producing it:
+  1. **Standalone prompt** — the user types a scene description into the
+     front-end; it goes to the ai-stack LLM with the GBNF grammar (the
+     primary beta path).
+  2. **Rhapsode adapter** — maps Rhapsode's structured scene state (scene
+     presence: who is in-scene, exits, player-alone; quest ledger; per-NPC
+     witnessed moments, feelings, relationship milestones in
+     `ai-story-maker/models/schema.py`, `services/scene.py`,
+     `services/quests.py` — see the 2026-11-05 sync) into the canonical
+     schema. Uses the same data structures so integration stays trivial.
+  3. **Scene-edit instruction** — the edit-instruction path defined by
+     WB-019.
+  The canonical schema is the foundation for the 3D editor view and the
+  edit round-trip regardless of which editor technology wins (WB-002).
+  Presence-aware descriptions also reduce VRAM/queue pressure on 12 GB by
+  generating only what is in-scene.
+- **Cross-references:** Depends on WB-003. Blocks WB-008, WB-019.
+- **Acceptance:** The canonical `SceneDescription` Pydantic schema is
+  documented and a design note defines the Rhapsode adapter's input mapping
+  (Rhapsode schema → canonical schema) and where it lives
+  (`services/rhapsode_adapter.py`).
+
+### WB-017 — Adopt pytincture + wapyt frontend (library review + conversion plan)
+- **Priority:** P1
+- **Status:** **Decided 2026-11-07** — World Builder converts to
+  pytincture + wapyt (Python-in-the-browser via Pyodide), following the
+  umbrella pattern set by `ai-stack/stack-ui` (2026-10-26) and Iguana Studio
+  (2026-10-27).
+- **Remaining work:**
+  1. Fetch both libraries locally for review. `pytincture==1.0.0` is on PyPI;
+     **wapyt is not on PyPI** — it is a wheel built in the `stack-ui`
+     Containerfile, so locate its source via that Containerfile (and the
+     Pytinc sibling repos referenced in `ai-stack/stack-ui/CLAUDE.md`).
+  2. Review and produce a patterns/traps note covering: how `create_app`
+     composes, how plain routes coexist with the pytincture catch-all
+     (mount order), how the browser packager resolves imports (name-style
+     imports only), BFF same-origin write enforcement, and the wapyt widget
+     vocabulary.
+  3. Produce the conversion plan for the existing `templates/` + `static/`
+     skeleton → `appcode/` + `service.py` + `ui/` layout (closest analog:
+     `ai-stack/stack-ui/`).
+- **Cross-references:** Depends on WB-005. Blocks WB-009.
+- **Acceptance:** The libraries are vendored/available locally, the
+  patterns/traps note exists, and the conversion plan names every file the
+  WB-009 implementation will create.
+
+### WB-018 — Create scene-JSON eval harness
+- **Priority:** P2
+- **Description:** Add `eval/scene_json/` with fixture prompts (empty room,
+  multi-room, NPC-heavy, Meshy-trigger, pathological) measuring grammar-parse
+  success and schema validity, mirroring `ai-story-maker/eval/story_memory/run.py`
+  and `companion/eval/companion_memory/run.py`. Also catches VRAM-induced
+  context truncation failures on the 12 GB host.
+- **Cross-references:** Depends on WB-008. Blocks WB-015.
+- **Acceptance:** `eval/scene_json/run.py` produces a pass-rate report over the
+  fixtures.
+
+### WB-019 — Design LLM-driven scene modification (edit-instruction → patch/delta)
+- **Priority:** P2
+- **Added:** 2026-11-07 planning session.
+- **Description:** Support iterative scene editing through natural language:
+  the user sends an instruction such as *"The room isn't large enough. Please
+  expand it by 2 meters in all directions, even up."* against an existing
+  generated scene. Design the round-trip:
+  1. The current canonical `SceneDescription` JSON (WB-016) is fed back as LLM
+     context alongside the edit instruction.
+  2. The model returns a **patch/delta** (changed/added/removed nodes only)
+     rather than a full regeneration — cheaper on the tight 12 GB context
+     window and preserves already-downloaded Meshy assets.
+  3. The GBNF grammar design must cover both **full regeneration** (initial
+     generation path, WB-008) and **patch application** (this task) — decide
+     whether patches are a separate grammar or a mode of one grammar, and how
+     patch validity is validated (schema diff checks, referential integrity of
+     node IDs).
+  The front-end (WB-009) exposes this as an edit-instruction box on the scene
+  view; the same mechanism serves the future 3D editor panel (WB-002).
+- **Cross-references:** Depends on WB-008, WB-016. Blocks WB-009.
+- **Acceptance:** A design note defines the patch/delta JSON shape, the
+  grammar strategy (separate vs. mode), the validation rules for applying a
+  patch, and an example prompt→patch→updated-scene round-trip.
