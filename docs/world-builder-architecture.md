@@ -47,7 +47,7 @@ World Builder sits alongside the existing Narrative Engine repos:
 │           ▼                                                                  │
 │  ┌─────────────────────┐   ┌─────────────────────┐   ┌─────────────────┐    │
 │  │  KoboldCPP backend  │   │  World Builder      │   │  Rhapsode       │    │
-│  │  (shared narrative  │◄──┤  API/container      │◄──┤  ai-story-maker │    │
+│  │  (shared narrative  │◄──┤  API/container      │◄──┤ narrative_engine│    │
 │  │   + world LLM)      │   │  :7865 (TBD)        │   │                 │    │
 │  │       :5001         │   │                     │   │                 │    │
 │  └─────────────────────┘   └──────────┬──────────┘   └─────────────────┘    │
