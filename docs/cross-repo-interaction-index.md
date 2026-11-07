@@ -202,7 +202,7 @@ The umbrella currently contains:
 | Concern | Repo | File | What it demonstrates |
 |---|---|---|---|
 | Canonical app list | ai-stack | `stack` (top `reg()` table) | How frontends/backends are registered |
-| Start/stop verbs | ai-stack | `stack` | `stack up`, `stack story`, `stack on/off` |
+| Start/stop verbs | ai-stack | `stack` | `stack up`, `stack ai-story-maker`, `stack on/off` |
 | Boot switch | ai-stack | `stack`, `ai-stack-backends.service` | User systemd on/off |
 | Health checks | ai-stack | `stack`, backend `Containerfile`s | How status is determined |
 | Allowlisted dashboard verbs | ai-stack | `stack-ui/services/stackctl.py` | What the UI can run |
