@@ -20,15 +20,13 @@ World Builder sits alongside the existing Narrative Engine repos:
 - `ai-stack` — World Builder is registered as an app in the `stack` registry and
   reuses the existing `ai-net` Podman network and `stack` start/stop/install
   orchestration.
-- `ai-story-maker` / Rhapsode — Rhapsode generates scene descriptions and feeds
+- `narrative_engine` / Rhapsode — Rhapsode generates scene descriptions and feeds
   them to World Builder via shared session files or JSON payloads. This is the
   primary runtime integration path for The Spire.
-- `companion` — shares the same KoboldCPP backend and multi-repo orchestration
+- `npc_maker` — shares the same KoboldCPP backend and multi-repo orchestration
   patterns; no direct data flow is planned for the beta.
 - `iguana_studio` — shares ComfyUI/texture-generation patterns; direct
   integration is future work.
-- `pantheon` — the public installer will eventually deliver World Builder as
-  part of the complete player-facing stack.
 - `The Spire VR runtime` — not part of this repo yet. The runtime will consume
   World Builder's `.pack` output. The exact `jp-parent`-level integration
   (streaming vs. file import, local LAN API vs. shared disk) is still TBD.
@@ -289,8 +287,8 @@ is human-readable (e.g., `"Tavern Common Room"`).
 > exits, "nobody when the player is alone"), a **quest ledger** narrated into
 > the story, and **per-NPC state** (witnessed moments, per-NPC feelings,
 > relationship milestones, restated physical limits) in
-> `ai-story-maker/models/schema.py`, `ai-story-maker/services/scene.py`, and
-> `ai-story-maker/services/quests.py`. The bare prose handoff above should grow
+> `narrative_engine/models/schema.py`, `narrative_engine/services/scene.py`, and
+> `narrative_engine/services/quests.py`. The bare prose handoff above should grow
 > a **Rhapsode → World Builder scene-description adapter** that maps that
 > structured state into WB scene JSON instead of relying on prompt text alone.
 > A side benefit on the 12 GB host: presence-aware scene descriptions mean
@@ -412,6 +410,13 @@ is human-readable (e.g., `"Tavern Common Room"`).
     deployment hosts only.
   - A legitimate alternative is to defer textures entirely for beta: Meshy
     already covers 3D assets off-GPU.
+- **The card is deliberately emptied sometimes (WB-020).** The user manually
+  arbitrates the shared GPU between AI work and desktop GPU loads (games,
+  Blender) via the `stack` CLI (`./stack stop koboldcpp` / `./stack down all`
+  before, `./stack up` after). Start-at-boot/linger is declined by design, so
+  World Builder must treat "backend unreachable" as a normal, first-class
+  state: clear offline messaging, resumable failures, and **no code path that
+  ever starts or restarts a backend** — arbitration belongs to the user.
 
 ## 11. Brittle seams
 
@@ -446,7 +451,7 @@ is human-readable (e.g., `"Tavern Common Room"`).
 
 - `docs/stack-architecture.md` — umbrella-level map
 - `docs/ai-stack_architecture.md` — orchestration layer and app registry
-- `docs/ai-story-maker_architecture.md` — Rhapsode and narrative engine
+- `docs/narrative_engine_architecture.md` — Rhapsode and narrative engine
 - `docs/cross-repo-patterns.md` — reusable stack patterns
 - `docs/cross-repo-interaction-index.md` — cross-repo file index
 - `docs/task_status_world-builder.md` — implementation task tracking
@@ -457,11 +462,11 @@ is human-readable (e.g., `"Tavern Common Room"`).
 |---|---|
 | App registry | `ai-stack/stack` |
 | KoboldCPP backend | `ai-stack/koboldcpp/Containerfile`, `ai-stack/koboldcpp/start.sh` |
-| Narrative engine JSON/grammar patterns | `ai-story-maker/rhapsode/grammar.py`, `ai-story-maker/rhapsode/models.py` |
-| Rhapsode scene-state contract (WB-016 adapter) | `ai-story-maker/models/schema.py`, `ai-story-maker/services/scene.py`, `ai-story-maker/services/quests.py` |
-| Kobold client context budgeting / reasoning strip | `ai-story-maker/services/kobold.py`, `companion/services/kobold.py` (muninn utilities: `reply_reserve`, `strip_reasoning`) |
-| Eval harness pattern | `ai-story-maker/eval/story_memory/run.py`, `companion/eval/companion_memory/run.py` |
-| Container patterns | `companion/Containerfile`, `companion/run-podman.sh` |
-| Frontend SPA patterns (legacy) | `companion/templates/index.html`, `companion/static/js/app.js` |
+| Narrative engine JSON/grammar patterns | `narrative_engine/rhapsode/grammar.py`, `narrative_engine/rhapsode/models.py` |
+| Rhapsode scene-state contract (WB-016 adapter) | `narrative_engine/models/schema.py`, `narrative_engine/services/scene.py`, `narrative_engine/services/quests.py` |
+| Kobold client context budgeting / reasoning strip | `narrative_engine/services/kobold.py`, `npc_maker/services/kobold.py` (muninn utilities: `reply_reserve`, `strip_reasoning`) |
+| Eval harness pattern | `narrative_engine/eval/story_memory/run.py`, `npc_maker/eval/companion_memory/run.py` |
+| Container patterns | `npc_maker/Containerfile`, `npc_maker/run-podman.sh` |
+| Frontend SPA patterns (legacy) | `npc_maker/templates/index.html`, `npc_maker/static/js/app.js` |
 | pytincture + wapyt patterns (if adopted per WB-017) | `ai-stack/stack-ui/appcode/`, `ai-stack/stack-ui/service.py`, `ai-stack/stack-ui/CLAUDE.md` |
 | ComfyUI free/unload endpoint | `ai-stack/comfyui/`, `iguana_studio/comfyui-auto/client.py` |
