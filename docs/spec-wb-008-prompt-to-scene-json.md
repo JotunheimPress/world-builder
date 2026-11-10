@@ -1,7 +1,7 @@
 # WB-008 Spec — Prompt-to-Scene-JSON Pipeline
 
-> **Status:** draft for review (design → scope/spec stage; no implementation
-> until this spec is approved)
+> **Status:** **approved 2026-11-10** (§11 decisions closed) — implementation
+> may proceed. L-1's transport choice is verified on first live test.
 > **Design source:** `docs/world-builder-architecture.md` §4.1 (umbrella) —
 > this spec turns that design into numbered, testable requirements.
 > **Task:** WB-008 in `docs/task_status_world-builder.md`
@@ -102,7 +102,7 @@ to reinterpret).
 
 ## 5. Context budget (`services/budget.py`)
 
-- **D-1 (decision, needs approval)** — **Vendor a minimal local budget
+- **D-1 (decided 2026-11-10, approved)** — **Vendor a minimal local budget
   implementation rather than importing muninn.** Muninn is a sibling-repo
   dependency available only through container build contexts
   (`../muninn`), not importable from a jp-parent checkout or the
@@ -214,12 +214,13 @@ WB-018 harness formalization, WB-016 superset + adapters (#37), WB-019
 edit-patch grammar (#40), frontend integration (WB-009), Meshy execution
 (WB-011 — the schema carries `meshy_prompt` but nothing calls Meshy yet).
 
-## 11. Open questions for review
+## 11. Decisions (review closed 2026-11-10)
 
-1. **D-1 approval** — vendored budget/strip helpers vs. wiring the muninn
-   sibling-mount now. Recommendation: vendor now, revisit at WB-016.
-2. Repair round count: is 1 the right beta cap, or 0 (fail fast) for the
-   first live iteration?
-3. Should the beta schema carry `rooms: list` of exactly 1 (S-2) or a bare
-   `room:` object? Exactly-1 keeps WB-016's relaxation purely additive —
-   recommendation stands, but it shapes the grammar's root rule.
+All three open questions approved with the spec's recommendations:
+
+1. **D-1 approved** — vendored budget/strip helpers; muninn sibling-mount
+   revisited at WB-016.
+2. **Repair rounds = 1** in beta (V-4 stands as written).
+3. **Schema shape = `rooms: list` of exactly 1** (S-2 stands); WB-016's
+   multi-room support relaxes the bound additively without reshaping the
+   grammar's root rule.
