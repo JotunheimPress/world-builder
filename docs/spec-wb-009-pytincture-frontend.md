@@ -1,8 +1,8 @@
 # WB-009 Spec — pytincture + wapyt beta frontend ("prompt → scene" UI)
 
-> Status: **DRAFT — awaiting review** (2026-11-11). Approved decisions in §11
-> become binding and this header flips to approved. Canonical spec for WB-009;
-> mirrored to the jp-parent Issues surface after approval.
+> Status: **APPROVED — implementation may begin** (2026-11-11). All five
+> §11 decisions closed as-is by the user. Canonical spec for WB-009;
+> mirrored to the jp-parent Issues surface.
 >
 > Cycle position: design = `docs/world-builder-architecture.md` §2 + WB-017
 > review note; this document is the scope/spec stage; implementation starts
@@ -150,7 +150,7 @@ against a stub URL. Live: A-2/A-3/A-5 against the running stack. Reuse
 - Two `services`-named packages would collide under pytincture's appcode
   loading — resolved by D-3's rename.
 
-## 11. Decisions (review closes here)
+## 11. Decisions (review closed 2026-11-11 — all approved as-is)
 
 - **D-1 — Beta is single-window prompt→viewer, no 3D panel.** The
   widget/canvas decision for the editor stays deferred (WB-002/WB-021).
