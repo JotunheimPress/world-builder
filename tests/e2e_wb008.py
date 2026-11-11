@@ -12,8 +12,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from services.grammar import get_grammar
-from services.scene_pipeline import SceneGenError, generate_scene
+from engine.grammar import get_grammar
+from engine.scene_pipeline import SceneGenError, generate_scene
 
 PROMPT = sys.argv[1] if len(sys.argv) > 1 else (
     "A good-sized common room in a fantasy-style tavern. There are a number "

@@ -12,7 +12,7 @@
 
 Deliver the first real World Builder UI: a browser page where a user types a
 scene description, the server runs the WB-008 pipeline
-(`services/scene_pipeline.generate_scene`) against the shared KoboldCPP
+(`engine/scene_pipeline.generate_scene`) against the shared KoboldCPP
 backend, and the resulting scene JSON is displayed for inspection. This
 replaces `argv[1]`-driven test-harness usage with the product's actual
 interface, and establishes the `appcode/` + `service.py` skeleton that

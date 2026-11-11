@@ -9,8 +9,9 @@ Orchestrates the full generation contract:
      rejected output and the parser error, still under the same grammar
   6. on second failure: SceneGenError with both errors attached
 
-Truncation guard (L-2): a reply cut off at max_length is not a scene — it
-is a valid *prefix* of one. It is never parsed; it fails straight to repair.
+Truncation guard (see spec B-5): a reply cut off at max_length is not a
+scene — it is a valid *prefix* of one. It is never parsed; it fails straight
+to repair.
 """
 
 from __future__ import annotations
@@ -20,12 +21,12 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from models.schema import SceneDescription
-from services import budget
-from services.grammar import get_grammar
-from services.llm import Generation, LLMError, complete
-from services.prompt_builder import build_flat_prompt, build_repair_flat_prompt
+from engine import budget
+from engine.grammar import get_grammar
+from engine.llm import Generation, LLMError, complete
+from engine.prompt_builder import build_flat_prompt, build_repair_flat_prompt
 
-MAX_REPLY_TOKENS = 2048  # spec L-2 beta reply budget
+MAX_REPLY_TOKENS = 4096  # spec L-2 beta reply budget (raised from 2048 2026-11-11: tavern-class scenes are ~2.5k+ tokens of JSON; 2048 made the repair round structurally unable to succeed)
 
 
 class SceneGenError(RuntimeError):

@@ -50,8 +50,8 @@ The umbrella currently contains:
 | ai-story-maker | `rhapsode/llm.py` | Generation recording (prompt, params, seed, grammar hash, latency) | How every LLM call is logged for tuning |
 | companion | `services/kobold.py` | Streaming chat + auto-continue + think stripping | How the companion streams replies |
 | companion | `services/prompt_builder.py` | Character/persona/relationship/memory prompt injection | How companion prompts are built |
-| world-builder | `services/prompt_builder.py` (future) | GBNF scene-JSON prompt construction | How text prompts become Godot scene JSON |
-| world-builder | `services/kobold.py` (future) | Native `/api/v1/generate` with grammar for scene JSON | How the scene LLM request is made |
+| world-builder | `engine/prompt_builder.py` (future) | GBNF scene-JSON prompt construction | How text prompts become Godot scene JSON |
+| world-builder | `engine/llm.py` (future) | Native `/api/v1/generate` with grammar for scene JSON | How the scene LLM request is made |
 
 ## ComfyUI image generation
 
@@ -74,7 +74,7 @@ The umbrella currently contains:
 | iguana_studio | `comfyui-auto/workflows/video.py` | WAN 2.2 text/image → video | How video generation works |
 | iguana_studio | `comfyui-auto/workflows/lora.py` | LoRA chain injection | How LoRAs are spliced into graphs |
 | iguana_studio | `comfyui-auto/workflows/defaults.py` | `is_flux()` / `is_sdxl()` / `base_of()` | How checkpoint type is detected |
-| world-builder | `services/comfyui.py` (future) | Texture-generation workflow integration | How World Builder may generate scene textures |
+| world-builder | `engine/comfyui.py` (future) | Texture-generation workflow integration | How World Builder may generate scene textures |
 
 ## World Builder scene generation
 
@@ -83,9 +83,9 @@ The umbrella currently contains:
 | ai-stack | `stack` | App registry (`worldbuilder` entry) | How World Builder is started/stopped |
 | ai-story-maker | `rhapsode/*.py` | Narrative engine scene prose | How Rhapsode produces scene descriptions |
 | ai-story-maker | `services/kobold.py` | Streaming prose generation | How scene descriptions are written |
-| world-builder | `main.py` (future) | FastAPI app and scene orchestration | How prompts are accepted and tracked |
-| world-builder | `services/prompt_builder.py` (future) | GBNF scene-JSON prompt construction | How text prompts become Godot scene JSON |
-| world-builder | `services/meshy.py` (future) | Meshy.ai 3D model client | How custom objects are generated |
+| world-builder | `service.py` + `engine/scene_pipeline.py` (future) | FastAPI app and scene orchestration | How prompts are accepted and tracked |
+| world-builder | `engine/prompt_builder.py` (future) | GBNF scene-JSON prompt construction | How text prompts become Godot scene JSON |
+| world-builder | `engine/meshy.py` (future) | Meshy.ai 3D model client | How custom objects are generated |
 | world-builder | `godot_builder/` (future) | Host-side Godot 4 builder scripts | How JSON becomes `.tscn`/`.scn`/`.pack` |
 | world-builder | `templates/godot_project/` (future) | Base Godot project template | How the builder initializes a project |
 | world-builder | `data/library/manifest.json` (future) | Reusable asset index | How scene assets are tracked |
@@ -104,7 +104,7 @@ The umbrella currently contains:
 |---|---|---|---|
 | iguana_studio | `comfyui-auto/server.py` (`/outputs/{filename}`, `DELETE /outputs/{filename}`) | Serve/delete generated media with basename guard + suffix allowlist | How to safely expose user-generated files |
 | ai-stack | `stack-ui/services/downloads.py`, `inventory.py` | Basename validation, collection-key destinations | How to validate paths server-side |
-| world-builder | `main.py` (future) | Serve generated `.tscn`/`.pack` and asset downloads | How scene output files are exposed |
+| world-builder | `service.py` (future) | Serve generated `.tscn`/`.pack` and asset downloads | How scene output files are exposed |
 
 ## Static documentation / user guide
 
@@ -195,7 +195,7 @@ The umbrella currently contains:
 | Single-slot download worker | ai-stack | `stack-ui/services/downloads.py` | Refuse second download, resume `.part`, cancel keeps stub |
 | GGUF header parsing | ai-stack | `stack-ui/services/vram.py` | Read `block_count` and `general.architecture` |
 | Filename-based model type | iguana_studio | `comfyui-auto/workflows/defaults.py` | Detect FLUX/SDXL/SD 1.5 from checkpoint name |
-| External 3D model API | world-builder | `services/meshy.py` (future) | Synchronous Meshy.ai custom model generation |
+| External 3D model API | world-builder | `engine/meshy.py` (future) | Synchronous Meshy.ai custom model generation |
 
 ## App registry / orchestration
 
@@ -256,7 +256,7 @@ The umbrella currently contains:
 | Vanilla JS SPA | ai-story-maker | `templates/index.html`, `static/js/app.js`, `static/css/style.css` | No-build frontend consuming FastAPI |
 | Vanilla JS SPA | companion | `templates/index.html`, `static/js/app.js`, `static/css/style.css` | No-build character-card frontend |
 | Vanilla JS SPA | iguana_studio | `comfyui-auto/static/index.html` | No-build ComfyUI GUI |
-| Vanilla JS SPA | world-builder | `templates/index.html`, `static/js/app.js`, `static/css/style.css` (future) | No-build scene-generation frontend |
+| Vanilla JS SPA | ~~world-builder~~ | (superseded — WB-017 decision #35: pytincture + wapyt `appcode/` frontend) | was: no-build scene-generation frontend |
 | FastAPI router mounting | ai-story-maker | `main.py`, `rhapsode/api.py` | Engine router injected into main app |
 | Relationship strip UI | ai-story-maker | `static/js/app.js`, `services/relationship.py` | Per-NPC live relationship bars |
 | Relationship strip UI | companion | `static/js/app.js`, `services/relationship.py` | Per-character live relationship bars |
@@ -285,14 +285,14 @@ The umbrella currently contains:
 | Loopback-only dashboard | ai-stack | `stack-ui/server.py` | `127.0.0.1` binding + Host/Origin guards |
 | No auth local app | ai-story-maker | `main.py` | Single-user, no accounts |
 | No auth local media app | iguana_studio | `comfyui-auto/server.py` | Single-user, no accounts |
-| No auth local creative tool | world-builder | `main.py` (future) | Single-user, no accounts |
+| No auth local creative tool | world-builder | `service.py` (future) | Single-user, no accounts |
 | Multi-user auth + isolation | companion | `services/auth.py`, `main.py` | scrypt + HMAC cookies + `Ctx` |
 | JSON file per entity | companion | `main.py`, `models/schema.py` | Plain JSON state, per-user isolated |
 | Path safety | ai-stack | `stack-ui/services/downloads.py`, `inventory.py` | Basename validation, collection-key destinations |
 | Path safety | iguana_studio | `comfyui-auto/server.py` | `Path(filename).name` + media suffix allowlist |
 | Token handling | ai-stack | `stack-ui/services/hub.py`, `civitai.py` | Bearer headers from env/files, never URLs |
 | Allowed-host fetch allowlist | ai-stack | `stack-ui/services/downloads.py` | Refuse arbitrary URLs even server-built |
-| Settings file with restricted permissions | world-builder | `services/meshy.py` (future) | Meshy API key stored in 0600 file |
+| Settings file with restricted permissions | world-builder | `engine/meshy.py` (future) | Meshy API key stored in 0600 file |
 
 ## Local AI/ML service patterns
 
@@ -317,7 +317,7 @@ The umbrella currently contains:
 | Barge-in / half-duplex audio | companion | `static/js/app.js`, `services/tts.py` | Stop TTS + abort generation |
 | Websocket progress from ComfyUI | iguana_studio | `comfyui-auto/client.py` | `ws://…/ws?clientId=…` + progress messages |
 | GBNF grammar for structured JSON | ai-story-maker | `rhapsode/grammar.py` | Constrained quest JSON generation |
-| GBNF grammar for scene JSON | world-builder | `services/prompt_builder.py` (future) | Constrained Godot scene JSON generation |
+| GBNF grammar for scene JSON | world-builder | `engine/prompt_builder.py` (future) | Constrained Godot scene JSON generation |
 
 ## Reference artifacts
 

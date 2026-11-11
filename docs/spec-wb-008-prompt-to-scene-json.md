@@ -86,7 +86,7 @@ to reinterpret).
   Rationale: 12 GB VRAM host — a small scene keeps one GBNF generation
   inside the reserved reply space (S-15).
 
-## 4. Prompt builder (`services/prompt_builder.py`)
+## 4. Prompt builder (`engine/prompt_builder.py`)
 
 - **P-1** — The builder emits a **system prompt** and a **user prompt**.
   The system prompt contains: the World Builder role statement, a compact
@@ -106,7 +106,7 @@ to reinterpret).
   concise `meshy_prompt` (object name + material + style, ≤ 120 chars), one
   object per asset. The grammar enforces the conditional requirement (S-4).
 
-## 5. Context budget (`services/budget.py`)
+## 5. Context budget (`engine/budget.py`)
 
 - **D-1 (decided 2026-11-10, approved)** — **Vendor a minimal local budget
   implementation rather than importing muninn.** Muninn is a sibling-repo
@@ -114,7 +114,7 @@ to reinterpret).
   (`../muninn`), not importable from a jp-parent checkout or the
   world-builder container build. Beta copies the *semantics* of
   `muninn.context.reply_reserve(…, continue_rounds=N)` into
-  `services/budget.py` (~50 lines, unit-tested), with a comment pointing at
+  `engine/budget.py` (~50 lines, unit-tested), with a comment pointing at
   muninn as the canonical implementation. Revisit at WB-016 when the
   container story is settled. Rationale: keeps WB-008 testable from the dev
   checkout today; avoids adding a cross-repo build dependency to the
@@ -133,8 +133,14 @@ to reinterpret).
   explicit error** ("prompt too large for window: X > Y"). No silent
   truncation — a truncated scene instruction produces confidently wrong
   scenes. The caller (WB-009 frontend) owns presenting the error.
+- **B-5 (beta note, 2026-11-11)** — Until the worst-case estimator exists,
+  the beta reply cap is a **fixed 4096 tokens** (raised from the initial
+  2048: tavern-class scenes measured ~2.5–3k tokens of JSON, so 2048 made
+  the repair round structurally unable to succeed on both attempts). The
+  B-2-derived estimator belongs with WB-016's schema evolution, since the
+  caps it must be computed from may change there.
 
-## 6. GBNF grammar (`services/grammar.py`)
+## 6. GBNF grammar (`engine/grammar.py`)
 
 The existing file is narrative_engine's quest grammar — kept as reference,
 replaced by a scene grammar. The KoboldCPP 1.111.2 parser traps encoded in
@@ -163,17 +169,17 @@ that file are binding requirements here:
   bounded by digit structure (at most 3 integer digits + optional
   fraction); exact range enforcement stays in the schema (S-8).
 - **G-8** — The grammar is a module-level constant string with a
-  self-check: `python -m services.grammar` validates rule syntax (balanced
+  self-check: `python -m engine.grammar` validates rule syntax (balanced
   brackets, one rule per line) and prints the rule count.
 
-## 7. LLM client rules (`services/llm.py`)
+## 7. LLM client rules (`engine/llm.py`)
 
 - **L-1** — Talk to KoboldCPP's **OpenAI-compatible** `/v1/chat/completions`
   with the grammar passed in KoboldCPP's supported field (the quest
   engine's native `/api/extra/generate` usage is the reference fallback if
   chat+grammar misbehaves — verify on first live test and record which
   transport shipped).
-- **L-2** — Timeouts: connect 5 s, read 180 s (scene generation is a long
+- **L-2** — Timeouts: connect 5 s, read 300 s (scene generation is a long
   single call). One automatic retry on transient connection errors; **no
   retry on grammar/HTTP 4xx** — those are bugs, not transients.
 - **L-3** — Sampling: `temperature 0.7`, `top_p 0.95` as beta defaults;
@@ -183,7 +189,7 @@ that file are binding requirements here:
   grammar rule count, and wall-clock duration — the WB-018 harness reads
   these.
 
-## 8. Validation pipeline (`services/scene_pipeline.py`)
+## 8. Validation pipeline (`engine/scene_pipeline.py`)
 
 Order is binding; each stage's failure is distinct and reportable:
 

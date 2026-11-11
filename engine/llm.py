@@ -85,7 +85,7 @@ def complete(
 ) -> Generation:
     """One completion, wrapped so the model answers instead of thinking.
 
-    `grammar` is passed straight through as GBNF (services.grammar builds
+    `grammar` is passed straight through as GBNF (engine.grammar builds
     it); `seed` makes the call reproducible. `wrap=False` sends the prompt
     verbatim — used by scene_pipeline, which assembles the full ChatML
     prompt (system + user + prefilled-empty-think assistant turn) itself
