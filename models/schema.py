@@ -1,0 +1,162 @@
+"""Scene JSON schema for world-builder (WB-008, spec S-1..S-9).
+
+Beta constraints (per docs/spec-wb-008-prompt-to-scene-json.md):
+  * exactly one room (WB-016 relaxes to many — relax `rooms` length only)
+  * at most 24 objects and 24 lights per room (G-3 keeps the *grammar*
+    bounded too; these validators are the backstop)
+  * every model uses extra="forbid" (S-9) so unknown LLM-emitted fields
+    fail validation instead of silently passing through
+
+This model is the beta base; WB-016's canonical superset (#37) extends it
+additively — do not rename or repurpose existing fields.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+PrimitiveKind = Literal[
+    "CubeMesh",
+    "CylinderMesh",
+    "SphereMesh",
+    "PlaneMesh",
+    "PrismMesh",
+    "TorusMesh",
+]
+
+MAX_OBJECTS = 24
+MAX_LIGHTS = 24
+
+
+class Vec3(BaseModel):
+    """A 3-component vector in meters (positions, sizes)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    x: float = Field(ge=-100.0, le=100.0)
+    y: float = Field(ge=-100.0, le=100.0)
+    z: float = Field(ge=-100.0, le=100.0)
+
+
+class RotationDeg(BaseModel):
+    """A 3-component rotation vector in degrees (±360 per axis).
+
+    Deliberately not Vec3: rotations legitimately reach 360 while
+    positions are bounded at ±100 meters. Splitting the types keeps
+    the meter bound from rejecting valid scene content (WB-008 e2e
+    finding, 2026-11-10: a chair at rotation_deg.y=270 was correct
+    content that Vec3's ±100 cap wrongly rejected).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    x: float = Field(ge=-360.0, le=360.0)
+    y: float = Field(ge=-360.0, le=360.0)
+    z: float = Field(ge=-360.0, le=360.0)
+
+
+class PlayerSpawn(BaseModel):
+    """Where the player enters the scene (S-6)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    position: Vec3
+    facing_deg: float = Field(ge=0.0, le=360.0)
+
+
+class NavmeshHint(BaseModel):
+    """Navigation guidance for the Godot builder (S-7)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    floor_y: float = Field(ge=-100.0, le=100.0)
+    walkable_area: Literal["full_floor", "center_only"]
+
+
+class Light(BaseModel):
+    """A scene light (S-5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9_]+$")
+    kind: Literal["omni", "spot", "directional"]
+    position: Vec3
+    energy: float = Field(ge=0.1, le=16.0)
+    color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class SceneObject(BaseModel):
+    """A placeable scene object (S-4).
+
+    `kind` selects the payload: primitives use `primitive`; custom models
+    must carry a `meshy_prompt` (validated conditionally below).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9_]+$")
+    name: str = Field(min_length=1, max_length=120)
+    kind: Literal["primitive", "custom_model"]
+    primitive: PrimitiveKind | None = None
+    meshy_prompt: str | None = Field(default=None, max_length=500)
+    position: Vec3
+    rotation_deg: RotationDeg
+    scale: Vec3
+    collision: Literal["box", "cylinder", "sphere", "mesh", "none"]
+
+    @model_validator(mode="after")
+    def _kind_payload(self) -> "SceneObject":
+        if self.kind == "primitive" and self.primitive is None:
+            raise ValueError("kind='primitive' requires a 'primitive' name")
+        if self.kind == "custom_model":
+            if self.primitive is not None:
+                raise ValueError("kind='custom_model' must not set 'primitive'")
+            if not self.meshy_prompt:
+                raise ValueError("kind='custom_model' requires 'meshy_prompt'")
+        return self
+
+
+class Room(BaseModel):
+    """The single beta room (S-3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9_]+$")
+    name: str = Field(min_length=1, max_length=120)
+    size: Vec3  # meters; 1.0-50.0 per axis enforced below (S-3)
+    objects: list[SceneObject] = Field(max_length=MAX_OBJECTS)
+    lights: list[Light] = Field(max_length=MAX_LIGHTS)
+    navmesh_hint: NavmeshHint
+
+    @model_validator(mode="after")
+    def _room_rules(self) -> "Room":
+        for axis in (self.size.x, self.size.y, self.size.z):
+            if not (1.0 <= axis <= 50.0):
+                raise ValueError("room size axes must be within 1.0-50.0 meters")
+        ids = [obj.id for obj in self.objects]
+        if len(ids) != len(set(ids)):
+            raise ValueError("object ids must be unique within the room")
+        return self
+
+
+class SceneDescription(BaseModel):
+    """Root of the beta scene JSON (S-1, S-2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["1"]
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=1, max_length=500)
+    rooms: list[Room]  # exactly 1 in beta, enforced below
+    player_spawn: PlayerSpawn
+
+    @model_validator(mode="after")
+    def _beta_one_room(self) -> "SceneDescription":
+        if len(self.rooms) != 1:
+            raise ValueError(
+                f"beta schema requires exactly 1 room (got {len(self.rooms)})"
+            )
+        return self
+

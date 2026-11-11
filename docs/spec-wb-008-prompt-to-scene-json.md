@@ -61,7 +61,7 @@ to reinterpret).
   `name: str`, `kind: Literal["primitive", "custom_model"]`,
   `primitive: PrimitiveKind | None`, `meshy_prompt: str | None`
   (required iff `kind == "custom_model"`; validated conditionally),
-  `position: Vec3`, `rotation_deg: Vec3`, `scale: Vec3`,
+  `position: Vec3`, `rotation_deg: RotationDeg`, `scale: Vec3`,
   `collision: Literal["box", "cylinder", "sphere", "mesh", "none"]`.
   - **S-4.1** — `PrimitiveKind = Literal["CubeMesh", "CylinderMesh",
     "SphereMesh", "PlaneMesh", "PrismMesh", "TorusMesh"]` — the grammar
@@ -74,7 +74,13 @@ to reinterpret).
 - **S-7** — `NavmeshHint` fields: `floor_y: float`,
   `walkable_area: Literal["full_floor", "center_only"]`.
 - **S-8** — `Vec3` fields: `x: float`, `y: float`, `z: float` (each
-  −100.0–100.0).
+  −100.0–100.0, meters — for positions/sizes).
+- **S-8.1** — `RotationDeg` fields: `x: float`, `y: float`, `z: float`
+  (each −360.0–360.0, degrees). Added after live testing showed
+  `rotation_deg` reusing `Vec3` wrongly capped legitimate rotations
+  (e.g. a chair at 270° yaw) at the ±100 meter bound. Grammar unchanged
+  (its `number` rule is unbounded; range enforcement stays in the schema).
+  *(Amendment 2026-11-11 — applied to unblock e2e; flagged for user sign-off.)*
 - **S-9** — Every model has `extra="forbid"` so unknown LLM-emitted fields
   fail validation rather than silently passing through.
   Rationale: 12 GB VRAM host — a small scene keeps one GBNF generation

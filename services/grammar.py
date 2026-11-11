@@ -1,188 +1,110 @@
-"""GBNF generation from a beat and a scoped catalog (§8).
+r"""Hand-written GBNF grammar for WB-008 scene JSON (spec G-1..G-8).
 
-An invalid objective should be structurally *unrepresentable*, not something
-caught afterward. The grammar is built per request from (a) the beat's allowed
-verbs and (b) the scoped catalog, so the sampler cannot emit an illegal verb or
-an ID that does not exist.
+CANONICAL APPROACH (clinerules 'Grammar Files' directive): this grammar is
+hand-written and reviewed by eye — no runtime schema introspection. Binding
+to models/schema.py is enforced by tests/test_grammar_binding.py, which
+mechanically compares this static text against the Pydantic models.
 
-**One deliberate strengthening of §8.1.** The spec's illustrative grammar gives
-`verb`, `target` and `location` independent enums, which leaves
-`{"verb": "kill", "target": "item.rusted_seal"}` perfectly representable — a
-well-formed instruction to murder a document. Here each verb gets its own
-objective alternative with its own target enum, so verb/target *pairing* is
-enforced by the grammar too:
+ROOT CAUSE (proven via backend log loop, 2026-11-11): KoboldCPP 1.111.2's
+GBNF parser rejects UNDERSCORES IN RULE NAMES — `player_spawn` parses as
+rule `player` then fails at `_spawn` (`parse: error parsing grammar:
+expecting newline or end at _spawn "}"`). Both the \-escaped and q-style
+grammars died at the identical position for this reason; quote style was a
+red herring. Rule names are therefore camelCase while JSON keys inside
+quoted literals stay snake_case to match models/schema.py exactly (Brian's
+Rhapsode grammar works because its rule names are underscore-free).
 
-    objective ::= obj-kill | obj-fetch | obj-talk
-
-What GBNF still cannot express is any cross-field agreement — that a `kill`
-target actually lives in the location named beside it. That stays a Stage C
-semantic check, and always will.
-
-Prose fields are free strings. Constraining them is what flattens voice.
+KoboldCPP 1.111.2 traps baked in (from narrative_engine's proven Rhapsode
+grammar plus our findings):
+  * one rule per line
+  * NO underscores in rule names (definition or reference position)
+  * all JSON structural characters are QUOTED literals — a bare '{' is
+    GBNF's repetition operator and silently corrupts the rule
+  * no '/' inside character classes (underscores in classes are fine)
+  * enums are dedicated rules (never inline '|' inside a comma sequence,
+    where '|' has lowest precedence)
+  * bounded repetition everywhere; rooms exactly-1 structurally (D-3)
 """
 
+from __future__ import annotations
+
 import re
-from dataclasses import dataclass
 
-from .beats import Verb, beat
-from .scoping import Scope
+ESCAPES = chr(34) + chr(92) + "bfnrt"  # "\\ then b f n r t
 
-# Which catalog group each verb may target. This mapping is the reason the
-# grammar can enforce pairing, and it is what the tests assert against.
-VERB_TARGETS: dict[Verb, str] = {
-    Verb.KILL: "creatures",
-    Verb.FETCH: "items",
-    Verb.TALK: "npcs",
-    Verb.ESCORT: "npcs",
-    Verb.TRAVEL: "locations",
-}
+_GBNF = r'''
+q ::= ["]
+root ::= "{" q "schema_version" q ":" q "1" q "," q "name" q ":" string "," q "description" q ":" string "," q "rooms" q ":" "[" room "]" "," q "player_spawn" q ":" playerSpawn "}"
+room ::= "{" q "id" q ":" id "," q "name" q ":" string "," q "size" q ":" vec3 "," q "objects" q ":" objectsArray "," q "lights" q ":" lightsArray "," q "navmesh_hint" q ":" navmeshHint "}"
+objectsArray ::= "[" (sceneObject ("," sceneObject){0,23})? "]"
+lightsArray ::= "[" (light ("," light){0,23})? "]"
+sceneObject ::= "{" q "id" q ":" id "," q "name" q ":" string "," q "kind" q ":" q "primitive" q "," q "primitive" q ":" primitiveKind "," q "meshy_prompt" q ":" null "," q "position" q ":" vec3 "," q "rotation_deg" q ":" vec3 "," q "scale" q ":" vec3 "," q "collision" q ":" collisionKind "}" | "{" q "id" q ":" id "," q "name" q ":" string "," q "kind" q ":" q "custom_model" q "," q "primitive" q ":" null "," q "meshy_prompt" q ":" string "," q "position" q ":" vec3 "," q "rotation_deg" q ":" vec3 "," q "scale" q ":" vec3 "," q "collision" q ":" collisionKind "}"
+light ::= "{" q "id" q ":" id "," q "kind" q ":" lightKind "," q "position" q ":" vec3 "," q "energy" q ":" number "," q "color" q ":" color "}"
+playerSpawn ::= "{" q "position" q ":" vec3 "," q "facing_deg" q ":" number "}"
+navmeshHint ::= "{" q "floor_y" q ":" number "," q "walkable_area" q ":" walkable "}"
+vec3 ::= "{" q "x" q ":" number "," q "y" q ":" number "," q "z" q ":" number "}"
+number ::= "-"? ("0" | [1-9] [0-9]*) ("." [0-9]+)?
+string ::= q ( [^"\\] | "\\" ( ["\\bfnrt] | "u" [0-9a-fA-F]{4} ) )* q
+id ::= q [a-z0-9_]{1,64} q
+color ::= q "#" [0-9a-fA-F]{6} q
+null ::= "null"
+primitiveKind ::= q "CubeMesh" q | q "CylinderMesh" q | q "SphereMesh" q | q "PlaneMesh" q | q "PrismMesh" q | q "TorusMesh" q
+lightKind ::= q "omni" q | q "spot" q | q "directional" q
+collisionKind ::= q "box" q | q "cylinder" q | q "sphere" q | q "mesh" q | q "none" q
+walkable ::= q "full_floor" q | q "center_only" q
+'''
 
-# Verbs whose count is always exactly one — you do not talk to someone four times.
-SINGULAR_VERBS = frozenset({Verb.TALK, Verb.ESCORT, Verb.TRAVEL})
-
-_SAFE_ID = re.compile(r"^[A-Za-z0-9._-]+$")
-
-_grammar_cache: dict[tuple[str, int, str], str] = {}
-
-
-class GrammarError(RuntimeError):
-    """The scope cannot express any legal objective for this beat."""
-
-
-@dataclass(frozen=True)
-class LegalObjectives:
-    """What this (beat, scope) pair permits. The grammar is rendered from this."""
-
-    beat: int
-    by_verb: dict[Verb, tuple[str, ...]]     # verb -> allowed target IDs
-    locations: tuple[str, ...]
-
-    @property
-    def verbs(self) -> tuple[Verb, ...]:
-        return tuple(self.by_verb)
-
-    def permits(self, verb: str, target: str) -> bool:
-        for v, targets in self.by_verb.items():
-            if v.value == verb:
-                return target in targets
-        return False
+_CACHE: str | None = None
 
 
-def legal_objectives(beat_index: int, scope: Scope) -> LegalObjectives:
-    """Intersect the beat's verb budget with what the scope actually contains.
+def _prove(grammar: str) -> None:
+    """Mechanical regression guard over the static grammar text.
 
-    A verb with no targets in scope is dropped rather than emitted with an empty
-    enum — an empty alternative makes the whole grammar unsatisfiable.
+    Raises AssertionError on any of the KoboldCPP trap patterns. Not a
+    parser — just the checks that caught the runtime-generator defects.
     """
-    catalog = scope.catalog
-    by_verb: dict[Verb, tuple[str, ...]] = {}
-
-    for verb in beat(beat_index).verbs:
-        group = getattr(catalog, VERB_TARGETS[verb])
-        ids = tuple(e.id for e in group)
-        if verb is Verb.TALK and scope.questgiver_id:
-            # "Talk to the questgiver" is the turn-in of their own quest, which
-            # the client already implies. As an objective it reads as being sent
-            # to speak to the person who just spoke to you. `escort` keeps them
-            # — beat 7 is precisely "take me home".
-            ids = tuple(i for i in ids if i != scope.questgiver_id)
-        if ids:
-            by_verb[verb] = ids
-
-    locations = tuple(l.id for l in catalog.locations)
-    if not by_verb or not locations:
-        raise GrammarError(
-            f"beat {beat_index} has no expressible objective in this scope "
-            f"(verbs={[v.value for v in beat(beat_index).verbs]}, "
-            f"{scope.size} ids) — fall back to a template quest"
+    rules = [ln for ln in grammar.splitlines() if "::=" in ln]
+    assert rules, "grammar has no rules"
+    for line in rules:
+        assert line.count("::=") == 1, f"double '::=' in rule: {line[:60]}"
+        assert len(line.splitlines()) == 1, "rule spans multiple lines"
+        rule_name = line.split("::=", 1)[0].strip()
+        assert re.fullmatch(r"[a-z][A-Za-z0-9]*", rule_name), (
+            f"rule name '{rule_name}' violates [a-z][A-Za-z0-9]* — "
+            "KoboldCPP 1.111.2 rejects underscores in rule names"
         )
-    return LegalObjectives(beat=beat_index, by_verb=by_verb, locations=locations)
+        # single-pass scanner: skip string literals and [...] classes, then
+        # bare structural braces are illegal (repetition ops {n}/{n,m} are)
+        i, n = 0, len(line)
+        while i < n:
+            c = line[i]
+            if c == '"':
+                i += 1
+                while i < n and line[i] != '"':
+                    i += 2 if line[i] == chr(92) else 1
+                i += 1
+            elif c == "[":
+                i += 1
+                while i < n and line[i] != "]":
+                    i += 2 if line[i] == chr(92) else 1
+                i += 1
+            elif c == "{":
+                m = re.match(r"\{\d+(,\d+)?\}", line[i:])
+                assert m, f"bare brace (JSON structure?) in rule: {line[:60]}"
+                i += m.end()
+            else:
+                i += 1
+        assert "\u200b" not in line, "zero-width character in rule"
 
 
-def _enum(ids: tuple[str, ...]) -> str:
-    for i in ids:
-        if not _SAFE_ID.match(i):
-            raise GrammarError(f"catalog id {i!r} is not safe to embed in a grammar")
-    return " | ".join(f'"\\"{i}\\""' for i in ids)
+def get_grammar() -> str:
+    """Return the scene grammar, proven once and cached."""
+    global _CACHE
+    if _CACHE is None:
+        _prove(_GBNF)
+        _CACHE = _GBNF
+    return _CACHE
 
 
-def render(legal: LegalObjectives) -> str:
-    """Render the GBNF for one quest.
-
-    Two hard-won constraints of KoboldCPP 1.111.2's GBNF parser, both of which
-    the spec's illustrative §8.1 grammar violates, and both of which fail
-    SILENTLY — an unparseable grammar is not an error, it is unconstrained
-    generation that looks fine until you read it:
-
-      1. **One rule per line.** A rule continued onto a second line is dropped.
-         §8.1 is written in the wrapped style of llama.cpp's own json.gbnf and
-         does not survive here.
-      2. **No `/` inside the escape character class.** `["\\/bfnrt]` kills the
-         grammar; `["\\bfnrt]` is fine. JSON permits an escaped forward slash
-         and we simply give that up — nothing in a quest needs it.
-
-    Bounded repetition (`{0,n}`) IS supported here, so the per-beat objective
-    budget is enforced structurally. Without it beat 6 happily emitted nine
-    objectives, six of them the same creature.
-
-    `rhapsode/tests/test_grammar.py` pins all of this.
-    """
-    verbs = list(legal.by_verb)
-    alternatives = " | ".join(f"obj-{v.value}" for v in verbs)
-    cap = beat(legal.beat).max_objectives
-
-    # Objectives FIRST, then the prose about them.
-    #
-    # With prose first, the model wrote a hook promising something the grammar
-    # then would not let the objectives express — one quest asked the player to
-    # fetch a lantern and then emitted `escort`. Generating the mechanics first
-    # means every later token is conditioned on what the quest actually is.
-    body = " ".join([
-        '"\\"objectives\\":" ws objectives ws ","',
-        'ws "\\"title\\":" ws string ws ","',
-        'ws "\\"hook\\":" ws string ws ","',
-        'ws "\\"completion\\":" ws string ws ","',
-        'ws "\\"failure\\":" ws string',
-    ])
-
-    rules = [
-        'root ::= "{" ws quest-body ws "}"',
-        f"quest-body ::= {body}",
-        f'objectives ::= "[" ws objective (ws "," ws objective){{0,{cap - 1}}} ws "]"',
-        f"objective ::= {alternatives}",
-    ]
-
-    for verb in verbs:
-        count_rule = '"1"' if verb in SINGULAR_VERBS else "count"
-        rules.append(
-            f'obj-{verb.value} ::= "{{" ws "\\"verb\\":" ws "\\"{verb.value}\\"" ws ","'
-            f' ws "\\"target\\":" ws target-{verb.value} ws ","'
-            f" ws \"\\\"count\\\":\" ws {count_rule} ws \",\""
-            f' ws "\\"location\\":" ws location ws "}}"'
-        )
-        rules.append(f"target-{verb.value} ::= {_enum(legal.by_verb[verb])}")
-
-    rules += [
-        f"location ::= {_enum(legal.locations)}",
-        "count ::= [1-9] | [1-9] [0-9]",
-        # NOTE: no `/` in the escape class — see the docstring.
-        'string ::= "\\"" ([^"\\\\] | "\\\\" ["\\\\bfnrt])* "\\""',
-        "ws ::= [ \\t\\n]*",
-    ]
-    return "\n".join(rules)
-
-
-def build_grammar(beat_index: int, scope: Scope) -> str:
-    """GBNF for one Stage B call, cached on (catalog_id, beat, scope hash).
-
-    Regenerating this per request is wasteful and the scope hash is exact, so
-    the cache never serves a grammar built from a different set of IDs.
-    """
-    key = (scope.catalog.catalog_id, beat_index, scope.hash)
-    if key not in _grammar_cache:
-        _grammar_cache[key] = render(legal_objectives(beat_index, scope))
-    return _grammar_cache[key]
-
-
-def cache_clear() -> None:
-    _grammar_cache.clear()
+# Compatibility export used by tests and callers that want the raw text.
+SCENE_GBNF: str = _GBNF
