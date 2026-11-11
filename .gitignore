@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 tests/wb008_scene_out.json
 
+.venv/
+appcode/wapyt-*.whl
