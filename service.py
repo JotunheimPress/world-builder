@@ -8,13 +8,15 @@ talks to the server through BFF modules for request/response (WB-008's
 ``engine/scene_pipeline`` is the first target) and plain GET streams will
 follow for generation progress when WB-018 lands.
 
-Any device on the LAN, no auth — the same posture as stack-ui. pytincture
-refuses a BFF write that is not same-origin ``application/json``.
+Loopback-only by default (spec D-4: ``WB_HOST``/``WB_PORT``, 127.0.0.1:5015)
+— the beta exposes nothing to the LAN; pytincture refuses a BFF write that
+is not same-origin ``application/json``.
 """
 from __future__ import annotations
 
 import os
 import sys
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -26,10 +28,28 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(APPCODE))
 
 from pytincture import PytinctureConfig, create_app  # noqa: E402
+from engine.llm import DEFAULT_BASE_URL as KOBOLD_URL  # noqa: E402
+from engine.scene_pipeline import SceneGenError, generate_scene  # noqa: E402
 
 APPLICATION = "wb"
-HOST = os.environ.get("WB_UI_HOST", "0.0.0.0")
-PORT = int(os.environ.get("WB_UI_PORT", "7865"))
+HOST = os.environ.get("WB_HOST", "127.0.0.1")
+PORT = int(os.environ.get("WB_PORT", "5015"))
+
+# The most recent successfully generated scene (WB-009 beta convenience:
+# lets the UI re-fetch after a reload instead of regenerating). Not persisted.
+_LAST: dict | None = None
+
+
+def _generation_meta(gen) -> dict:
+    """Compact per-attempt metadata for the UI (no raw text — it's huge)."""
+    return {
+        "stage": gen.stage,
+        "attempt": gen.attempt,
+        "seed": gen.seed,
+        "latency_ms": gen.latency_ms,
+        "truncated": gen.truncated,
+        "grammar_hash": gen.grammar_hash[:12],
+    }
 
 
 def build_app():
@@ -43,8 +63,45 @@ def build_app():
 
     @application.get("/api/health")
     def health():
-        # Cheap, dependency-free: frontend + scripts probe this.
-        return {"ok": True}
+        # Spec A-1: report KoboldCPP reachability TRUTHFULLY (WB-020: the GPU
+        # may legitimately be in game/Blender mode — say so, don't fake ok).
+        # Sync handler: FastAPI threadpool absorbs the 2 s probe.
+        kobold_ok = False
+        try:
+            with urllib.request.urlopen(f"{KOBOLD_URL}/api/v1/model", timeout=2) as r:
+                kobold_ok = r.status == 200
+        except Exception:
+            kobold_ok = False
+        return {"ok": True, "kobold_ok": kobold_ok, "kobold_url": KOBOLD_URL}
+
+    @application.post("/api/generate")
+    def generate(body: dict):
+        """prompt -> engine.scene_pipeline -> scene JSON.
+
+        Sync handler on purpose: FastAPI runs it in its threadpool, so the
+        30-60 s LLM call never blocks the event loop serving the UI.
+        """
+        global _LAST
+        prompt = (body or {}).get("prompt", "").strip()
+        seed = (body or {}).get("seed")
+        if not prompt:
+            return {"ok": False, "error": "empty prompt"}
+        try:
+            result = generate_scene(prompt, seed=seed)
+        except SceneGenError as e:
+            return {"ok": False, "error": str(e)}
+        scene = result.scene.model_dump()
+        _LAST = {
+            "prompt": prompt,
+            "scene": scene,
+            "repaired": result.repaired,
+            "generations": [_generation_meta(g) for g in result.generations],
+        }
+        return {"ok": True, **_LAST}
+
+    @application.get("/api/scene/last")
+    def last_scene():
+        return {"ok": _LAST is not None, **(_LAST or {})}
 
     return application
 
