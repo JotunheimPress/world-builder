@@ -1,0 +1,453 @@
+"""WB-010 host-side Godot builder: schema-v1 scene JSON -> Godot 4 ``.tscn``.
+
+Pure Python — no Godot binary (spec §2, R-1/R-2). Mapping follows spec §4
+(rooms, objects, collision, lights, spawn) and §4.4 / R-8 (builder-emitted
+globals: preview camera, world environment, dim fill light). All tunables
+are builder constants below — the LLM controls content, the builder
+guarantees viewability; zero schema or grammar changes.
+
+Environment contract (spec §3):
+  * ``SCENE_INBOX``  (default ``data/scenes_inbox/``)  — watcher input
+  * ``SCENE_OUTBOX`` (default ``data/scenes_outbox/``) — output root; each
+    build writes ``<scene-id>/scene_001.tscn`` plus the consumed JSON as
+    ``scene.json`` for provenance.
+  * ``<scene-id>`` = ``<name-slug>-<UTC yyyymmdd-hhmmss>``.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from pydantic import ValidationError
+
+from godot_builder.emit_tscn import (
+    TscnBuilder,
+    color_from_hex,
+    fmt_float,
+    sanitize_node_name,
+    string_literal,
+    transform3d,
+    vec3,
+)
+from models.schema import Light, Room, SceneDescription, SceneObject
+
+# --- builder constants (spec §4 mapping + §4.4 / R-8 globals) ------------------
+
+WALL_THICKNESS = 0.1  # meters; walls are boxes this thin along the touched axis
+
+# Builder-neutral flat material colors (constants, not schema fields).
+FLOOR_COLOR = "#8b6f47"  # wood brown
+WALL_COLOR = "#c9c4b8"  # plaster
+OBJECT_COLOR = "#b0a492"  # neutral tint for primitive scene objects
+PLACEHOLDER_COLOR = "#7fd4a0"  # custom_model placeholder (D-2)
+PLACEHOLDER_ALPHA = 0.45  # semi-transparent so WB-011 swaps are visible
+
+EYE_HEIGHT = 1.6  # meters; preview camera above the spawn point (R-8)
+AMBIENT_ENERGY = 0.3  # WorldEnvironment ambient from sky (R-8)
+FILL_LIGHT_ENERGY = 0.2  # wb_fill_light, dim by design (R-8)
+FILL_LIGHT_EULER_DEG = (-30.0, -45.0, 0.0)  # "slightly angled"
+
+# schema `collision` -> Godot 4 shape class (spec §4).
+COLLISION_SHAPE_CLASS = {
+    "box": "BoxShape3D",
+    "cylinder": "CylinderShape3D",
+    "sphere": "SphereShape3D",
+    "mesh": "ConcavePolygonShape3D",  # placeholder box trimesh in phase 1
+}
+
+
+def unit_mesh_properties(primitive: str) -> dict[str, str]:
+    """Properties defining each Godot 4.4 primitive class at unit size.
+
+    The grammar enums are Godot class names by design (spec §4); object
+    ``scale`` is applied via the node transform, so every mesh is emitted
+    at unit dimensions explicitly (never relying on Godot defaults).
+    """
+    if primitive == "CubeMesh":
+        return {"size": vec3(1, 1, 1)}
+    if primitive == "CylinderMesh":
+        return {
+            "top_radius": fmt_float(0.5),
+            "bottom_radius": fmt_float(0.5),
+            "height": fmt_float(1),
+        }
+    if primitive == "SphereMesh":
+        return {"radius": fmt_float(0.5), "height": fmt_float(1)}
+    if primitive == "PlaneMesh":
+        return {"size": f"Vector2({fmt_float(1)}, {fmt_float(1)})"}
+    if primitive == "PrismMesh":
+        return {"size": vec3(1, 1, 1)}
+    if primitive == "TorusMesh":
+        return {"inner_radius": fmt_float(0.25), "outer_radius": fmt_float(0.5)}
+    raise ValueError(f"unsupported primitive mesh class: {primitive!r}")
+
+
+def unit_shape_properties(collision: str) -> dict[str, str]:
+    """Unit-size properties for the shape class matching a ``collision`` value."""
+    if collision == "box":
+        return {"size": vec3(1, 1, 1)}
+    if collision == "cylinder":
+        return {"height": fmt_float(1), "radius": fmt_float(0.5)}
+    if collision == "sphere":
+        return {"radius": fmt_float(0.5), "height": fmt_float(1)}
+    if collision == "mesh":
+        # ConcavePolygonShape3D needs triangle data; emit a placeholder
+        # unit-box trimesh until real meshes arrive (WB-011, spec §4).
+        points = _unit_box_trimesh()
+        return {"data": "PackedVector3Array(" + ", ".join(fmt_float(p) for p in points) + ")"}
+    raise ValueError(f"collision={collision!r} must not produce a shape (R-4)")
+
+
+def _unit_box_trimesh() -> list[float]:
+    """Flat corner list for a 12-triangle unit box (ConcavePolygonShape3D data)."""
+    half = 0.5
+    points: list[float] = []
+    for axis in range(3):
+        for sign in (1.0, -1.0):
+            others = [i for i in range(3) if i != axis]
+            quad: list[list[float]] = []
+            for du, dv in ((-half, -half), (half, -half), (half, half), (-half, half)):
+                corner = [0.0, 0.0, 0.0]
+                corner[axis] = sign * half
+                corner[others[0]] = du
+                corner[others[1]] = dv
+                quad.append(corner)
+            for index in (0, 1, 2, 0, 2, 3):
+                points.extend(quad[index])
+    return points
+
+
+# --- node emission helpers -----------------------------------------------------
+
+
+class _NamePool:
+    """Hands out unique sanitized node names within one build (parent paths
+    in ``.tscn`` are name-based, so duplicates would resolve ambiguously)."""
+
+    def __init__(self) -> None:
+        self._used: set[str] = set()
+
+    def unique(self, desired: str) -> str:
+        base = sanitize_node_name(desired) or "Node"
+        name = base
+        suffix = 2
+        while name in self._used:
+            name = f"{base}_{suffix}"
+            suffix += 1
+        self._used.add(name)
+        return name
+
+
+def _room_nodes(
+    builder: TscnBuilder,
+    room: Room,
+    parent: str,
+    materials: dict[str, str],
+) -> None:
+    """Emit the room node, floor PlaneMesh + four wall BoxMeshes (§4),
+    then every scene_object and light beneath it."""
+    pool = _NamePool()
+    room_node = pool.unique(room.id)
+    builder.add_node(room_node, "Node3D", parent)
+    room_path = f"{parent}/{room_node}"
+
+    sx, sy, sz = room.size.x, room.size.y, room.size.z
+    half_t = WALL_THICKNESS / 2.0
+
+    floor_mesh = builder.add_sub_resource(
+        "PlaneMesh",
+        {
+            "size": f"Vector2({fmt_float(sx)}, {fmt_float(sz)})",
+            "material": materials["floor"],
+        },
+    )
+    builder.add_node(
+        pool.unique("Floor"),
+        "MeshInstance3D",
+        room_path,
+        {"transform": transform3d((0.0, 0.0, 0.0)), "mesh": floor_mesh},
+    )
+
+    walls = (
+        ("WallN", (sx, sy, WALL_THICKNESS), (0.0, sy / 2.0, -(sz / 2.0 + half_t))),
+        ("WallS", (sx, sy, WALL_THICKNESS), (0.0, sy / 2.0, sz / 2.0 + half_t)),
+        ("WallE", (WALL_THICKNESS, sy, sz), (sx / 2.0 + half_t, sy / 2.0, 0.0)),
+        ("WallW", (WALL_THICKNESS, sy, sz), (-(sx / 2.0 + half_t), sy / 2.0, 0.0)),
+    )
+    for name, dims, origin in walls:
+        mesh = builder.add_sub_resource(
+            "BoxMesh", {"size": vec3(*dims), "material": materials["wall"]}
+        )
+        builder.add_node(
+            pool.unique(name),
+            "MeshInstance3D",
+            room_path,
+            {"transform": transform3d(origin), "mesh": mesh},
+        )
+
+    for obj in room.objects:
+        _object_nodes(builder, obj, room_path, pool, materials)
+    for light in room.lights:
+        _light_nodes(builder, light, room_path, pool, (sx, sy, sz))
+
+
+def _object_nodes(
+    builder: TscnBuilder,
+    obj: SceneObject,
+    room_path: str,
+    pool: _NamePool,
+    materials: dict[str, str],
+) -> None:
+    """Emit one scene_object per spec §4: StaticBody3D (+mesh+collision
+    children) or a bare MeshInstance3D when ``collision == "none"`` (R-4).
+    ``custom_model`` objects carry ``wb/meshy_prompt`` metadata (D-2, R-5)."""
+    node_name = pool.unique(obj.name)
+    transform = transform3d(
+        (obj.position.x, obj.position.y, obj.position.z),
+        (
+            math.radians(obj.rotation_deg.x),
+            math.radians(obj.rotation_deg.y),
+            math.radians(obj.rotation_deg.z),
+        ),
+        (obj.scale.x, obj.scale.y, obj.scale.z),
+    )
+    mesh = _mesh_for(builder, obj, materials)
+    props: dict[str, str] = {"transform": transform, "mesh": mesh}
+    if obj.kind == "custom_model":
+        props["metadata/wb/meshy_prompt"] = string_literal(obj.meshy_prompt or "")
+
+    if obj.collision == "none":
+        builder.add_node(node_name, "MeshInstance3D", room_path, props)
+        return
+
+    body_props = {"transform": transform}
+    if obj.kind == "custom_model":
+        body_props["metadata/wb/meshy_prompt"] = props["metadata/wb/meshy_prompt"]
+    builder.add_node(node_name, "StaticBody3D", room_path, body_props)
+    body_path = f"{room_path}/{node_name}"
+    builder.add_node(
+        pool.unique("MeshInstance3D"),
+        "MeshInstance3D",
+        body_path,
+        {"mesh": mesh},
+    )
+    shape = builder.add_sub_resource(
+        COLLISION_SHAPE_CLASS[obj.collision], unit_shape_properties(obj.collision)
+    )
+    builder.add_node(
+        pool.unique("CollisionShape3D"),
+        "CollisionShape3D",
+        body_path,
+        {"shape": shape},
+    )
+
+
+def _mesh_for(
+    builder: TscnBuilder, obj: SceneObject, materials: dict[str, str]
+) -> str:
+    """Mesh sub-resource for an object: its primitive class at unit size,
+    or the 1 m semi-transparent placeholder box for custom_model (D-2)."""
+    if obj.kind == "primitive":
+        assert obj.primitive is not None
+        props = unit_mesh_properties(obj.primitive)
+        props["material"] = materials["object"]
+        return builder.add_sub_resource(obj.primitive, props)
+    return builder.add_sub_resource(
+        "BoxMesh", {"size": vec3(1, 1, 1), "material": materials["placeholder"]}
+    )
+
+
+def _light_nodes(
+    builder: TscnBuilder,
+    light: Light,
+    room_path: str,
+    pool: _NamePool,
+    room_size: tuple[float, float, float],
+) -> None:
+    """Emit one light (§4): omni and LLM directional keep identity rotation
+    (the schema has no direction field — the builder invents none); spots
+    aim at the room center (D-3). Energy and color come from the schema."""
+    props = {
+        "transform": _light_transform(light, room_size),
+        "light_energy": fmt_float(light.energy),
+        "light_color": color_from_hex(light.color),
+    }
+    node_type = {
+        "omni": "OmniLight3D",
+        "spot": "SpotLight3D",
+        "directional": "DirectionalLight3D",
+    }[light.kind]
+    builder.add_node(pool.unique(light.id), node_type, room_path, props)
+
+
+def _light_transform(light: Light, room_size: tuple[float, float, float]) -> str:
+    sx, sy, sz = room_size
+    pos = (light.position.x, light.position.y, light.position.z)
+    if light.kind != "spot":
+        return transform3d(pos)
+    # Spot -Z axis must point at the room center (D-3). With YXZ Euler the
+    # forward vector is (-sin(y)cos(x), sin(x), -cos(y)cos(x)), so
+    # x = asin(dy), y = atan2(-dx, -dz) on the normalized direction.
+    dx, dy, dz = sx / 2.0 - pos[0], sy / 2.0 - pos[1], sz / 2.0 - pos[2]
+    length = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if length < 1e-9:
+        return transform3d(pos)  # light sits at the center; nothing to aim at
+    dx, dy, dz = dx / length, dy / length, dz / length
+    pitch = math.asin(max(-1.0, min(1.0, dy)))
+    yaw = math.atan2(-dx, -dz)
+    return transform3d(pos, (pitch, yaw, 0.0))
+
+
+def _globals_nodes(builder: TscnBuilder, scene: SceneDescription) -> None:
+    """R-8 globals, all builder constants: preview Camera3D at the spawn
+    (+EYE_HEIGHT, yaw = -facing_deg), WorldEnvironment with a procedural
+    sky and modest ambient, and a dim builder-marked ``wb_fill_light``."""
+    spawn = scene.player_spawn
+    yaw = -math.radians(spawn.facing_deg)
+    builder.add_node(
+        "PlayerSpawn",
+        "Marker3D",
+        ".",
+        {
+            "transform": transform3d(
+                (spawn.position.x, spawn.position.y, spawn.position.z), (0.0, yaw, 0.0)
+            )
+        },
+    )
+    builder.add_node(
+        "Camera3D",
+        "Camera3D",
+        ".",
+        {
+            "transform": transform3d(
+                (spawn.position.x, spawn.position.y + EYE_HEIGHT, spawn.position.z),
+                (0.0, yaw, 0.0),
+            )
+        },
+    )
+    builder.add_node(
+        "WorldEnvironment",
+        "WorldEnvironment",
+        ".",
+        {"environment": _environment_resource(builder)},
+    )
+    fill_euler = tuple(math.radians(a) for a in FILL_LIGHT_EULER_DEG)
+    builder.add_node(
+        "wb_fill_light",
+        "DirectionalLight3D",
+        ".",
+        {
+            "transform": transform3d((0.0, 10.0, 0.0), fill_euler),
+            "light_energy": fmt_float(FILL_LIGHT_ENERGY),
+            "light_color": color_from_hex("#ffffff"),
+            "metadata/wb/builder_generated": "true",
+        },
+    )
+
+
+def _environment_resource(builder: TscnBuilder) -> str:
+    """ProceduralSkyMaterial -> Sky -> Environment chain (R-8)."""
+    sky_material = builder.add_sub_resource("ProceduralSkyMaterial", {})
+    sky = builder.add_sub_resource("Sky", {"sky_material": sky_material})
+    return builder.add_sub_resource(
+        "Environment",
+        {
+            "background_mode": "2",  # BG_SKY
+            "sky": sky,
+            "ambient_light_source": "3",  # AMBIENT_SOURCE_SKY
+            "ambient_light_energy": fmt_float(AMBIENT_ENERGY),
+        },
+    )
+
+
+def _shared_materials(builder: TscnBuilder) -> dict[str, str]:
+    """Flat StandardMaterial3Ds every build reuses (§4): floor, wall, a
+    neutral object tint, and the semi-transparent D-2 placeholder."""
+    return {
+        "floor": builder.add_sub_resource(
+            "StandardMaterial3D", {"albedo_color": color_from_hex(FLOOR_COLOR)}
+        ),
+        "wall": builder.add_sub_resource(
+            "StandardMaterial3D", {"albedo_color": color_from_hex(WALL_COLOR)}
+        ),
+        "object": builder.add_sub_resource(
+            "StandardMaterial3D", {"albedo_color": color_from_hex(OBJECT_COLOR)}
+        ),
+        "placeholder": builder.add_sub_resource(
+            "StandardMaterial3D",
+            {
+                "albedo_color": color_from_hex(PLACEHOLDER_COLOR, PLACEHOLDER_ALPHA),
+                "transparency": "1",  # TRANSPARENCY_ALPHA
+            },
+        ),
+    }
+
+
+# --- top-level build -----------------------------------------------------------
+
+
+class BuildError(Exception):
+    """Raised when a scene JSON cannot be validated or written (R-1)."""
+
+
+def make_scene_id(name: str, arrival: datetime) -> str:
+    """``<name-slug>-<UTC yyyymmdd-hhmmss>`` (spec §3); arrival is UTC-normalized."""
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "scene"
+    stamp = arrival.astimezone(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    return f"{slug}-{stamp}"
+
+
+def build_scene_text(scene: SceneDescription) -> str:
+    """Emit the full format-3 scene text for a validated schema-v1 scene.
+
+    Layout: root (description + navmesh_hint metadata) -> R-8 globals ->
+    the single beta room shell with its objects and lights."""
+    builder = TscnBuilder()
+    materials = _shared_materials(builder)
+
+    hint = scene.rooms[0].navmesh_hint
+    builder.add_node(
+        sanitize_node_name(scene.name),
+        "Node3D",
+        properties={
+            "metadata/description": string_literal(scene.description),
+            "metadata/wb/navmesh_hint": (
+                '{"floor_y": '
+                + fmt_float(hint.floor_y)
+                + ', "walkable_area": '
+                + string_literal(hint.walkable_area)
+                + "}"
+            ),
+        },
+    )
+
+    _globals_nodes(builder, scene)
+    _room_nodes(builder, scene.rooms[0], ".", materials)
+    return builder.render()
+
+
+def build_json(json_text: str, arrival: datetime, outbox: Path) -> Path:
+    """Validate schema-v1 JSON, build, and write the outbox layout (§3).
+
+    Returns the per-scene directory ``<outbox>/<scene-id>/`` containing
+    ``scene_001.tscn`` and the consumed JSON as ``scene.json`` for
+    provenance. Raises :class:`BuildError` (writing nothing) when
+    validation fails (R-1).
+    """
+    try:
+        scene = SceneDescription.model_validate_json(json_text)
+    except ValidationError as exc:
+        raise BuildError(f"schema-v1 validation failed: {exc}") from exc
+
+    scene_id = make_scene_id(scene.name, arrival)
+    scene_dir = outbox / scene_id
+    scene_dir.mkdir(parents=True, exist_ok=True)
+    (scene_dir / "scene_001.tscn").write_text(
+        build_scene_text(scene), encoding="utf-8"
+    )
+    (scene_dir / "scene.json").write_text(json_text, encoding="utf-8")
+    return scene_dir
+
+
