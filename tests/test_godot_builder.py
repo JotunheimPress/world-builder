@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""WB-010 R-7 / A-1: offline unit tests for the godot_builder package.
+
+No Godot binary, no LLM, no network — everything asserts on the emitted
+.tscn text or filesystem layout. Run:
+
+    python3 tests/test_godot_builder.py        (verbose: -v)
+
+Covers R-2 (format-3 / load_steps consistency), R-3 (objects, lights,
+spawn present with matching transforms), R-4 (collision mapping incl.
+``none``), R-5 (custom_model placeholders + wb_meshy_prompt metadata),
+R-8 (camera/environment/fill-light globals), R-1 (malformed JSON → no
+output), R-6 (watch loop + quarantine), and the Godot 4.7 constraint
+that metadata identifiers must be slash-free.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+from godot_builder.build import (  # noqa: E402
+    AMBIENT_ENERGY,
+    BuildError,
+    build_json,
+    build_scene_text,
+    FILL_LIGHT_ENERGY,
+    make_scene_id,
+)
+from godot_builder.emit_tscn import (  # noqa: E402
+    TscnBuilder,
+    color_from_hex,
+    fmt_float,
+    sanitize_node_name,
+    string_literal,
+    transform3d,
+    vec3,
+)
+from godot_builder.watch import process_inbox, watch_inbox  # noqa: E402
+from models.schema import SceneDescription  # noqa: E402
+
+FIXTURE_PATH = REPO / "tests" / "wb008_scene_out.json"
+FIXTURE_DICT = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+FIXTURE_JSON = FIXTURE_PATH.read_text(encoding="utf-8")
+
+
+def _node_lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.startswith("[node ")]
+
+
+def _sub_resource_types(text: str) -> list[str]:
+    return re.findall(r"^\[sub_resource type=\"(\w+)\"", text, re.M)
+
+
+class TestEmitPrimitives(unittest.TestCase):
+    """emit_tscn primitives must match Godot 4's actual serialization."""
+
+    def test_transform_identity(self) -> None:
+        self.assertEqual(
+            transform3d((0, 0, 0), (0.0, 0.0, 0.0), (1, 1, 1)),
+            "Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)",
+        )
+
+    def test_transform_yaw90_matches_godot_rows(self) -> None:
+        # Godot serializes the *rows* of basis = Ry(theta) @ diag(scale).
+        # emit_tscn snaps trig noise (cos(pi/2) -> 0); mirror that here.
+        def snap(v: float) -> float:
+            if abs(v) < 1e-9:
+                return 0
+            if abs(abs(v) - 1) < 1e-9:
+                return math.copysign(1, v)
+            return v
+
+        theta = math.pi / 2
+        sx, sy, sz = 2, 1, 1
+        c, s = snap(math.cos(theta)), snap(math.sin(theta))
+        expected = (
+            f"Transform3D({fmt_float(c * sx)}, 0, {fmt_float(s * sz)}, "
+            f"0, {fmt_float(sy)}, 0, "
+            f"{fmt_float(-s * sx)}, 0, {fmt_float(c * sz)}, 1, 2, 3)"
+        )
+        self.assertEqual(
+            transform3d((1, 2, 3), (0.0, theta, 0.0), (sx, sy, sz)), expected
+        )
+
+    def test_transform_pitch90(self) -> None:
+        # Rx(pi/2) @ diag(s): row1 = (0, cos, -sin), row2 = (0, sin, cos).
+        self.assertEqual(
+            transform3d((0, 0, 0), (math.pi / 2, 0.0, 0.0), (1, 1, 1)),
+            "Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0, 0)",
+        )
+
+    def test_fmt_float_shortest(self) -> None:
+        self.assertEqual(fmt_float(1.0), "1")
+        self.assertEqual(fmt_float(0.5), "0.5")
+        self.assertEqual(fmt_float(3.3), "3.3")
+
+    def test_color_from_hex(self) -> None:
+        self.assertEqual(color_from_hex("#ffaa33"), "Color(1, 0.666667, 0.2, 1)")
+
+    def test_string_literal_escaping(self) -> None:
+        self.assertEqual(
+            string_literal('say "hi" \\ done\n'),
+            '"say \\"hi\\" \\\\ done\\n"',
+        )
+
+    def test_sanitize_node_name(self) -> None:
+        # Godot forbids . / : @ " % in node names.
+        self.assertEqual(sanitize_node_name('A/B:C@D"E%F'), "A_B_C_D_E_F")
+        self.assertEqual(sanitize_node_name("Heavy Wooden Desk"), "Heavy Wooden Desk")
+
+    def test_vec3(self) -> None:
+        self.assertEqual(vec3(1, 2.5, 0), "Vector3(1, 2.5, 0)")
+
+    def test_tscn_builder_load_steps_consistent(self) -> None:
+        builder = TscnBuilder()
+        mat = builder.add_sub_resource("StandardMaterial3D", {"albedo_color": "Color(1, 0, 0, 1)"})
+        builder.add_sub_resource("BoxMesh", {"material": mat})
+        builder.add_node("Root", "Node3D", None, {})
+        builder.add_node("Child", "MeshInstance3D", "Root", {"mesh": mat})
+        text = builder.render()
+        header = text.splitlines()[0]
+        subs = len(_sub_resource_types(text))
+        self.assertIn("format=3", header)
+        self.assertIn(f"load_steps={subs + 1}", header)
+        self.assertEqual(text.endswith("\n"), True)
+
+class TestBuildFixture(unittest.TestCase):
+    """Structural assertions on the WB-008 fixture build (R-2..R-5, R-8)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.scene = SceneDescription.model_validate_json(FIXTURE_JSON)
+        cls.text = build_scene_text(cls.scene)
+        cls.room = cls.scene.rooms[0]
+
+    def _node_block(self, name: str) -> str:
+        """Text of the ``[node name="<name>"`` block, up to the next node."""
+        start = self.text.index(f'[node name="{name}"')
+        nxt = self.text.find("\n[node ", start + 1)
+        return self.text[start : nxt if nxt != -1 else len(self.text)]
+
+    def test_r2_header_and_counts(self) -> None:
+        header = self.text.splitlines()[0]
+        subs = len(_sub_resource_types(self.text))
+        self.assertIn("format=3", header)
+        self.assertIn(f"load_steps={subs + 1}", header)
+        # Node count must match the contents: root + room + floor/walls
+        # + per-object tree + lights + the four R-8 globals.
+        shell = 1 + 5  # room node + floor + 4 walls
+        objects = sum(3 if obj.collision != "none" else 1 for obj in self.room.objects)
+        expected_nodes = 1 + shell + objects + len(self.room.lights) + 4
+        self.assertEqual(len(_node_lines(self.text)), expected_nodes)
+
+    def test_r3_root_and_description(self) -> None:
+        self.assertIn('[node name="Wizard\'s Study" type="Node3D"]', self.text)
+        self.assertIn("metadata/description", self.text)
+        self.assertIn("metadata/wb_navmesh_hint", self.text)
+        # Godot 4.7 rejects '/' in metadata identifiers — regression guard.
+        self.assertNotIn("metadata/wb/", self.text)
+
+    def test_r3_room_shell_dimensions(self) -> None:
+        # Floor PlaneMesh spans size.x x size.z (8.5 x 7.0).
+        self.assertIn("Vector2(8.5, 7)", self.text)
+        # 4 wall BoxMeshes + one D-2 placeholder per custom_model object.
+        custom_models = sum(1 for o in self.room.objects if o.kind == "custom_model")
+        self.assertEqual(
+            _sub_resource_types(self.text).count("BoxMesh"), 4 + custom_models
+        )
+
+    def test_r3_every_object_present_with_transform(self) -> None:
+        for obj in self.room.objects:
+            block = self._node_block(sanitize_node_name(obj.name))
+            expected = transform3d(
+                (obj.position.x, obj.position.y, obj.position.z),
+                (math.radians(obj.rotation_deg.x), math.radians(obj.rotation_deg.y), math.radians(obj.rotation_deg.z)),
+                (obj.scale.x, obj.scale.y, obj.scale.z),
+            )
+            self.assertIn(f"transform = {expected}", block, obj.id)
+
+    def test_r3_every_light_present_with_energy_color(self) -> None:
+        kinds = {"omni": "OmniLight3D", "spot": "SpotLight3D", "directional": "DirectionalLight3D"}
+        for light in self.room.lights:
+            block = self._node_block(sanitize_node_name(light.id))
+            self.assertIn(f'type="{kinds[light.kind]}"', block)
+            self.assertIn(f"light_energy = {fmt_float(light.energy)}", block)
+            self.assertIn(f"light_color = {color_from_hex(light.color)}", block)
+
+    def test_r4_collision_mapping(self) -> None:
+        types = _sub_resource_types(self.text)
+        self.assertEqual(types.count("BoxShape3D"), 3)  # desk, chair, bookshelf
+        # collision="none" objects are bare MeshInstance3D, no body (R-4).
+        rug = self._node_block("Stone Pattern Rug")
+        self.assertIn('type="MeshInstance3D"', rug)
+        self.assertNotIn("StaticBody3D", rug)
+        self.assertNotIn("CollisionShape3D", rug)
+
+    def test_r5_custom_model_placeholders(self) -> None:
+        prompts = [o.meshy_prompt for o in self.room.objects if o.kind == "custom_model"]
+        self.assertEqual(len(prompts), 3)
+        for prompt in prompts:
+            self.assertIn(f"metadata/wb_meshy_prompt = {string_literal(prompt)}", self.text)
+        self.assertGreaterEqual(_sub_resource_types(self.text).count("BoxMesh") - 4, 3)
+
+    def test_r8_globals(self) -> None:
+        spawn = self.scene.player_spawn
+        self.assertIn('[node name="PlayerSpawn" type="Marker3D"', self.text)
+        spawn_tf = transform3d(
+            (spawn.position.x, spawn.position.y, spawn.position.z),
+            (0.0, math.radians(-spawn.facing_deg), 0.0), (1, 1, 1),
+        )
+        self.assertIn(f"transform = {spawn_tf}", self._node_block("PlayerSpawn"))
+        camera = self._node_block("Camera3D")
+        self.assertIn('type="Camera3D"', camera)
+        self.assertIn(f", {fmt_float(spawn.position.y + 1.6)}, {fmt_float(spawn.position.z)}", camera)
+        self.assertIn('type="WorldEnvironment"', self.text)
+        self.assertIn("ProceduralSkyMaterial", self.text)
+        self.assertIn(f"ambient_light_energy = {fmt_float(AMBIENT_ENERGY)}", self.text)
+        fill = self._node_block("wb_fill_light")
+        self.assertIn('type="DirectionalLight3D"', fill)
+        self.assertIn(f"light_energy = {fmt_float(FILL_LIGHT_ENERGY)}", fill)
+        self.assertIn("metadata/wb_builder_generated = true", fill)
+
+class TestBuildJsonLayout(unittest.TestCase):
+    """build_json: outbox layout (§3), scene-id format, R-1 no-output-on-fail."""
+
+    def test_scene_id_format(self) -> None:
+        arrival = datetime(2026, 11, 13, 1, 2, 3, tzinfo=timezone.utc)
+        self.assertEqual(make_scene_id("Wizard's Study", arrival), "wizard-s-study-20261113-010203")
+
+    def test_build_json_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            scene_dir = build_json(
+                FIXTURE_JSON,
+                datetime(2026, 11, 13, 5, 6, 7, tzinfo=timezone.utc),
+                Path(tmp) / "outbox",
+            )
+            self.assertEqual(scene_dir.name, "wizard-s-study-20261113-050607")
+            tscn = (scene_dir / "scene_001.tscn").read_text(encoding="utf-8")
+            self.assertIn("format=3", tscn.splitlines()[0])
+            # Provenance copy round-trips to the fixture dict.
+            self.assertEqual(
+                json.loads((scene_dir / "scene.json").read_text(encoding="utf-8")),
+                FIXTURE_DICT,
+            )
+
+    def test_r1_malformed_json_writes_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            outbox = Path(tmp) / "outbox"
+            with self.assertRaises(BuildError):
+                build_json('{"bad": 1}', datetime.now(timezone.utc), outbox)
+            self.assertFalse(outbox.exists(), "no output dir on failure (R-1)")
+
+
+class TestCli(unittest.TestCase):
+    """CLI exit codes (R-1): malformed → 1 + message; valid → 0 + dir."""
+
+    def test_cli_invalid_file_exits_1(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "bad.json"
+            bad.write_text("not json at all", encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-m", "godot_builder", "build", str(bad)],
+                capture_output=True, text=True, cwd=REPO,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("error:", result.stderr)
+
+    def test_cli_valid_file_exits_0(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, SCENE_OUTBOX=str(Path(tmp) / "outbox"))
+            result = subprocess.run(
+                [sys.executable, "-m", "godot_builder", "build", str(FIXTURE_PATH)],
+                capture_output=True, text=True, cwd=REPO, env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            scene_dir = Path(result.stdout.strip())
+            self.assertRegex(scene_dir.name, r"^wizard-s-study-\d{8}-\d{6}$")
+            self.assertTrue((scene_dir / "scene_001.tscn").exists())
+
+
+class TestWatch(unittest.TestCase):
+    """watch.py: R-6 inbox processing, quarantine, never-crash loop."""
+
+    def test_process_inbox_build_and_quarantine(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inbox, outbox, failed = root / "in", root / "out", root / "failed"
+            inbox.mkdir(); outbox.mkdir()
+            (inbox / "scene.json").write_text(FIXTURE_JSON, encoding="utf-8")
+            (inbox / "broken.json").write_text("not json", encoding="utf-8")
+
+            results = dict(process_inbox(inbox, outbox, failed))
+
+            self.assertEqual(results["broken.json"], "failed")
+            self.assertTrue(results["scene.json"].startswith("built "))
+            self.assertEqual(list(inbox.iterdir()), [], "inbox emptied after pass")
+            built = list(outbox.iterdir())
+            self.assertEqual(len(built), 1)
+            self.assertTrue((built[0] / "scene_001.tscn").exists())
+            self.assertTrue((built[0] / "scene.json").exists())
+            quarantined = list(failed.iterdir())
+            self.assertEqual(len(quarantined), 1)
+            self.assertEqual(quarantined[0].read_text(encoding="utf-8"), "not json")
+
+    def test_quarantine_collision_safe_names(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inbox, outbox, failed = root / "in", root / "out", root / "failed"
+            inbox.mkdir(); outbox.mkdir(); failed.mkdir()
+            (failed / "broken.json").write_text("previous", encoding="utf-8")
+            (inbox / "broken.json").write_text("new garbage", encoding="utf-8")
+
+            process_inbox(inbox, outbox, failed)
+
+            names = sorted(p.name for p in failed.iterdir())
+            self.assertEqual(len(names), 2, "no clobber: timestamped rename")
+            self.assertIn("broken.json", names)
+            self.assertEqual((failed / "broken.json").read_text(encoding="utf-8"), "previous")
+
+    def test_watch_inbox_stops_and_creates_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            calls: list[int] = []
+            watch_inbox(
+                root / "in", root / "out", root / "failed",
+                poll_seconds=0.01,
+                stop=lambda: calls.append(1) or len(calls) >= 2,
+            )
+            for name in ("in", "out", "failed"):
+                self.assertTrue((root / name).is_dir())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+
