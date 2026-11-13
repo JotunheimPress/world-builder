@@ -1,0 +1,4 @@
+# Built scene directories are runtime artifacts, not committed source.
+*
+!.gitignore
+!README.md

@@ -58,8 +58,17 @@ Each `light` → `OmniLight3D`/`SpotLight3D`/`DirectionalLight3D`, `light_energy
 no direction field — B-3 candidate).
 
 `player_spawn` → `Marker3D` named `PlayerSpawn`, yaw from `facing_deg`.
-`navmesh_hint` → root metadata `wb/navmesh_hint` (baking is Godot-runtime
+`navmesh_hint` → root metadata `wb_navmesh_hint` (baking is Godot-runtime
 work, phase 2).
+
+__Spec amendment (WB-010 Step 4, verified against Godot 4.7.2 headless):__
+metadata identifiers must be **flat, slash-free** names — Godot 4.7's
+`Object::set_meta` rejects identifiers containing `/`
+(`Invalid metadata identifier`), which silently drops the value on scene
+load. The spec's original `wb/meshy_prompt` / `wb/navmesh_hint` /
+`wb/builder_generated` spellings are therefore renamed to
+`wb_meshy_prompt` / `wb_navmesh_hint` / `wb_builder_generated`. Same
+namespace intent (WB-011 handoff unchanged), valid engine identifiers.
 
 ## 5. Requirements (numbered, testable)
 

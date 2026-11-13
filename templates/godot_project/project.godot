@@ -1,0 +1,18 @@
+; WB-010 Godot project template (spec §2, D-1 pinned to Godot 4.7.2).
+; Minimal viewer project: root scene wires in the newest built
+; scene_001.tscn dropped under res://scenes/<scene-id>/.
+; VR is a stub — WB-013 replaces Camera3D with XROrigin3D and flips
+; xr/openxr/enabled to true. Audio, physics defaults, and a player
+; controller are deferred enhancements (spec line "enhancements later").
+
+config_version=5
+
+[application]
+
+config/name="World Builder Scene Viewer"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.7")
+
+[xr]
+
+openxr/enabled=false

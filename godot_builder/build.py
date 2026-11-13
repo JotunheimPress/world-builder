@@ -202,7 +202,7 @@ def _object_nodes(
 ) -> None:
     """Emit one scene_object per spec §4: StaticBody3D (+mesh+collision
     children) or a bare MeshInstance3D when ``collision == "none"`` (R-4).
-    ``custom_model`` objects carry ``wb/meshy_prompt`` metadata (D-2, R-5)."""
+    ``custom_model`` objects carry ``wb_meshy_prompt`` metadata (D-2, R-5)."""
     node_name = pool.unique(obj.name)
     transform = transform3d(
         (obj.position.x, obj.position.y, obj.position.z),
@@ -216,7 +216,7 @@ def _object_nodes(
     mesh = _mesh_for(builder, obj, materials)
     props: dict[str, str] = {"transform": transform, "mesh": mesh}
     if obj.kind == "custom_model":
-        props["metadata/wb/meshy_prompt"] = string_literal(obj.meshy_prompt or "")
+        props["metadata/wb_meshy_prompt"] = string_literal(obj.meshy_prompt or "")
 
     if obj.collision == "none":
         builder.add_node(node_name, "MeshInstance3D", room_path, props)
@@ -224,7 +224,7 @@ def _object_nodes(
 
     body_props = {"transform": transform}
     if obj.kind == "custom_model":
-        body_props["metadata/wb/meshy_prompt"] = props["metadata/wb/meshy_prompt"]
+        body_props["metadata/wb_meshy_prompt"] = props["metadata/wb_meshy_prompt"]
     builder.add_node(node_name, "StaticBody3D", room_path, body_props)
     body_path = f"{room_path}/{node_name}"
     builder.add_node(
@@ -342,7 +342,7 @@ def _globals_nodes(builder: TscnBuilder, scene: SceneDescription) -> None:
             "transform": transform3d((0.0, 10.0, 0.0), fill_euler),
             "light_energy": fmt_float(FILL_LIGHT_ENERGY),
             "light_color": color_from_hex("#ffffff"),
-            "metadata/wb/builder_generated": "true",
+            "metadata/wb_builder_generated": "true",
         },
     )
 
@@ -413,7 +413,7 @@ def build_scene_text(scene: SceneDescription) -> str:
         "Node3D",
         properties={
             "metadata/description": string_literal(scene.description),
-            "metadata/wb/navmesh_hint": (
+            "metadata/wb_navmesh_hint": (
                 '{"floor_y": '
                 + fmt_float(hint.floor_y)
                 + ', "walkable_area": '
