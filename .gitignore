@@ -4,3 +4,11 @@ tests/wb008_scene_out.json
 
 .venv/
 appcode/wapyt-*.whl
+
+# Godot editor cache (generated on first open/import)
+templates/godot_project/.godot/
+
+# WB-010 runtime data dirs (built scenes are artifacts, not source)
+data/scenes_inbox/
+data/scenes_outbox/
+data/scenes_failed/

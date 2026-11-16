@@ -58,61 +58,74 @@ COLLISION_SHAPE_CLASS = {
 }
 
 
-def unit_mesh_properties(primitive: str) -> dict[str, str]:
-    """Properties defining each Godot 4.4 primitive class at unit size.
+def unit_mesh_properties(primitive: str, scale: tuple[float, float, float]) -> dict[str, str]:
+    """Properties for each Godot 4.4 primitive class at ``scale`` dimensions.
 
-    The grammar enums are Godot class names by design (spec §4); object
-    ``scale`` is applied via the node transform, so every mesh is emitted
-    at unit dimensions explicitly (never relying on Godot defaults).
+    The grammar enums are Godot class names by design (spec §4). Object
+    ``scale`` is baked into the mesh size (not the node transform) so
+    bodies never carry non-uniform scale (Godot warns and physics is
+    unreliable in that case — spec amendment, A-2 finding).
     """
+    sx, sy, sz = scale
     if primitive == "CubeMesh":
-        return {"size": vec3(1, 1, 1)}
+        return {"size": vec3(sx, sy, sz)}
     if primitive == "CylinderMesh":
-        return {
-            "top_radius": fmt_float(0.5),
-            "bottom_radius": fmt_float(0.5),
-            "height": fmt_float(1),
-        }
+        radius = fmt_float(0.5 * (sx + sz) / 2.0)  # circular in XZ
+        return {"top_radius": radius, "bottom_radius": radius, "height": fmt_float(sy)}
     if primitive == "SphereMesh":
-        return {"radius": fmt_float(0.5), "height": fmt_float(1)}
+        return {
+            "radius": fmt_float(0.5 * (sx + sz) / 2.0),
+            "height": fmt_float(sy),
+        }
     if primitive == "PlaneMesh":
-        return {"size": f"Vector2({fmt_float(1)}, {fmt_float(1)})"}
+        return {"size": f"Vector2({fmt_float(sx)}, {fmt_float(sz)})"}
     if primitive == "PrismMesh":
-        return {"size": vec3(1, 1, 1)}
+        return {"size": vec3(sx, sy, sz)}
     if primitive == "TorusMesh":
-        return {"inner_radius": fmt_float(0.25), "outer_radius": fmt_float(0.5)}
+        # Ring lives in the XZ plane; vertical scale has no representation.
+        inner = fmt_float(0.25 * (sx + sz) / 2.0)
+        outer = fmt_float(0.5 * (sx + sz) / 2.0)
+        return {"inner_radius": inner, "outer_radius": outer}
     raise ValueError(f"unsupported primitive mesh class: {primitive!r}")
 
 
-def unit_shape_properties(collision: str) -> dict[str, str]:
-    """Unit-size properties for the shape class matching a ``collision`` value."""
+def unit_shape_properties(
+    collision: str, scale: tuple[float, float, float]
+) -> dict[str, str]:
+    """Shape properties matching a ``collision`` value at ``scale`` dimensions."""
+    sx, sy, sz = scale
     if collision == "box":
-        return {"size": vec3(1, 1, 1)}
+        return {"size": vec3(sx, sy, sz)}
     if collision == "cylinder":
-        return {"height": fmt_float(1), "radius": fmt_float(0.5)}
+        return {
+            "height": fmt_float(sy),
+            "radius": fmt_float(0.5 * (sx + sz) / 2.0),
+        }
     if collision == "sphere":
-        return {"radius": fmt_float(0.5), "height": fmt_float(1)}
+        return {
+            "radius": fmt_float(0.5 * (sx + sz) / 2.0),
+            "height": fmt_float(sy),
+        }
     if collision == "mesh":
         # ConcavePolygonShape3D needs triangle data; emit a placeholder
-        # unit-box trimesh until real meshes arrive (WB-011, spec §4).
-        points = _unit_box_trimesh()
+        # box trimesh scaled to the object until real meshes arrive (WB-011).
+        points = _unit_box_trimesh(scale)
         return {"data": "PackedVector3Array(" + ", ".join(fmt_float(p) for p in points) + ")"}
     raise ValueError(f"collision={collision!r} must not produce a shape (R-4)")
 
 
-def _unit_box_trimesh() -> list[float]:
-    """Flat corner list for a 12-triangle unit box (ConcavePolygonShape3D data)."""
-    half = 0.5
+def _unit_box_trimesh(scale: tuple[float, float, float]) -> list[float]:
+    """Flat corner list for a 12-triangle box scaled per axis (ConcavePolygonShape3D data)."""
     points: list[float] = []
     for axis in range(3):
         for sign in (1.0, -1.0):
             others = [i for i in range(3) if i != axis]
             quad: list[list[float]] = []
-            for du, dv in ((-half, -half), (half, -half), (half, half), (-half, half)):
+            for du, dv in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
                 corner = [0.0, 0.0, 0.0]
-                corner[axis] = sign * half
-                corner[others[0]] = du
-                corner[others[1]] = dv
+                corner[axis] = sign * 0.5 * scale[axis]
+                corner[others[0]] = du * scale[others[0]]
+                corner[others[1]] = dv * scale[others[1]]
                 quad.append(corner)
             for index in (0, 1, 2, 0, 2, 3):
                 points.extend(quad[index])
@@ -204,6 +217,7 @@ def _object_nodes(
     children) or a bare MeshInstance3D when ``collision == "none"`` (R-4).
     ``custom_model`` objects carry ``wb_meshy_prompt`` metadata (D-2, R-5)."""
     node_name = pool.unique(obj.name)
+    scale = (obj.scale.x, obj.scale.y, obj.scale.z)
     transform = transform3d(
         (obj.position.x, obj.position.y, obj.position.z),
         (
@@ -211,9 +225,8 @@ def _object_nodes(
             math.radians(obj.rotation_deg.y),
             math.radians(obj.rotation_deg.z),
         ),
-        (obj.scale.x, obj.scale.y, obj.scale.z),
     )
-    mesh = _mesh_for(builder, obj, materials)
+    mesh = _mesh_for(builder, obj, materials, scale)
     props: dict[str, str] = {"transform": transform, "mesh": mesh}
     if obj.kind == "custom_model":
         props["metadata/wb_meshy_prompt"] = string_literal(obj.meshy_prompt or "")
@@ -234,7 +247,7 @@ def _object_nodes(
         {"mesh": mesh},
     )
     shape = builder.add_sub_resource(
-        COLLISION_SHAPE_CLASS[obj.collision], unit_shape_properties(obj.collision)
+        COLLISION_SHAPE_CLASS[obj.collision], unit_shape_properties(obj.collision, scale)
     )
     builder.add_node(
         pool.unique("CollisionShape3D"),
@@ -245,17 +258,24 @@ def _object_nodes(
 
 
 def _mesh_for(
-    builder: TscnBuilder, obj: SceneObject, materials: dict[str, str]
+    builder: TscnBuilder,
+    obj: SceneObject,
+    materials: dict[str, str],
+    scale: tuple[float, float, float],
 ) -> str:
-    """Mesh sub-resource for an object: its primitive class at unit size,
-    or the 1 m semi-transparent placeholder box for custom_model (D-2)."""
+    """Mesh sub-resource for an object: its primitive class at ``scale``
+    dimensions, or the 1 m semi-transparent placeholder box for custom_model (D-2)."""
     if obj.kind == "primitive":
         assert obj.primitive is not None
-        props = unit_mesh_properties(obj.primitive)
+        props = unit_mesh_properties(obj.primitive, scale)
         props["material"] = materials["object"]
         return builder.add_sub_resource(obj.primitive, props)
     return builder.add_sub_resource(
-        "BoxMesh", {"size": vec3(1, 1, 1), "material": materials["placeholder"]}
+        "BoxMesh",
+        {
+            "size": vec3(*scale),  # scale baked: placeholder shows intended footprint
+            "material": materials["placeholder"],
+        },
     )
 
 
@@ -283,14 +303,15 @@ def _light_nodes(
 
 
 def _light_transform(light: Light, room_size: tuple[float, float, float]) -> str:
-    sx, sy, sz = room_size
+    sy = room_size[1]
     pos = (light.position.x, light.position.y, light.position.z)
     if light.kind != "spot":
         return transform3d(pos)
-    # Spot -Z axis must point at the room center (D-3). With YXZ Euler the
-    # forward vector is (-sin(y)cos(x), sin(x), -cos(y)cos(x)), so
-    # x = asin(dy), y = atan2(-dx, -dz) on the normalized direction.
-    dx, dy, dz = sx / 2.0 - pos[0], sy / 2.0 - pos[1], sz / 2.0 - pos[2]
+    # Spot -Z axis must point at the room center (D-3). The room is centered
+    # on the origin (walls at ±size/2), so the center is (0, size.y/2, 0).
+    # With YXZ Euler the forward vector is (-sin(y)cos(x), sin(x), -cos(y)cos(x)),
+    # so x = asin(dy), y = atan2(-dx, -dz) on the normalized direction.
+    dx, dy, dz = 0.0 - pos[0], sy / 2.0 - pos[1], 0.0 - pos[2]
     length = math.sqrt(dx * dx + dy * dy + dz * dz)
     if length < 1e-9:
         return transform3d(pos)  # light sits at the center; nothing to aim at

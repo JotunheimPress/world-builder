@@ -138,7 +138,6 @@ __2. `WorldEnvironment` — baseline atmosphere__
 - No tonemapping/glow fanciness in beta — defaults only
 
 __3. `DirectionalLight3D` — fill light (constant, dim)__
-
 - A low-energy (e.g. 0.2), slightly angled fill so *every* scene is minimally navigable regardless of what the LLM generated — your 7-light tavern would look fine without it, but a scene with one weak omni light wouldn't
 - Named `wb_fill_light` with metadata marking it builder-generated, so it's easy to identify/toggle later
 
@@ -187,3 +186,22 @@ __The new session's work queue, in order:__
 __Suggested opener for the new session:__ *"Start by reading `world-builder/docs/spec-wb-010-godot-builder.md` — the WB-010 spec with all decisions approved. Commit it, mirror to an issue, and begin implementation per the dev cycle."*
 
 That's everything — the durable artifacts (spec, task files, cheatsheet, gotchas log, Issues) carry all the state, so nothing depends on this conversation's memory. Good session; see you in the next one.
+
+---
+
+## Amendment — 2026-11-16 (A-2 visual-check findings)
+
+1. **Metadata identifiers must be slash-free.** Godot 4.7 rejects `/` in
+   metadata identifiers at load time (`set_meta` error), so the emitted
+   names are the flat `wb_meshy_prompt` / `wb_navmesh_hint` /
+   `wb_builder_generated` (fix: commit `ef8fffd`, spec §4 updated).
+2. **Scale is baked, not transformed.** Object `scale` is baked into
+   mesh/shape sizes (D-2 placeholder boxes included, so placeholders keep
+   the intended footprint) and node transforms are rotation-only — Godot
+   warns on non-uniform-scaled `StaticBody3D` and physics is unreliable in
+   that case.
+3. **D-3 aim point corrected.** Rooms are centered on the origin (walls at
+   ±size/2), so spots aim at the true room center `(0, size.y/2, 0)`, not
+   the `(size.x/2, size.y/2, size.z/2)` corner the first implementation
+   targeted (caught by A-2: both sconce spots visibly aimed wrong).
+

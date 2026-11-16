@@ -185,9 +185,72 @@ class TestBuildFixture(unittest.TestCase):
             expected = transform3d(
                 (obj.position.x, obj.position.y, obj.position.z),
                 (math.radians(obj.rotation_deg.x), math.radians(obj.rotation_deg.y), math.radians(obj.rotation_deg.z)),
-                (obj.scale.x, obj.scale.y, obj.scale.z),
             )
             self.assertIn(f"transform = {expected}", block, obj.id)
+
+    def test_object_transforms_are_rotation_only(self) -> None:
+        """A-2 finding: node transforms must never carry non-uniform scale —
+        every object basis row is a unit vector (pure rotation); scale is
+        baked into mesh/shape sizes instead."""
+        for obj in self.room.objects:
+            block = self._node_block(sanitize_node_name(obj.name))
+            match = re.search(r"transform = Transform3D\(([^)]*)\)", block)
+            assert match is not None
+            vals = [float(v) for v in match.group(1).split(",")]
+            for row in range(3):
+                norm = math.sqrt(sum(vals[row * 3 + c] ** 2 for c in range(3)))
+                self.assertAlmostEqual(norm, 1.0, places=6, msg=obj.id)
+            self.assertEqual(vals[9:], [obj.position.x, obj.position.y, obj.position.z])
+
+    def test_object_scale_baked_into_mesh_and_shape(self) -> None:
+        """A-2 finding: sizes reflect object scale. D-2 placeholders sized to
+        scale; primitive meshes and collision shapes likewise."""
+        desk = next(o for o in self.room.objects if o.name == "Heavy Wooden Desk")
+        self.assertEqual((desk.scale.x, desk.scale.y, desk.scale.z), (2.5, 0.8, 1.5))
+        # D-2 placeholder BoxMesh carries the baked size...
+        self.assertIn("size = Vector3(2.5, 0.8, 1.5)", self.text)
+        # ...and so does its box CollisionShape3D.
+        self.assertEqual(_sub_resource_types(self.text).count("BoxShape3D"), 3)
+        # Follow the desk child mesh node's ref to its BoxMesh sub-resource.
+        child = re.search(
+            r'type="MeshInstance3D" parent="\./wizards_study_main/Heavy Wooden Desk"\]\n'
+            r"(?:transform = Transform3D\([^)]*\)\n)?mesh = (SubResource\(\"[^\"]+\"\))",
+            self.text,
+        )
+        assert child is not None
+        sub_id = child.group(1)[len('SubResource("'):-2]
+        sub_start = self.text.index(f"[sub_resource type=\"BoxMesh\" id=\"{sub_id}\"]")
+        sub_block = self.text[sub_start:self.text.find("\n[", sub_start + 1)]
+        self.assertIn("size = Vector3(2.5, 0.8, 1.5)", sub_block)
+        # Primitive object: left sconce cylinder height baked from scale.y.
+        sconce = next(o for o in self.room.objects if o.name == "Left Wall Sconce")
+        self.assertEqual(sconce.primitive, "CylinderMesh")
+        self.assertIn(f"height = {fmt_float(sconce.scale.y)}", self.text)
+
+    def test_spots_aim_at_true_room_center(self) -> None:
+        """D-3 regression (A-2 finding): spot forward (-Z axis, read out of
+        the emitted basis) must equal the normalized direction toward the
+        room center (0, size.y/2, 0) — rooms are centered on the origin."""
+        sy = self.room.size.y
+        center = (0.0, sy / 2.0, 0.0)
+        spots = [light for light in self.room.lights if light.kind == "spot"]
+        self.assertEqual(len(spots), 2)
+        for light in spots:
+            block = self._node_block(sanitize_node_name(light.id))
+            match = re.search(r"transform = Transform3D\(([^)]*)\)", block)
+            assert match is not None
+            vals = [float(v) for v in match.group(1).split(",")]
+            forward = (-vals[2], -vals[5], -vals[8])
+            target = (
+                center[0] - light.position.x,
+                center[1] - light.position.y,
+                center[2] - light.position.z,
+            )
+            length = math.sqrt(sum(c * c for c in target))
+            target = tuple(c / length for c in target)
+            for axis in range(3):
+                self.assertAlmostEqual(forward[axis], target[axis], places=6, msg=light.id)
+
 
     def test_r3_every_light_present_with_energy_color(self) -> None:
         kinds = {"omni": "OmniLight3D", "spot": "SpotLight3D", "directional": "DirectionalLight3D"}
