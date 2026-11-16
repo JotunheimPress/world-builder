@@ -204,4 +204,12 @@ That's everything — the durable artifacts (spec, task files, cheatsheet, gotch
    ±size/2), so spots aim at the true room center `(0, size.y/2, 0)`, not
    the `(size.x/2, size.y/2, size.z/2)` corner the first implementation
    targeted (caught by A-2: both sconce spots visibly aimed wrong).
+4. **R-9 added (WB-020, 2026-11-16):** room-shell collision — the builder
+   emits a `FloorCollision` StaticBody3D (BoxShape3D slab size.x × 0.1 ×
+   size.z, top face flush with y = 0) and one static body per wall
+   (`WallNCollision` etc., BoxShape3D matching each wall mesh). Builder
+   constants, not schema fields; previously the shell had no collision and
+   a player would fall through the floor (gap found during the A-2
+   walkthrough, tracked on issue #2 before WB-020 picked it up).
+
 

@@ -157,8 +157,9 @@ class TestBuildFixture(unittest.TestCase):
         self.assertIn("format=3", header)
         self.assertIn(f"load_steps={subs + 1}", header)
         # Node count must match the contents: root + room + floor/walls
+        # + R-9 shell collision (floor body+shape, 4 wall bodies+shapes)
         # + per-object tree + lights + the four R-8 globals.
-        shell = 1 + 5  # room node + floor + 4 walls
+        shell = 1 + 5 + 10  # room node + 5 shell meshes + 10 R-9 collision nodes
         objects = sum(3 if obj.collision != "none" else 1 for obj in self.room.objects)
         expected_nodes = 1 + shell + objects + len(self.room.lights) + 4
         self.assertEqual(len(_node_lines(self.text)), expected_nodes)
@@ -178,6 +179,33 @@ class TestBuildFixture(unittest.TestCase):
         self.assertEqual(
             _sub_resource_types(self.text).count("BoxMesh"), 4 + custom_models
         )
+
+    def test_r9_shell_collision(self) -> None:
+        """WB-020 R-9: floor + walls get StaticBody3D + BoxShape3D collision."""
+        room = self.room
+        # Floor slab: size.x × 0.1 × size.z, top face flush with y=0.
+        floor_block = self._node_block("FloorCollision")
+        self.assertIn('type="StaticBody3D"', floor_block)
+        self.assertIn(
+            f"transform = {transform3d((0.0, -0.05, 0.0))}", floor_block
+        )
+        # Every wall gets a collision body at the wall mesh's transform.
+        sx, sy, sz = room.size.x, room.size.y, room.size.z
+        half_t = 0.05
+        expected_walls = {
+            "WallNCollision": ((sx, sy, 0.1), (0.0, sy / 2.0, -(sz / 2.0 + half_t))),
+            "WallSCollision": ((sx, sy, 0.1), (0.0, sy / 2.0, sz / 2.0 + half_t)),
+            "WallECollision": ((0.1, sy, sz), (sx / 2.0 + half_t, sy / 2.0, 0.0)),
+            "WallWCollision": ((0.1, sy, sz), (-(sx / 2.0 + half_t), sy / 2.0, 0.0)),
+        }
+        for body_name, (dims, origin) in expected_walls.items():
+            block = self._node_block(body_name)
+            self.assertIn('type="StaticBody3D"', block, body_name)
+            self.assertIn(f"transform = {transform3d(origin)}", block, body_name)
+        # Shape count: 3 object boxes (desk/chair/bookshelf) + 5 shell shapes.
+        self.assertEqual(_sub_resource_types(self.text).count("BoxShape3D"), 8)
+        # Each collision body has a CollisionShape3D child referencing a shape.
+        self.assertEqual(self.text.count('type="CollisionShape3D"'), 5 + 3)
 
     def test_r3_every_object_present_with_transform(self) -> None:
         for obj in self.room.objects:
@@ -209,8 +237,8 @@ class TestBuildFixture(unittest.TestCase):
         self.assertEqual((desk.scale.x, desk.scale.y, desk.scale.z), (2.5, 0.8, 1.5))
         # D-2 placeholder BoxMesh carries the baked size...
         self.assertIn("size = Vector3(2.5, 0.8, 1.5)", self.text)
-        # ...and so does its box CollisionShape3D.
-        self.assertEqual(_sub_resource_types(self.text).count("BoxShape3D"), 3)
+        # Shape count: 3 object boxes (desk/chair/bookshelf) + 5 R-9 shell shapes.
+        self.assertEqual(_sub_resource_types(self.text).count("BoxShape3D"), 8)
         # Follow the desk child mesh node's ref to its BoxMesh sub-resource.
         child = re.search(
             r'type="MeshInstance3D" parent="\./wizards_study_main/Heavy Wooden Desk"\]\n'
@@ -262,7 +290,8 @@ class TestBuildFixture(unittest.TestCase):
 
     def test_r4_collision_mapping(self) -> None:
         types = _sub_resource_types(self.text)
-        self.assertEqual(types.count("BoxShape3D"), 3)  # desk, chair, bookshelf
+        # desk, chair, bookshelf + 5 R-9 shell shapes (floor + 4 walls)
+        self.assertEqual(types.count("BoxShape3D"), 8)
         # collision="none" objects are bare MeshInstance3D, no body (R-4).
         rug = self._node_block("Stone Pattern Rug")
         self.assertIn('type="MeshInstance3D"', rug)

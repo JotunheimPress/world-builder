@@ -200,6 +200,40 @@ def _room_nodes(
             {"transform": transform3d(origin), "mesh": mesh},
         )
 
+    # R-9 (WB-020): room-shell collision — StaticBody3D + BoxShape3D for the
+    # floor and each wall so a player rig can stand and be contained (D-4).
+    # Builder constants, not schema fields; additive to the WB-010 output.
+    floor_shape = builder.add_sub_resource(
+        "BoxShape3D", {"size": vec3(sx, WALL_THICKNESS, sz)}
+    )
+    builder.add_node(
+        pool.unique("FloorCollision"),
+        "StaticBody3D",
+        room_path,
+        {"transform": transform3d((0.0, -WALL_THICKNESS / 2.0, 0.0))},
+    )
+    builder.add_node(
+        pool.unique("CollisionShape3D"),
+        "CollisionShape3D",
+        f"{room_path}/FloorCollision",
+        {"shape": floor_shape},
+    )
+    for name, dims, origin in walls:
+        wall_shape = builder.add_sub_resource("BoxShape3D", {"size": vec3(*dims)})
+        body_name = pool.unique(f"{name}Collision")
+        builder.add_node(
+            body_name,
+            "StaticBody3D",
+            room_path,
+            {"transform": transform3d(origin)},
+        )
+        builder.add_node(
+            pool.unique("CollisionShape3D"),
+            "CollisionShape3D",
+            f"{room_path}/{body_name}",
+            {"shape": wall_shape},
+        )
+
     for obj in room.objects:
         _object_nodes(builder, obj, room_path, pool, materials)
     for light in room.lights:
