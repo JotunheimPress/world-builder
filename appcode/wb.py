@@ -4,6 +4,11 @@
 Step B (spec §4): prompt box -> POST /api/generate (BFF -> engine.scene_pipeline)
 -> rendered scene view (summary, object table, lights, spawn, navmesh).
 
+Step C (spec A-3 + WB-010 handoff): health poll every 5 s drives the
+backend banner — Generate refuses while KoboldCPP is down and the UI
+recovers without a reload when it returns; "Send to builder" POSTs
+/api/scene/to-builder, dropping the scene JSON into the builder inbox.
+
 Patterns per docs/pytincture-api-cheatsheet.md (all verified in wapyt source):
 toolbar.on_click dispatch, sync handlers + spawn() for async work,
 attach_html for static layout, direct DOM innerHTML for re-renders.
@@ -57,6 +62,11 @@ class WorldBuilder(MainWindow):
         ColumnConfig(id="collision", header="Collision", width="7%"),
     ]
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._backend_ok: bool | None = None  # None = not probed yet
+        self._has_scene = False
+
     def load_ui(self):
         js.document.title = "World Builder"
         self.set_theme("dark" if bool(
@@ -72,6 +82,8 @@ class WorldBuilder(MainWindow):
             ToolbarSeparator(),
             ToolbarButton(id="generate", label="Generate scene", icon="mdi-auto-fix",
                           variant="primary", tooltip="POST /api/generate — prompt -> scene JSON"),
+            ToolbarButton(id="to-builder", label="Send to builder", icon="mdi-export",
+                          tooltip="POST /api/scene/to-builder — drop scene JSON into data/scenes_inbox for the Godot builder"),
             ToolbarText(id="genstatus", text=""),
         ]))
         self.toolbar.on_click(self._on_toolbar)
@@ -91,6 +103,7 @@ class WorldBuilder(MainWindow):
             "placeholder='random'/></label>"
             "<span style='opacity:0.6'>Generate runs the local LLM (30–60 s); "
             "result appears below.</span></div>"
+            "<div id='wb-banner'></div>"
             "<div id='wb-summary'></div>"
             "<div id='wb-objects' style='min-height:180px'></div>"
             "<pre id='wb-detail' style='font-size:12px;background:rgba(127,127,127,0.12);"
@@ -108,32 +121,80 @@ class WorldBuilder(MainWindow):
         )
         self.table.on_select(self._on_select_object)
 
+        # A-3: continuous health poll — first check immediately, then 5 s.
+        spawn(self._health_loop(), "health")
+
     def _on_toolbar(self, p) -> None:
         item = (p or {}).get("id")
         if item == "ping":
-            spawn(self._ping(), "ping")
+            spawn(self._check_health(report=True), "ping")
         elif item == "generate":
             spawn(self._generate(), "generate")
+        elif item == "to-builder":
+            spawn(self._send_to_builder(), "to-builder")
 
-    async def _ping(self):
+    # ---- backend state (A-3: banner, guarded Generate, no-reload recovery) ---
+
+    async def _health_loop(self):
+        import asyncio as _asyncio
+
+        while True:
+            await self._check_health()
+            await _asyncio.sleep(5.0)
+
+    async def _check_health(self, report: bool = False):
         from pyodide.http import pyfetch
 
         try:
             resp = await pyfetch("/api/health")
             data = await resp.json()
             ok = bool(resp.ok) and data.get("ok") is True
-        except Exception as e:  # noqa: BLE001 — surface any transport failure
-            ok = False
-            data = {"error": str(e)}
+            kobold_ok = bool(ok and data.get("kobold_ok"))
+        except Exception as e:  # noqa: BLE001 — transport failure = backend down
+            ok, kobold_ok, data = False, False, {"error": str(e)}
+
+        was_kobold_ok = self._backend_ok
+        self._backend_ok = kobold_ok
         self.toolbar.set_text(
-            "status", "backend: reachable" if ok else "backend: unreachable")
-        message(json.dumps(data) if ok else f"ping failed: {data}")
+            "status",
+            ("backend: kobold up" if kobold_ok else "backend: kobold DOWN")
+            if ok else "backend: unreachable",
+        )
+        self._render_banner(ok, kobold_ok)
+        if report:
+            message(json.dumps(data) if ok else f"ping failed: {data}")
+        elif was_kobold_ok is False and kobold_ok:
+            message("KoboldCPP is back — Generate re-enabled (no reload needed).")
+
+    def _render_banner(self, ok: bool, kobold_ok: bool) -> None:
+        banner = js.document.getElementById("wb-banner")
+        if kobold_ok:
+            banner.innerHTML = ""
+        elif ok:
+            banner.innerHTML = (
+                "<div style='padding:8px 12px;border-radius:6px;"
+                "background:rgba(255,170,0,0.15);color:#e6a23c;font-size:13px'>"
+                "⚠ KoboldCPP unreachable — the GPU may be in game/Blender mode. "
+                "Generate is disabled until it returns (checked every 5 s).</div>"
+            )
+        else:
+            banner.innerHTML = (
+                "<div style='padding:8px 12px;border-radius:6px;"
+                "background:rgba(255,0,0,0.15);color:#e65555;font-size:13px'>"
+                "⚠ World Builder backend unreachable at 127.0.0.1:5015 — "
+                "start it with <code>python service.py</code>. "
+                "This banner clears itself when it returns.</div>"
+            )
 
     # ---- generation flow (spec §4) -------------------------------------
 
     async def _generate(self):
         from pyodide.http import pyfetch
 
+        if self._backend_ok is False:
+            message("KoboldCPP is down — Generate is disabled. It will "
+                    "re-enable automatically when the backend returns.")
+            return
         prompt = (js.document.getElementById("wb-prompt").value or "").strip()
         if not prompt:
             message("Enter a scene description first.")
@@ -174,7 +235,37 @@ class WorldBuilder(MainWindow):
         self.toolbar.set_text("genstatus", f"done in {secs:.1f}s{tag}")
         message("Scene generated.")
 
+    # ---- WB-010 handoff (Step C) ----------------------------------------
+
+    async def _send_to_builder(self):
+        from pyodide.http import pyfetch
+
+        if not self._has_scene:
+            message("No scene to send — generate one first.")
+            return
+        try:
+            resp = await pyfetch(
+                "/api/scene/to-builder", method="POST",
+                headers={"Content-Type": "application/json"},
+                body="{}",
+            )
+            data = await resp.json()
+        except Exception as e:  # noqa: BLE001 — transport failures surface in UI
+            js.console.error(f"to-builder: {e!r}")
+            message(f"send to builder failed: {e}")
+            return
+        if not resp.ok or data.get("ok") is not True:
+            js.console.error(f"to-builder: {data!r}")
+            message(f"send to builder failed: {data.get('error', resp.status)}")
+            return
+        self.toolbar.set_text("genstatus", f"sent to builder: {data['file']}")
+        message(
+            f"Scene dropped into {data['inbox']} as {data['file']} — the "
+            "godot_builder watcher (if running) builds the .tscn within ~2 s."
+        )
+
     def _render_scene(self, result: dict) -> None:
+        self._has_scene = True
         scene = result["scene"]
         room = (scene.get("rooms") or [{}])[0]
         objects = room.get("objects") or []
