@@ -56,6 +56,16 @@ _FIELD_NOTES: list[str] = [
     "  chairs/stools go BESIDE tables with clearance (~0.5 m from the table"
     " edge, not overlapping it); the builder pushes overlapping furniture"
     " apart deterministically, but place them separated to keep your layout",
+    "  associations (keep a table/chair group together): chairs, stools and"
+    " other seats around a table get \"parent_id\": <the table's id>,"
+    " \"association\": \"furniture_set\"; decorative clusters (vases on a"
+    " shelf, candles around an altar) use \"association\": \"decor_group\"",
+    "    parent_id must name an object EARLIER in the objects list — emit"
+    " the table (or anchor piece) BEFORE its chairs/decor children",
+    "    the builder pulls each child within its cap so groups never drift:"
+    " furniture_set stays within 1.5 m of its parent, decor_group within"
+    " 2.5 m; set \"max_distance\": <meters> to force a tighter radius",
+    "    association fields are OPTIONAL — lone furniture omits them",
     "  objects with mount keep position/rotation_deg but the builder"
     " overrides them from the mount — put the free-placement values you"
     " would use, they are only a fallback",
@@ -86,8 +96,9 @@ _SYSTEM_TEMPLATE = (
 )
 
 
-_PROMPT_VERSION = "wb022-mount-5"  # v5: bottom-face height semantics (doors 0),
-# separation guidance (2026-11-17 live-tavern amendment)
+_PROMPT_VERSION = "wb023-assoc-6"  # v6: parent_id/association/max_distance
+# vocabulary, parent-before-child ordering, per-type distance caps
+# (WB-023 step 2; supersedes wb022-mount-5)
 
 
 def _to_chatml(messages: list[dict[str, str]]) -> str:
