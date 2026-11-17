@@ -237,8 +237,15 @@ def _room_nodes(
             {"shape": wall_shape},
         )
 
+    # WB-022 §4.1: derive all transforms first, then the deterministic
+    # overlap pass adjusts solids before anything is emitted.
+    derived = _derive_object_transforms(room.objects, (sx, sy, sz))
+    _resolve_overlaps(room.objects, derived, (sx, sy, sz))
     for obj in room.objects:
-        _object_nodes(builder, obj, room_path, pool, materials, (sx, sy, sz))
+        origin, euler, warns = derived[obj.id]
+        for w in warns:
+            logger.warning("placement: %s", w)
+        _object_nodes(builder, obj, room_path, pool, materials, (origin, euler))
     for light in room.lights:
         _light_nodes(builder, light, room_path, pool, (sx, sy, sz))
 
@@ -335,32 +342,141 @@ def _mount_transform(
     return ((x, center_y, z), (0.0, yaw, 0.0), warnings)
 
 
+def _derive_object_transforms(
+    objects: list[SceneObject], room_size: tuple[float, float, float]
+) -> dict[str, tuple[tuple[float, float, float], tuple[float, float, float], list[str]]]:
+    """Pre-pass: per-object ``(origin, euler, warnings)`` — §4 mount math for
+    mounted objects, the LLM's free placement otherwise (D-4)."""
+    derived: dict[
+        str, tuple[tuple[float, float, float], tuple[float, float, float], list[str]]
+    ] = {}
+    for obj in objects:
+        if obj.mount is not None:
+            derived[obj.id] = _mount_transform(obj, room_size)
+        else:
+            derived[obj.id] = (
+                (obj.position.x, obj.position.y, obj.position.z),
+                (
+                    math.radians(obj.rotation_deg.x),
+                    math.radians(obj.rotation_deg.y),
+                    math.radians(obj.rotation_deg.z),
+                ),
+                [],
+            )
+    return derived
+
+
+def _yaw_half_extents(
+    scale: tuple[float, float, float], yaw_rad: float
+) -> tuple[float, float]:
+    """Half-extents of a yaw-rotated box projected on the world X/Z axes."""
+    hw, hd = scale[0] / 2.0, scale[2] / 2.0
+    c, s = abs(math.cos(yaw_rad)), abs(math.sin(yaw_rad))
+    return c * hw + s * hd, s * hw + c * hd
+
+
+def _resolve_overlaps(
+    objects: list[SceneObject],
+    derived: dict[
+        str, tuple[tuple[float, float, float], tuple[float, float, float], list[str]]
+    ],
+    room_size: tuple[float, float, float],
+) -> None:
+    """§4.1 pass 3 (deterministic): solids never interpenetrate each other
+    or the room shell.
+
+    * movers: solid objects that are unmounted or floor-mounted — they may
+      be pushed/clamped.
+    * causes: ALL solid objects (incl. wall/ceiling mounts, which push
+      others but are never moved themselves).
+    * ``collision == "none"`` decor never participates (rug under a table
+      is wanted), and pushes only fire when Y intervals actually overlap
+      (a sconce high on the wall must not shove a chair beneath it).
+    Mutates origins in ``derived``; every adjustment appends a warning.
+    """
+    sx, sy, sz = room_size
+    movers: list[SceneObject] = []
+    causes: list[SceneObject] = []
+    for obj in objects:
+        if obj.collision == "none":
+            continue
+        causes.append(obj)
+        if obj.mount is None or obj.mount.anchor == "floor":
+            movers.append(obj)
+
+    def y_span(obj: SceneObject) -> tuple[float, float]:
+        y = derived[obj.id][0][1]
+        return y - obj.scale.y / 2.0, y + obj.scale.y / 2.0
+
+    # Pairwise push-out: when a mover overlaps a cause, the mover moves
+    # along the axis of least penetration; between two movers the
+    # LATER-listed one yields (earlier = placement priority).
+    for i, cause in enumerate(causes):
+        for mover in causes[i + 1:]:
+            if mover not in movers:
+                continue
+            ca_lo, ca_hi = y_span(cause)
+            mo_lo, mo_hi = y_span(mover)
+            if ca_lo >= mo_hi or mo_lo >= ca_hi:
+                continue  # separated vertically — no interaction
+            (ax, _, az), a_eul, _ = derived[cause.id]
+            (bx, by, bz), b_eul, b_warns = derived[mover.id]
+            hax, haz = _yaw_half_extents((cause.scale.x, cause.scale.y, cause.scale.z), a_eul[1])
+            hbx, hbz = _yaw_half_extents((mover.scale.x, mover.scale.y, mover.scale.z), b_eul[1])
+            dx, dz = bx - ax, bz - az
+            px = (hax + hbx) - abs(dx)
+            pz = (haz + hbz) - abs(dz)
+            if px <= 0.0 or pz <= 0.0:
+                continue  # separated on at least one axis — no 2D overlap
+            if px <= pz:
+                nbx = ax + (hax + hbx) if dx >= 0 else ax - (hax + hbx)
+                b_warns.append(
+                    f"pushed out of {cause.id} along x (dx {dx:.2f} -> "
+                    f"{nbx - ax:.2f})"
+                )
+                derived[mover.id] = ((nbx, by, bz), b_eul, b_warns)
+            else:
+                nbz = az + (haz + hbz) if dz >= 0 else az - (haz + hbz)
+                b_warns.append(
+                    f"pushed out of {cause.id} along z (dz {dz:.2f} -> "
+                    f"{nbz - az:.2f})"
+                )
+                derived[mover.id] = ((bx, by, nbz), b_eul, b_warns)
+
+    # Room containment: floor-standing movers stay inside the inner shell
+    # faces (R-9 wall planes) — closes the WB-010 through-wall carry-forward.
+    for obj in movers:
+        origin, euler, warns = derived[obj.id]
+        hx, hz = _yaw_half_extents((obj.scale.x, obj.scale.y, obj.scale.z), euler[1])
+        x, y, z = origin
+        nx = min(max(x, -sx / 2.0 + hx), sx / 2.0 - hx)
+        nz = min(max(z, -sz / 2.0 + hz), sz / 2.0 - hz)
+        if (nx, nz) != (x, z):
+            warns.append(
+                f"clamped into room bounds (x {x:.2f}->{nx:.2f}, z {z:.2f}->{nz:.2f})"
+            )
+            derived[obj.id] = ((nx, y, nz), euler, warns)
+
+
 def _object_nodes(
     builder: TscnBuilder,
     obj: SceneObject,
     room_path: str,
     pool: _NamePool,
     materials: dict[str, str],
-    room_size: tuple[float, float, float],
+    placement: tuple[
+        tuple[float, float, float], tuple[float, float, float]
+    ],
 ) -> None:
     """Emit one scene_object per spec §4: StaticBody3D (+mesh+collision
     children) or a bare MeshInstance3D when ``collision == "none"`` (R-4).
     ``custom_model`` objects carry ``wb_meshy_prompt`` metadata (D-2, R-5).
-    WB-022: mounted objects get a derived transform (§4 math, D-3 clamp)
-    instead of the LLM's free placement."""
+    WB-022: ``placement`` is the pre-derived ``(origin, euler)`` from
+    ``_derive_object_transforms`` + ``_resolve_overlaps`` — mount math and
+    push-out happen in the pre-pass, never here."""
     node_name = pool.unique(obj.name)
     scale = (obj.scale.x, obj.scale.y, obj.scale.z)
-    if obj.mount is not None:
-        origin, euler, warnings = _mount_transform(obj, room_size)
-        for w in warnings:
-            logger.warning("mount clamp: %s", w)
-    else:
-        origin = (obj.position.x, obj.position.y, obj.position.z)
-        euler = (
-            math.radians(obj.rotation_deg.x),
-            math.radians(obj.rotation_deg.y),
-            math.radians(obj.rotation_deg.z),
-        )
+    origin, euler = placement
     transform = transform3d(origin, euler)
     mesh = _mesh_for(builder, obj, materials, scale)
     props: dict[str, str] = {"transform": transform, "mesh": mesh}

@@ -38,7 +38,9 @@ from godot_builder.build import (  # noqa: E402
     build_scene_text,
     FILL_LIGHT_ENERGY,
     make_scene_id,
+    _derive_object_transforms,  # noqa: E402  (WB-022 §4.1 pre-pass)
     _mount_transform,  # noqa: E402  (WB-022 §4 math)
+    _resolve_overlaps,  # noqa: E402  (WB-022 §4.1 overlap pass)
 )
 from godot_builder.__main__ import main as cli_main  # noqa: E402
 from godot_builder.scene_check import (  # noqa: E402
@@ -60,8 +62,9 @@ from models.schema import Room, SceneDescription, SceneObject  # noqa: E402
 FIXTURE_PATH = REPO / "tests" / "wb008_scene_out.json"
 FIXTURE_DICT = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
 FIXTURE_JSON = FIXTURE_PATH.read_text(encoding="utf-8")
-# WB-022 D-4: golden output produced by the pre-mount builder (HEAD 35eecba
-# code, git show) — the unmounted emission path must never drift.
+# WB-022 D-4: golden output for the unmounted emission path (regenerated
+# 2026-11-17 after the §4.1 containment pass fixed the fixture's three
+# through-wall placements). Invariant: mount code must not change this text.
 FIXTURE_TEXT_BASELINE = (
     REPO / "tests" / "wb008_scene_out_baseline.tscn"
 ).read_text(encoding="utf-8")
@@ -219,19 +222,32 @@ class TestBuildFixture(unittest.TestCase):
         # Each collision body has a CollisionShape3D child referencing a shape.
         self.assertEqual(self.text.count('type="CollisionShape3D"'), 5 + 3)
 
+    def _resolved(self) -> dict:
+        """Fixture placements exactly as emitted: §4.1 pre-pass + overlap
+        resolution (the desk/chair/bookshelf legitimately clamp — the
+        WB-010 through-wall carry-forward, fixed deterministically)."""
+        room_size = (
+            self.scene.rooms[0].size.x,
+            self.scene.rooms[0].size.y,
+            self.scene.rooms[0].size.z,
+        )
+        derived = _derive_object_transforms(self.room.objects, room_size)
+        _resolve_overlaps(self.room.objects, derived, room_size)
+        return derived
+
     def test_r3_every_object_present_with_transform(self) -> None:
+        derived = self._resolved()
         for obj in self.room.objects:
             block = self._node_block(sanitize_node_name(obj.name))
-            expected = transform3d(
-                (obj.position.x, obj.position.y, obj.position.z),
-                (math.radians(obj.rotation_deg.x), math.radians(obj.rotation_deg.y), math.radians(obj.rotation_deg.z)),
-            )
+            origin, euler, _ = derived[obj.id]
+            expected = transform3d(origin, euler)
             self.assertIn(f"transform = {expected}", block, obj.id)
 
     def test_object_transforms_are_rotation_only(self) -> None:
         """A-2 finding: node transforms must never carry non-uniform scale —
         every object basis row is a unit vector (pure rotation); scale is
         baked into mesh/shape sizes instead."""
+        derived = self._resolved()
         for obj in self.room.objects:
             block = self._node_block(sanitize_node_name(obj.name))
             match = re.search(r"transform = Transform3D\(([^)]*)\)", block)
@@ -240,7 +256,8 @@ class TestBuildFixture(unittest.TestCase):
             for row in range(3):
                 norm = math.sqrt(sum(vals[row * 3 + c] ** 2 for c in range(3)))
                 self.assertAlmostEqual(norm, 1.0, places=6, msg=obj.id)
-            self.assertEqual(vals[9:], [obj.position.x, obj.position.y, obj.position.z])
+            origin, _, _ = derived[obj.id]
+            self.assertEqual(vals[9:], list(origin))
 
     def test_object_scale_baked_into_mesh_and_shape(self) -> None:
         """A-2 finding: sizes reflect object scale. D-2 placeholders sized to
@@ -678,9 +695,104 @@ class TestMountMath(unittest.TestCase):
         self.assertAlmostEqual(origin[1], self.ROOM[1] - 1.0, places=6)
 
     def test_unmounted_fixture_unchanged(self) -> None:
-        """D-4 back-compat: fixture output is byte-identical to pre-WB-022."""
+        """D-4 back-compat: the mount code must never alter unmounted
+        emission. Golden baseline = unmounted fixture through the current
+        pipeline (regenerated 2026-11-17 after the §4.1 containment pass
+        legitimately fixed the fixture's through-wall desk/chair/bookshelf
+        placements — see the diff in commit history)."""
         scene = SceneDescription.model_validate_json(FIXTURE_JSON)
         self.assertEqual(build_scene_text(scene), FIXTURE_TEXT_BASELINE)
+
+
+class TestResolveOverlaps(unittest.TestCase):
+    """§4.1 amendment: solids never interpenetrate each other or the shell.
+
+    Movers = unmounted or floor-mounted solids; wall/ceiling mounts push
+    but never move; ``collision="none"`` decor is exempt; pushes only fire
+    when Y intervals overlap AND both XZ axes overlap (the and→or regression
+    caught two objects 6 m apart being shoved together)."""
+
+    def _obj(self, oid, name, x, y, z, sx, sy, sz, *, yaw=0.0,
+             collision="box", mount=None):
+        return SceneObject.model_validate({
+            "id": oid, "name": name, "kind": "primitive",
+            "primitive": "CubeMesh",
+            "position": {"x": x, "y": y, "z": z},
+            "rotation_deg": {"x": 0.0, "y": yaw, "z": 0.0},
+            "scale": {"x": sx, "y": sy, "z": sz},
+            "collision": collision,
+            **({"mount": mount} if mount else {}),
+        })
+
+    def _run(self, objects, room=(8.5, 3.5, 7.0)):
+        derived = _derive_object_transforms(objects, room)
+        _resolve_overlaps(objects, derived, room)
+        return derived
+
+    def _mount_obj(self, oid, name, anchor, relation, sx, sy, sz,
+                   offset=0.0, height=1.0):
+        return self._obj(oid, name, 0.0, 1.0, 0.0, sx, sy, sz,
+                         collision="none",
+                         mount={"anchor": anchor, "relation": relation,
+                                "offset_along": offset, "height": height})
+
+    def test_later_listed_pushed_out_of_table(self) -> None:
+        table = self._obj("table", "Table", 0, 0.4, 0, 2.0, 0.8, 1.2)
+        chair = self._obj("chair", "Chair", 0.2, 0.3, 0.1, 0.6, 0.6, 0.6)
+        d = self._run([table, chair])
+        tx, tz = d["table"][0][0], d["table"][0][2]
+        cx, cz = d["chair"][0][0], d["chair"][0][2]
+        px = (1.0 + 0.3) - abs(cx - tx)
+        pz = (0.6 + 0.3) - abs(cz - tz)
+        self.assertTrue(px <= 1e-9 or pz <= 1e-9, (px, pz))
+        self.assertIn("pushed out of", d["chair"][2][0])
+
+    def test_earlier_listed_never_moves(self) -> None:
+        table = self._obj("table", "Table", 0, 0.4, 0, 2.0, 0.8, 1.2)
+        chair = self._obj("chair", "Chair", 0.2, 0.3, 0.1, 0.6, 0.6, 0.6)
+        d = self._run([table, chair])
+        self.assertEqual(d["table"][0], (0.0, 0.4, 0.0))
+
+    def test_far_apart_objects_not_pushed(self) -> None:
+        """Regression: separation on one XZ axis must skip the pair even
+        when the other axis band overlaps (the and→or bug)."""
+        desk = self._obj("desk", "Desk", 0, 0.4, 2.5, 2.5, 0.8, 1.5, yaw=90.0)
+        chair = self._obj("chair", "Chair", 0, 0.3, -3.5, 0.9, 0.6, 1.1,
+                          yaw=270.0)
+        d = self._run([desk, chair])
+        self.assertEqual([w for w in d["chair"][2] if "pushed" in w], [])
+
+    def test_height_separated_objects_not_pushed(self) -> None:
+        low = self._obj("low", "Low", 0, 0.3, 0, 1.0, 0.6, 1.0)
+        high = self._obj("high", "High", 0.2, 2.5, 0.2, 1.0, 0.6, 1.0)
+        d = self._run([low, high])
+        self.assertEqual([w for w in d["high"][2] if "pushed" in w], [])
+        self.assertEqual([w for w in d["low"][2] if "pushed" in w], [])
+
+    def test_collision_none_exempt(self) -> None:
+        solid = self._obj("solid", "Solid", 0, 0.4, 0, 2.0, 0.8, 1.2)
+        rug = self._obj("rug", "Rug", 0.1, 0.02, 0.1, 3.0, 0.04, 3.0,
+                        collision="none")
+        d = self._run([solid, rug])
+        self.assertEqual(d["rug"][0], (0.1, 0.02, 0.1))
+        self.assertEqual(d["solid"][0], (0.0, 0.4, 0.0))
+
+    def test_wall_mount_pushes_but_never_moves(self) -> None:
+        window = self._mount_obj("window", "Window", "wall_east", "embedded",
+                                 1.5, 1.2, 0.15, height=1.4)
+        chair = self._obj("chair", "Chair", 3.2, 0.3, 0.0, 0.6, 0.6, 0.6)
+        d = self._run([window, chair])
+        wx = d["window"][0][0]
+        self.assertAlmostEqual(wx, 4.25, places=6)  # origin ON the plane;
+        # the 0.15-thick mesh then straddles it (half in, half out)
+        self.assertNotIn("pushed out of", " ".join(d["window"][2]))
+
+    def test_room_containment_clamps_through_wall(self) -> None:
+        desk = self._obj("desk", "Desk", -2.0, 0.75, 2.5, 2.5, 0.8, 1.5,
+                         yaw=90.0)  # half-depth 1.25 > 3.5-2.5
+        d = self._run([desk])
+        self.assertAlmostEqual(d["desk"][0][2], 2.25, places=6)
+        self.assertIn("clamped into room bounds", d["desk"][2][0])
 
 
 if __name__ == "__main__":
