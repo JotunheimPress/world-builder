@@ -107,6 +107,8 @@ class WorldBuilder(MainWindow):
             "result appears below.</span></div>"
             "<div id='wb-banner'></div>"
             "<div id='wb-summary'></div>"
+            "<div style='opacity:0.65;font-size:12px'>Click on a row to see "
+            "its JSON in the details pane below.</div>"
             "<div id='wb-objects' style='min-height:180px'></div>"
             "<pre id='wb-detail' style='font-size:12px;background:rgba(127,127,127,0.12);"
             "padding:8px;border-radius:6px;white-space:pre-wrap'></pre></div>",

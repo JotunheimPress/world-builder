@@ -4,10 +4,12 @@ Usage (from the repo root, so the relative data/ defaults resolve)::
 
     python -m godot_builder build <file.json>   # one-shot build (R-1)
     python -m godot_builder watch [--poll-seconds N]   # inbox loop (R-6)
+    python -m godot_builder sync                # backfill scene-check harness (WB-021)
 
-Environment (spec §3):
-    SCENE_INBOX   inbox directory  (default ``data/scenes_inbox/``)
-    SCENE_OUTBOX  output root      (default ``data/scenes_outbox/``)
+Environment (spec §3 + WB-021):
+    SCENE_INBOX      inbox directory  (default ``data/scenes_inbox/``)
+    SCENE_OUTBOX     output root      (default ``data/scenes_outbox/``)
+    SCENE_CHECK_DIR  walkthrough harness root (default ``~/scene_check``)
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from godot_builder.build import BuildError, build_json
+from godot_builder.scene_check import scene_check_dir, sync_outbox
 from godot_builder.watch import FAILED_DIR, POLL_SECONDS, watch_inbox
 
 logger = logging.getLogger(__name__)
@@ -53,9 +56,23 @@ def _run_watch(poll_seconds: float) -> int:
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
     try:
-        watch_inbox(_inbox(), _outbox(), FAILED_DIR, poll_seconds)
+        watch_inbox(
+            _inbox(), _outbox(), FAILED_DIR, poll_seconds,
+            sync_dir=scene_check_dir(),  # WB-021: every build lands in the harness
+        )
     except KeyboardInterrupt:
         logger.info("watch stopped")
+    return 0
+
+
+def _run_sync() -> int:
+    """One-shot backfill of the scene-check harness from the outbox (WB-021)."""
+    results = sync_outbox(_outbox(), scene_check_dir())
+    if not results:
+        print("outbox is empty — nothing to sync")
+        return 0
+    for scene_id, status in sorted(results.items()):
+        print(f"{scene_id}: {status}")
     return 0
 
 
@@ -77,9 +94,16 @@ def main(argv: list[str] | None = None) -> int:
         help=f"poll interval (default {POLL_SECONDS})",
     )
 
+    sub.add_parser(
+        "sync",
+        help="backfill the scene-check harness (~/scene_check) from the outbox",
+    )
+
     args = parser.parse_args(argv)
     if args.command == "build":
         return _run_build(args.json_file)
+    if args.command == "sync":
+        return _run_sync()
     return _run_watch(args.poll_seconds)
 
 

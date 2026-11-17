@@ -6,13 +6,29 @@ extends Node3D
 ## yyyymmdd-hhmmss>" (spec §3), so the lexicographically greatest
 ## directory name is always the most recently built scene — no
 ## per-build rewiring of this template is ever needed.
+##
+## WB-021 R-3: set WB_SCENE=<scene-id> in the environment to load that
+## specific scene instead of the newest (handy for the ~/scene_check
+## walkthrough harness). Unknown ids fall back to newest with a warning.
 
 const SCENES_DIR := "res://scenes"
 const SCENE_FILENAME := "scene_001.tscn"
 const PLAYER_SCENE := "res://player.tscn"  # WB-020 desktop rig (D-3)
+const SCENE_ID_ENV := "WB_SCENE"  # WB-021 scene-selection override
 
 
 func _ready() -> void:
+	var requested := OS.get_environment(SCENE_ID_ENV)
+	if not requested.is_empty():
+		var picked := _find_scene(requested)
+		if picked.is_empty():
+			push_warning(
+				"WB_SCENE=%s matched no scene under %s — loading newest."
+				% [requested, SCENES_DIR]
+			)
+		else:
+			_load_scene(picked)
+			return
 	var scene_path := _find_newest_scene()
 	if scene_path.is_empty():
 		push_error(
@@ -21,6 +37,10 @@ func _ready() -> void:
 			% [SCENES_DIR, SCENE_FILENAME]
 		)
 		return
+	_load_scene(scene_path)
+
+
+func _load_scene(scene_path: String) -> void:
 	var packed: PackedScene = load(scene_path)
 	if packed == null:
 		push_error("Failed to load scene: %s" % scene_path)
@@ -73,3 +93,11 @@ func _find_newest_scene() -> String:
 	if best_dir.is_empty():
 		return ""
 	return "%s/%s/%s" % [SCENES_DIR, best_dir, SCENE_FILENAME]
+
+
+## WB-021 R-3: exact scene-id lookup for the WB_SCENE env override.
+func _find_scene(scene_id: String) -> String:
+	var candidate := "%s/%s/%s" % [SCENES_DIR, scene_id, SCENE_FILENAME]
+	if ResourceLoader.exists(candidate):
+		return candidate
+	return ""

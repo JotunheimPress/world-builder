@@ -26,6 +26,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
@@ -37,6 +38,11 @@ from godot_builder.build import (  # noqa: E402
     build_scene_text,
     FILL_LIGHT_ENERGY,
     make_scene_id,
+)
+from godot_builder.__main__ import main as cli_main  # noqa: E402
+from godot_builder.scene_check import (  # noqa: E402
+    sync_outbox,
+    sync_scene_dir,
 )
 from godot_builder.emit_tscn import (  # noqa: E402
     TscnBuilder,
@@ -432,6 +438,103 @@ class TestWatch(unittest.TestCase):
             )
             for name in ("in", "out", "failed"):
                 self.assertTrue((root / name).is_dir())
+
+
+class TestSceneCheckSync(unittest.TestCase):
+    """WB-021 Part B — harness sync rules (R-1 copy-only, R-2 idempotent,
+    R-4 skip incomplete) and the watcher post-build hook."""
+
+    def setUp(self) -> None:
+        self.scene = SceneDescription.model_validate_json(
+            (REPO / "tests" / "wb008_scene_out.json").read_text(encoding="utf-8")
+        )
+
+    def _build_one(self, outbox: Path, name: str = "Sync Test Room") -> Path:
+        payload = json.loads(self.scene.model_dump_json())
+        payload["name"] = name
+        inbox = outbox.parent / "in"
+        inbox.mkdir(parents=True, exist_ok=True)
+        src = inbox / "drop.json"
+        src.write_text(json.dumps(payload), encoding="utf-8")
+        process_inbox(inbox, outbox, outbox.parent / "failed")
+        built = sorted(outbox.iterdir())
+        return built[0]
+
+    def test_sync_copies_complete_scene(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            outbox = Path(tmp) / "outbox"
+            outbox.mkdir()
+            scene_dir = self._build_one(outbox)
+            dest = Path(tmp) / "harness"
+            self.assertEqual(sync_scene_dir(scene_dir, dest), "copied")
+            synced = dest / "scenes" / scene_dir.name
+            self.assertTrue((synced / "scene_001.tscn").is_file())
+            self.assertTrue((synced / "scene.json").is_file())
+            # R-1: outbox untouched
+            self.assertTrue((scene_dir / "scene_001.tscn").is_file())
+
+    def test_sync_idempotent_and_never_clobbers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            outbox = Path(tmp) / "outbox"
+            outbox.mkdir()
+            scene_dir = self._build_one(outbox)
+            dest = Path(tmp) / "harness"
+            self.assertEqual(sync_scene_dir(scene_dir, dest), "copied")
+            marker = dest / "scenes" / scene_dir.name / "marker.txt"
+            marker.write_text("local edit")
+            self.assertEqual(sync_scene_dir(scene_dir, dest), "skipped")  # R-2
+            self.assertEqual(marker.read_text(), "local edit")
+
+    def test_sync_skips_incomplete_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "outbox" / "half-built-20261117-000000"
+            stub.mkdir(parents=True)
+            dest = Path(tmp) / "harness"
+            self.assertEqual(sync_scene_dir(stub, dest), "invalid")  # R-4
+            self.assertFalse((dest / "scenes" / stub.name).exists())
+
+    def test_sync_outbox_backfills_all(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            outbox = Path(tmp) / "outbox"
+            outbox.mkdir()
+            self._build_one(outbox, "Room One")
+            self._build_one(outbox, "Room Two")
+            dest = Path(tmp) / "harness"
+            results = sync_outbox(outbox, dest)
+            self.assertEqual(sorted(results.values()), ["copied", "copied"])
+            self.assertEqual(len(list((dest / "scenes").iterdir())), 2)
+            # second pass: all skipped
+            self.assertEqual(sorted(sync_outbox(outbox, dest).values()), ["skipped", "skipped"])
+
+    def test_watcher_syncs_after_build(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inbox = root / "in"
+            inbox.mkdir()
+            outbox = root / "outbox"
+            harness = root / "harness"
+            payload = json.loads(self.scene.model_dump_json())
+            (inbox / "drop.json").write_text(json.dumps(payload), encoding="utf-8")
+            results = process_inbox(inbox, outbox, root / "failed", sync_dir=harness)
+            self.assertTrue(results[0][1].startswith("built "))
+            synced = list((harness / "scenes").iterdir())
+            self.assertEqual(len(synced), 1)
+            self.assertTrue((synced[0] / "scene_001.tscn").is_file())
+
+    def test_sync_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            outbox = Path(tmp) / "outbox"
+            outbox.mkdir()
+            self._build_one(outbox, "Cli Room")
+            harness = Path(tmp) / "harness"
+            with patch.dict(
+                "os.environ",
+                {"SCENE_OUTBOX": str(outbox), "SCENE_CHECK_DIR": str(harness)},
+            ):
+                self.assertEqual(cli_main(["sync"]), 0)
+            self.assertEqual(
+                len(list((harness / "scenes").iterdir())), 1,
+            )
 
 
 if __name__ == "__main__":
