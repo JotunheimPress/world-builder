@@ -81,16 +81,54 @@ Room boundaries: walls centered on planes x=±size.x/2 and z=±size.z/2
 
 | Anchor | Embedded center | Adjacent center | Yaw |
 |---|---|---|---|
-| wall_north (z=+sz/2) | z=+sz/2 | z=+sz/2−t/2 | 0 |
-| wall_south (z=−sz/2) | z=−sz/2 | z=−sz/2+t/2 | 0 |
-| wall_east (x=+sz/2) | x=+sz/2 | x=+sz/2−t/2 | 90 |
-| wall_west (x=−sz/2) | x=−sz/2 | x=−sz/2+t/2 | 90 |
+| wall_north (z=-sz/2) | z=-sz/2 | z=-sz/2+t/2 | 180 |
+| wall_south (z=+sz/2) | z=+sz/2 | z=+sz/2-t/2 | 0 |
+| wall_east (x=+sx/2) | x=+sx/2 | x=+sx/2-t/2 | 90 |
+| wall_west (x=-sx/2) | x=-sx/2 | x=-sx/2+t/2 | 270 |
+
+(Signs and yaws corrected 2026-11-17: the shell emits WallN at z=-sz/2;
+`_MOUNT_WALLS` in `godot_builder/build.py` is authoritative.)
 
 where `t` = mounted thickness (scale.z). Height: center y = sill + scale.y/2.
 Width runs along the wall tangent; `offset_along` shifts along it, clamped
 so the object stays within the wall span (D-3). `floor/on`: y=scale.y/2,
 x/z from `position`. `ceiling/hanging`: top at size.y−height, x/z from
 `position`. Wall-span and ceiling-height clamps emit warnings.
+
+## 4.1 Placement resolution pass (amendment 2026-11-17)
+
+Live-tavern A-2 findings: doors floated (LLM treated `height` as a window
+sill), furniture floated (furniture skipped `mount` entirely and rode the
+free-placement path), and chairs interpenetrated tables. Resolution, in
+priority order (offload from the LLM wherever deterministic math suffices):
+
+1. **Height semantics (unchanged math, clarified contract):** `height` is
+   ALWAYS the distance from the anchor surface to the object's BOTTOM face
+   (`hanging`: to its TOP face). Prompt v4 carries a per-type table:
+   doors 0, windows 0.8-1.5 (sill), paintings/sconces 1.5-2.0. Builder
+   clamps bottom >= 0 with a warning (already implemented).
+2. **Furniture mounts the floor (prompt v4):** tables, chairs, beds,
+   shelves, crates - anything that stands on the floor - MUST emit
+   `mount: {anchor: floor, relation: on}`. Builder derives y=scale.y/2
+   (rests exactly on the floor) and honors position.x/z. Free-placed
+   objects remain supported for back-compat but the prompt steers away.
+3. **Non-interpenetration pass (new, deterministic):** after all mount
+   transforms are derived, the builder computes axis-aligned bounding
+   boxes (yaw-aware extents) for every SOLID object (`collision != none`):
+   - **object vs object:** overlap => the LATER-listed object is pushed
+     out along the minimal horizontal translation (earlier list position
+     = placement priority).
+   - **object vs room:** floor-standing solids are clamped fully inside
+     the inner shell faces (R-9 wall planes) with warnings. This also
+     closes the WB-010 "desk through the wall" carry-forward.
+   - **exemptions:** wall/ceiling-mounted objects are never moved (the
+     mount guarantee outranks overlap), and they are exempt as overlap
+     CAUSES only vs their own anchor wall; `collision: none` decor
+     (rugs under tables are wanted) never participates.
+   - every push/clamp logs a warning line (diagnosable, never fatal).
+
+No schema or grammar change (same `mount` field, clarified semantics).
+Prompt version bumps to `wb022-mount-4`.
 
 ## 5. Out of scope
 
@@ -107,3 +145,6 @@ semantic repair rounds; multi-room surfaces.
 - **A-2 (live):** UI-generated scene containing windows/doors builds with
   them embedded, parallel, and flush in the walkthrough harness
   (`~/scene_check`); clamped over-wide mounts visible in the log.
+  Amendment A-2 additions: doors rest ON the floor (height 0), furniture
+  stands on the floor plane, chairs sit beside (not inside) tables, and
+  no solid object pokes through a wall - verified visually in the harness.
