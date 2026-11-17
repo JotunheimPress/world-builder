@@ -53,6 +53,9 @@ FILL_LIGHT_ENERGY = 0.2  # wb_fill_light, dim by design (R-8)
 # WB-022 amendment 2: wall mounts with a sill at or below this height are
 # treated as floor-reaching (doors/archways) and snapped to y=0.
 WALL_MOUNT_FLOOR_SNAP = 0.25
+# WB-023: default parent-child distance caps per association kind (R-5);
+# a child's explicit max_distance overrides its kind default.
+ASSOCIATION_DEFAULT_CAPS = {"furniture_set": 1.5, "decor_group": 2.5}
 FILL_LIGHT_EULER_DEG = (-30.0, -45.0, 0.0)  # "slightly angled"
 
 # schema `collision` -> Godot 4 shape class (spec §4).
@@ -243,6 +246,7 @@ def _room_nodes(
     # WB-022 §4.1: derive all transforms first, then the deterministic
     # overlap pass adjusts solids before anything is emitted.
     derived = _derive_object_transforms(room.objects, (sx, sy, sz))
+    _enforce_association_caps(room.objects, derived)
     _resolve_overlaps(room.objects, derived, (sx, sy, sz))
     for obj in room.objects:
         origin, euler, warns = derived[obj.id]
@@ -386,6 +390,55 @@ def _yaw_half_extents(
     hw, hd = scale[0] / 2.0, scale[2] / 2.0
     c, s = abs(math.cos(yaw_rad)), abs(math.sin(yaw_rad))
     return c * hw + s * hd, s * hw + c * hd
+
+
+def _enforce_association_caps(
+    objects: list[SceneObject],
+    derived: dict[
+        str, tuple[tuple[float, float, float], tuple[float, float, float], list[str]]
+    ],
+) -> None:
+    """WB-023 pass 2 (deterministic): associated children stay near their
+    parent — closes the live-tavern chair-drift finding.
+
+    * cap = child.max_distance if set, else the association kind's default
+      (``ASSOCIATION_DEFAULT_CAPS``).
+    * pull is horizontal-only (XZ), preserving the child's height and the
+      parent->child direction: the child lands exactly ON the cap boundary.
+    * wall/ceiling-mounted children are exempt — a decor_grouped sconce
+      keeps its wall anchor (mount math wins over association pull).
+    * runs BEFORE ``_resolve_overlaps`` so a pulled-in child that would
+      still overlap the parent (cap < parent extent) gets pushed out by
+      the normal clearance pass — the resolver owns non-penetration.
+    Mutates origins in ``derived``; every pull appends a warning.
+    """
+    for obj in objects:
+        if obj.parent_id is None or obj.association is None:
+            continue
+        if obj.parent_id not in derived:
+            continue  # unreachable via R-1, kept defensive
+        if (
+            obj.mount is not None
+            and obj.mount.anchor != "floor"
+        ):
+            continue  # wall/ceiling mounts are anchored — exempt
+        cap = (
+            obj.max_distance
+            if obj.max_distance is not None
+            else ASSOCIATION_DEFAULT_CAPS[obj.association]
+        )
+        (px, _, pz), _, _ = derived[obj.parent_id]
+        (x, y, z), eul, warns = derived[obj.id]
+        dx, dz = x - px, z - pz
+        dist = math.hypot(dx, dz)
+        if dist <= cap:
+            continue  # dist == 0 (centered above parent) is legal: chandelier
+        nx, nz = px + dx / dist * cap, pz + dz / dist * cap
+        warns.append(
+            f"pulled within {obj.association} cap of {obj.parent_id} "
+            f"({dist:.2f} -> {cap:.2f} m)"
+        )
+        derived[obj.id] = ((nx, y, nz), eul, warns)
 
 
 def _resolve_overlaps(

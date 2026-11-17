@@ -39,6 +39,8 @@ from godot_builder.build import (  # noqa: E402
     FILL_LIGHT_ENERGY,
     make_scene_id,
     _derive_object_transforms,  # noqa: E402  (WB-022 §4.1 pre-pass)
+    _enforce_association_caps,  # noqa: E402  (WB-023 cap pass)
+    ASSOCIATION_DEFAULT_CAPS,  # noqa: E402
     _mount_transform,  # noqa: E402  (WB-022 §4 math)
     _resolve_overlaps,  # noqa: E402  (WB-022 §4.1 overlap pass)
 )
@@ -869,6 +871,127 @@ class TestResolveOverlaps(unittest.TestCase):
         origin_w, _eul_w, warns_w = _mount_transform(window, room)
         self.assertAlmostEqual(origin_w[1], 0.9 + 1.2 / 2.0, places=6)
         self.assertEqual(warns_w, [])
+
+
+class TestAssociationCaps(unittest.TestCase):
+    """WB-023 pass 2: associated children stay within reach of their parent.
+
+    Pull is XZ-only onto the cap boundary, parent->child direction
+    preserved; explicit ``max_distance`` beats the kind default; wall/
+    ceiling-mounted children are exempt (mount math wins); runs before
+    the resolver, so a cap smaller than the parent's extent still ends
+    in a non-penetrating placement.
+    """
+
+    def _obj(self, oid, name, x, y, z, sx, sy, sz, *, yaw=0.0,
+             collision="box", mount=None, parent_id=None,
+             association=None, max_distance=None):
+        payload = {
+            "id": oid, "name": name, "kind": "primitive",
+            "primitive": "CubeMesh",
+            "position": {"x": x, "y": y, "z": z},
+            "rotation_deg": {"x": 0.0, "y": yaw, "z": 0.0},
+            "scale": {"x": sx, "y": sy, "z": sz},
+            "collision": collision,
+        }
+        if mount:
+            payload["mount"] = mount
+        if parent_id:
+            payload["parent_id"] = parent_id
+        if association:
+            payload["association"] = association
+        if max_distance is not None:
+            payload["max_distance"] = max_distance
+        return SceneObject.model_validate(payload)
+
+    def _run(self, objects, room=(8.5, 3.5, 7.0), resolve=True):
+        derived = _derive_object_transforms(objects, room)
+        _enforce_association_caps(objects, derived)
+        if resolve:
+            _resolve_overlaps(objects, derived, room)
+        return derived
+
+    def test_child_beyond_default_cap_pulled_to_boundary(self) -> None:
+        table = self._obj("table", "Table", 0, 0.4, 0, 2.0, 0.8, 1.2)
+        cap = ASSOCIATION_DEFAULT_CAPS["furniture_set"]
+        # 3 m out on +X — well past the 1.5 m furniture_set default
+        chair = self._obj("chair", "Chair", 3.0, 0.3, 0.0, 0.6, 0.6, 0.6,
+                          parent_id="table", association="furniture_set")
+        d = self._run([table, chair])
+        cx, cz = d["chair"][0][0], d["chair"][0][2]
+        self.assertAlmostEqual(math.hypot(cx, cz), cap, places=6)
+        self.assertAlmostEqual(cx, cap, places=6)  # direction preserved
+        self.assertAlmostEqual(cz, 0.0, places=6)
+        self.assertAlmostEqual(d["chair"][0][1], 0.3, places=6)  # y untouched
+        self.assertIn("cap of table", d["chair"][2][0])
+
+    def test_explicit_max_distance_overrides_kind_default(self) -> None:
+        table = self._obj("table", "Table", 0, 0.4, 0, 2.0, 0.8, 1.2)
+        chair = self._obj("chair", "Chair", 1.1, 0.3, 0.0, 0.6, 0.6, 0.6,
+                          parent_id="table", association="furniture_set",
+                          max_distance=1.2)
+        # caps-only: 1.1 m < explicit 1.2 -> cap pass leaves it alone even
+        # though 1.1 < the 1.5 kind default would also allow it
+        d = self._run([table, chair], resolve=False)
+        self.assertEqual(d["chair"][0], (1.1, 0.3, 0.0))
+        self.assertEqual([w for w in d["chair"][2] if "cap" in w], [])
+        # full pipeline: chair starts inside the table footprint, so the
+        # resolver still pushes it out (caps pass never authorizes overlap)
+        d2 = self._run([table, chair])
+        tx, tz = d2["table"][0][0], d2["table"][0][2]
+        px = (1.0 + 0.3) - abs(d2["chair"][0][0] - tx)
+        pz = (0.6 + 0.3) - abs(d2["chair"][0][2] - tz)
+        self.assertTrue(px <= 1e-9 or pz <= 1e-9, (px, pz))
+
+    def test_child_within_cap_untouched(self) -> None:
+        table = self._obj("table", "Table", 0, 0.4, 0, 2.0, 0.8, 1.2)
+        chair = self._obj("chair", "Chair", 0.0, 0.3, 1.4, 0.6, 0.6, 0.6,
+                          parent_id="table", association="furniture_set")
+        d = self._run([table, chair], resolve=False)
+        # 1.4 m out on +Z, clear of the table's 0.6 z-half-extent: within
+        # the 1.5 cap and non-overlapping, so nothing moves at all
+        self.assertEqual(d["chair"][0], (0.0, 0.3, 1.4))
+        self.assertEqual([w for w in d["chair"][2] if "cap" in w], [])
+
+    def test_decor_group_default_cap(self) -> None:
+        table = self._obj("parent", "Parent", 0, 0.4, 0, 1.0, 0.8, 1.0)
+        decor = self._obj("decor", "Decor", 0.0, 0.3, 4.0, 0.4, 0.4, 0.4,
+                          parent_id="parent", association="decor_group")
+        d = self._run([table, decor])
+        self.assertAlmostEqual(
+            math.hypot(d["decor"][0][0], d["decor"][0][2]),
+            ASSOCIATION_DEFAULT_CAPS["decor_group"], places=6,
+        )
+
+    def test_wall_mounted_child_exempt(self) -> None:
+        sconce = self._obj("sconce", "Sconce", 0, 1.0, 0, 0.3, 0.3, 0.3,
+                           collision="none", mount={
+                               "anchor": "wall_north",
+                               "relation": "adjacent",
+                               "offset_along": 0.0, "height": 1.5,
+                           },
+                           parent_id="table", association="decor_group")
+        table = self._obj("table", "Table", 3.0, 0.4, 3.0, 1.0, 0.8, 1.0)
+        d = self._run([table, sconce])
+        # mount math placed it adjacent-flush inside wall_north (z plane
+        # at -sz/2 = -3.5; +depth/2 puts the center inside the room);
+        # cap pass must not move it even though the table is ~5 m away
+        ox, oy, oz = d["sconce"][0]
+        self.assertAlmostEqual(oz, -7.0 / 2.0 + 0.3 / 2.0, places=6)
+        self.assertAlmostEqual(ox, 0.0, places=6)
+        # height is the SILL (bottom) per amendment 2: center = sill + sy/2
+        self.assertAlmostEqual(oy, 1.5 + 0.3 / 2.0, places=6)
+        self.assertEqual([w for w in d["sconce"][2] if "cap" in w], [])
+
+    def test_child_centered_above_parent_is_within_cap(self) -> None:
+        """dist == 0 is legal (chandelier over its table) — no nudge."""
+        table = self._obj("table", "Table", 2.0, 0.4, 2.0, 1.0, 0.8, 1.0)
+        lamp = self._obj("lamp", "Lamp", 2.0, 1.5, 2.0, 0.4, 0.4, 0.4,
+                         collision="none",
+                         parent_id="table", association="decor_group")
+        d = self._run([table, lamp])
+        self.assertEqual(d["lamp"][0], (2.0, 1.5, 2.0))
+        self.assertEqual([w for w in d["lamp"][2] if "cap" in w], [])
 
 
 if __name__ == "__main__":
