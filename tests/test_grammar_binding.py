@@ -30,6 +30,7 @@ from models.schema import (  # noqa: E402
     MountSpec,
     NavmeshHint,
     PrimitiveKind,
+    Room,
     SceneObject,
 )
 
@@ -41,6 +42,11 @@ _ENUM_RULES = {
     "collisionKind": get_args(SceneObject.model_fields["collision"].annotation),
     "walkable": get_args(NavmeshHint.model_fields["walkable_area"].annotation),
 }
+
+# association is `Literal[...] | None` — unwrap to the Literal member
+_assoc_ann = SceneObject.model_fields["association"].annotation
+_assoc_lit = next(a for a in get_args(_assoc_ann) if get_args(a))
+_ENUM_RULES["assocKind"] = get_args(_assoc_lit)
 
 
 def _rule(name: str) -> str:
@@ -188,6 +194,117 @@ class TestSceneObjectMount(unittest.TestCase):
         raw = self._base(mount={"anchor": "floor", "relation": "embedded"})
         with self.assertRaises(ValueError):
             SceneObject.model_validate(raw)
+
+
+class TestAssociationValidation(unittest.TestCase):
+    """WB-023 R-1/R-2: ref integrity and pairing enforced by the models."""
+
+    def _obj(self, oid: str, **overrides: object) -> dict:
+        payload: dict = {
+            "id": oid,
+            "name": oid.replace("_", " ").title(),
+            "kind": "primitive",
+            "primitive": "CubeMesh",
+            "position": {"x": 0.0, "y": 0.4, "z": 0.0},
+            "rotation_deg": {"x": 0.0, "y": 0.0, "z": 0.0},
+            "scale": {"x": 1.0, "y": 0.8, "z": 1.0},
+            "collision": "box",
+        }
+        payload.update(overrides)
+        return payload
+
+    def _room(self, objects: list[dict]) -> Room:
+        return Room.model_validate(
+            {
+                "id": "room_test",
+                "name": "Test Room",
+                "size": {"x": 8.0, "y": 3.0, "z": 8.0},
+                "objects": objects,
+                "lights": [],
+                "navmesh_hint": {
+                    "floor_y": 0.0,
+                    "walkable_area": "full_floor",
+                },
+            }
+        )
+
+    def test_child_of_earlier_parent_ok(self) -> None:
+        room = self._room(
+            [
+                self._obj("round_table"),
+                self._obj(
+                    "chair_a",
+                    parent_id="round_table",
+                    association="furniture_set",
+                ),
+            ]
+        )
+        self.assertEqual(room.objects[1].parent_id, "round_table")
+
+    def test_forward_ref_rejected(self) -> None:
+        # R-1: parent must be EARLIER in the list
+        with self.assertRaises(ValueError):
+            self._room(
+                [
+                    self._obj(
+                        "chair_a",
+                        parent_id="round_table",
+                        association="furniture_set",
+                    ),
+                    self._obj("round_table"),
+                ]
+            )
+
+    def test_dangling_ref_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            self._room(
+                [
+                    self._obj(
+                        "chair_a",
+                        parent_id="ghost_table",
+                        association="furniture_set",
+                    ),
+                ]
+            )
+
+    def test_pairing_required(self) -> None:
+        # R-2: parent_id and association set together or not at all
+        with self.assertRaises(ValueError):
+            SceneObject.model_validate(self._obj("x", parent_id="t"))
+        with self.assertRaises(ValueError):
+            SceneObject.model_validate(
+                self._obj("x", association="furniture_set")
+            )
+
+    def test_max_distance_requires_parent(self) -> None:
+        with self.assertRaises(ValueError):
+            SceneObject.model_validate(self._obj("x", max_distance=3.0))
+
+    def test_max_distance_bounds_and_override(self) -> None:
+        with self.assertRaises(ValueError):
+            SceneObject.model_validate(
+                self._obj(
+                    "x",
+                    parent_id="t",
+                    association="furniture_set",
+                    max_distance=0.1,
+                )
+            )
+        obj = SceneObject.model_validate(
+            self._obj(
+                "x",
+                parent_id="t",
+                association="furniture_set",
+                max_distance=2.0,
+            )
+        )
+        self.assertEqual(obj.max_distance, 2.0)
+
+    def test_fields_absent_back_compat(self) -> None:
+        obj = SceneObject.model_validate(self._obj("plain"))
+        self.assertIsNone(obj.parent_id)
+        self.assertIsNone(obj.association)
+        self.assertIsNone(obj.max_distance)
 
 
 if __name__ == "__main__":

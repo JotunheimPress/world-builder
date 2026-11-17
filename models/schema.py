@@ -155,6 +155,33 @@ class SceneObject(BaseModel):
             "push-out). Ignored for collision='none' decor."
         ),
     )
+    parent_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        pattern=r"^[a-z0-9_]+$",
+        description=(
+            "WB-023: id of an EARLIER object in this room's objects list "
+            "that this object is associated with (R-1). Optional."
+        ),
+    )
+    association: Literal["furniture_set", "decor_group"] | None = Field(
+        default=None,
+        description=(
+            "WB-023: relationship kind — required iff parent_id is set (R-2). "
+            "furniture_set: chairs/stools around a table (cap 1.5 m); "
+            "decor_group: decorative cluster (cap 2.5 m)."
+        ),
+    )
+    max_distance: float | None = Field(
+        default=None,
+        ge=0.5,
+        le=20.0,
+        description=(
+            "WB-023: explicit distance cap in meters overriding the "
+            "association type default (R-5). Requires parent_id (R-2)."
+        ),
+    )
 
 
     @model_validator(mode="after")
@@ -166,6 +193,17 @@ class SceneObject(BaseModel):
                 raise ValueError("kind='custom_model' must not set 'primitive'")
             if not self.meshy_prompt:
                 raise ValueError("kind='custom_model' requires 'meshy_prompt'")
+        return self
+
+    @model_validator(mode="after")
+    def _association_rules(self) -> "SceneObject":
+        """WB-023 R-2: association pairing and cap preconditions."""
+        if (self.parent_id is None) != (self.association is None):
+            raise ValueError(
+                "parent_id and association must be set together (R-2)"
+            )
+        if self.max_distance is not None and self.parent_id is None:
+            raise ValueError("max_distance requires parent_id (R-2)")
         return self
 
 
@@ -189,6 +227,14 @@ class Room(BaseModel):
         ids = [obj.id for obj in self.objects]
         if len(ids) != len(set(ids)):
             raise ValueError("object ids must be unique within the room")
+        seen: set[str] = set()
+        for obj in self.objects:
+            if obj.parent_id is not None and obj.parent_id not in seen:
+                raise ValueError(
+                    f"parent_id '{obj.parent_id}' must reference an object "
+                    "earlier in this room's objects list (R-1)"
+                )
+            seen.add(obj.id)
         return self
 
 
