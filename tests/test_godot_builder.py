@@ -38,6 +38,7 @@ from godot_builder.build import (  # noqa: E402
     build_scene_text,
     FILL_LIGHT_ENERGY,
     make_scene_id,
+    _mount_transform,  # noqa: E402  (WB-022 §4 math)
 )
 from godot_builder.__main__ import main as cli_main  # noqa: E402
 from godot_builder.scene_check import (  # noqa: E402
@@ -54,11 +55,16 @@ from godot_builder.emit_tscn import (  # noqa: E402
     vec3,
 )
 from godot_builder.watch import process_inbox, watch_inbox  # noqa: E402
-from models.schema import SceneDescription  # noqa: E402
+from models.schema import Room, SceneDescription, SceneObject  # noqa: E402
 
 FIXTURE_PATH = REPO / "tests" / "wb008_scene_out.json"
 FIXTURE_DICT = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
 FIXTURE_JSON = FIXTURE_PATH.read_text(encoding="utf-8")
+# WB-022 D-4: golden output produced by the pre-mount builder (HEAD 35eecba
+# code, git show) — the unmounted emission path must never drift.
+FIXTURE_TEXT_BASELINE = (
+    REPO / "tests" / "wb008_scene_out_baseline.tscn"
+).read_text(encoding="utf-8")
 
 
 def _node_lines(text: str) -> list[str]:
@@ -535,6 +541,146 @@ class TestSceneCheckSync(unittest.TestCase):
             self.assertEqual(
                 len(list((harness / "scenes").iterdir())), 1,
             )
+
+
+class TestMountMath(unittest.TestCase):
+    """WB-022 §4: mounted objects derive position/rotation from room geometry."""
+
+    ROOM = (8.0, 3.0, 6.0)  # sx, sy, sz
+
+    def _object(self, anchor: str, relation: str, scale, **mount) -> SceneObject:
+        raw = {
+            "id": f"m_{anchor}",
+            "name": "Mounted Thing",
+            "kind": "primitive",
+            "primitive": "CubeMesh",
+            "position": {"x": 99.0, "y": 99.0, "z": 99.0},  # overridden
+            "rotation_deg": {"x": 45.0, "y": 45.0, "z": 45.0},  # overridden
+            "scale": scale,
+            "collision": "none",
+            "mount": {"anchor": anchor, "relation": relation, **mount},
+        }
+        return SceneObject.model_validate(raw)
+
+    def _text(self, obj: SceneObject) -> str:
+        room = Room.model_validate(
+            {
+                "id": "test_room",
+                "name": "R",
+                "size": {"x": self.ROOM[0], "y": self.ROOM[1], "z": self.ROOM[2]},
+                "objects": [json.loads(obj.model_dump_json())],
+                "lights": [],
+                "navmesh_hint": {"floor_y": 0.0, "walkable_area": "full_floor"},
+            }
+        )
+        return build_scene_text(
+            SceneDescription.model_validate(
+                {
+                    "schema_version": "1",
+                    "name": "Mount Test",
+                    "description": "d",
+                    "rooms": [json.loads(room.model_dump_json())],
+                    "player_spawn": {"position": {"x": 0, "y": 0, "z": 0},
+                                     "facing_deg": 0},
+                }
+            )
+        )
+
+    def _origin_of(self, text: str) -> tuple[float, float, float]:
+        # Godot format-3: transform = Transform3D(11 floats..., ox, oy, oz)
+        m = re.search(r"transform = Transform3D\(([^)]+)\)", text)
+        assert m, "no transform in emitted scene"
+        vals = [float(v) for v in m.group(1).split(", ")]
+        assert len(vals) == 12, f"unexpected Transform3D arity: {len(vals)}"
+        return vals[9], vals[10], vals[11]
+
+    def _object_text_only(self, text: str, name: str) -> str:
+        """Isolate the emitted block for one object node (name → next node)."""
+        start = text.index(f'node name="{name}')
+        nxt = text.find("[node", start + 1)
+        return text[start:nxt if nxt != -1 else len(text)]
+
+    def test_embedded_straddles_boundary_plane(self) -> None:
+        # window on west wall: x = -sx/2 (embedded), z = offset
+        obj = self._object("wall_west", "embedded", {"x": 2.0, "y": 1.0, "z": 0.2},
+                           offset_along=-1.5, height=1.0)
+        x, y, z = self._origin_of(
+            self._object_text_only(self._text(obj), "Mounted Thing"))
+        self.assertAlmostEqual(x, -self.ROOM[0] / 2.0, places=6)
+        self.assertAlmostEqual(z, -1.5, places=6)
+        self.assertAlmostEqual(y, 1.0 + 1.0 / 2.0, places=6)  # sill + h/2
+
+    def test_embedded_east_gets_positive_x(self) -> None:
+        # regression: east/west sign swap in _MOUNT_WALLS (WB-022 step 3)
+        obj = self._object("wall_east", "embedded", {"x": 2.0, "y": 1.0, "z": 0.2},
+                           offset_along=1.5, height=1.0)
+        x, _, z = self._origin_of(
+            self._object_text_only(self._text(obj), "Mounted Thing"))
+        self.assertAlmostEqual(x, self.ROOM[0] / 2.0, places=6)
+        self.assertAlmostEqual(z, 1.5, places=6)
+
+    def test_embedded_north_south_planes(self) -> None:
+        north = self._object("wall_north", "embedded", {"x": 1.0, "y": 1.0, "z": 0.2},
+                             offset_along=-2.0, height=1.0)
+        x, _, z = self._origin_of(
+            self._object_text_only(self._text(north), "Mounted Thing"))
+        self.assertAlmostEqual(z, -self.ROOM[2] / 2.0, places=6)
+        self.assertAlmostEqual(x, -2.0, places=6)
+        south = self._object("wall_south", "embedded", {"x": 1.0, "y": 1.0, "z": 0.2},
+                             offset_along=2.0, height=1.0)
+        x, _, z = self._origin_of(
+            self._object_text_only(self._text(south), "Mounted Thing"))
+        self.assertAlmostEqual(z, self.ROOM[2] / 2.0, places=6)
+        self.assertAlmostEqual(x, 2.0, places=6)
+
+    def test_adjacent_sits_flush_inside(self) -> None:
+        # painting on south wall: z = sz/2 - t/2, thickness faces the room
+        obj = self._object("wall_south", "adjacent", {"x": 1.0, "y": 0.8, "z": 0.1},
+                           offset_along=0.0, height=1.5)
+        x, y, z = self._origin_of(
+            self._object_text_only(self._text(obj), "Mounted Thing"))
+        self.assertAlmostEqual(x, 0.0, places=6)
+        self.assertAlmostEqual(z, self.ROOM[2] / 2.0 - 0.1 / 2.0, places=6)
+        self.assertAlmostEqual(y, 1.5 + 0.8 / 2.0, places=6)
+
+    def test_wall_yaw_faces_interior(self) -> None:
+        from godot_builder.emit_tscn import transform3d as t3
+        for anchor, yaw in (("wall_north", 180.0), ("wall_south", 0.0),
+                            ("wall_east", 90.0), ("wall_west", 270.0)):
+            obj = self._object(anchor, "adjacent", {"x": 1, "y": 1, "z": 0.1})
+            origin, euler, _ = _mount_transform(obj, self.ROOM)
+            expect = t3(origin, (0.0, math.radians(yaw), 0.0))
+            got = t3(origin, euler)
+            self.assertEqual(got, expect, f"{anchor} yaw mismatch")
+
+    def test_floor_and_ceiling_derive_y_only(self) -> None:
+        floor_obj = self._object("floor", "on", {"x": 1, "y": 0.5, "z": 1})
+        origin, euler, _ = _mount_transform(floor_obj, self.ROOM)
+        self.assertAlmostEqual(origin[1], 0.25, places=6)
+        self.assertEqual(origin[0], floor_obj.position.x)
+        self.assertNotEqual(euler[1], 0.0)  # keeps the LLM's yaw
+        ceil_obj = self._object("ceiling", "hanging", {"x": 0.3, "y": 0.4, "z": 0.3},
+                                height=0.5)
+        origin, _, _ = _mount_transform(ceil_obj, self.ROOM)
+        self.assertAlmostEqual(origin[1], self.ROOM[1] - 0.5 - 0.4 / 2.0, places=6)
+
+    def test_clamp_warnings(self) -> None:
+        # offset pushes a 2 m window past the 6 m wall span: clamped, warns
+        wide = self._object("wall_west", "embedded", {"x": 2, "y": 1, "z": 0.2},
+                            offset_along=5.0, height=1.0)
+        _, _, warns = _mount_transform(wide, self.ROOM)
+        self.assertTrue(any("offset_along" in w for w in warns))
+        # sill+height above the 3 m ceiling: clamped, warns
+        tall = self._object("wall_east", "embedded", {"x": 1, "y": 2, "z": 0.2},
+                            offset_along=0.0, height=2.5)
+        origin, _, warns = _mount_transform(tall, self.ROOM)
+        self.assertTrue(any("ceiling" in w for w in warns))
+        self.assertAlmostEqual(origin[1], self.ROOM[1] - 1.0, places=6)
+
+    def test_unmounted_fixture_unchanged(self) -> None:
+        """D-4 back-compat: fixture output is byte-identical to pre-WB-022."""
+        scene = SceneDescription.model_validate_json(FIXTURE_JSON)
+        self.assertEqual(build_scene_text(scene), FIXTURE_TEXT_BASELINE)
 
 
 if __name__ == "__main__":

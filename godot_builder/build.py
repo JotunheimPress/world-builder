@@ -16,6 +16,7 @@ Environment contract (spec §3):
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from datetime import datetime, timezone
@@ -32,6 +33,8 @@ from godot_builder.emit_tscn import (
     vec3,
 )
 from models.schema import Light, Room, SceneDescription, SceneObject
+
+logger = logging.getLogger(__name__)
 
 # --- builder constants (spec §4 mapping + §4.4 / R-8 globals) ------------------
 
@@ -235,9 +238,101 @@ def _room_nodes(
         )
 
     for obj in room.objects:
-        _object_nodes(builder, obj, room_path, pool, materials)
+        _object_nodes(builder, obj, room_path, pool, materials, (sx, sy, sz))
     for light in room.lights:
         _light_nodes(builder, light, room_path, pool, (sx, sy, sz))
+
+
+# WB-022 §4 mount math -----------------------------------------------------------
+#
+# Wall planes use the builder's own shell geometry (WallN at z=-sz/2, etc.).
+# Each entry: tangent axis index (0=x, 2=z), boundary coordinate, inward
+# sign (+1 = room is toward +axis), and yaw such that the object's -Z
+# forward faces the room interior (paintings/sconces show their front).
+_MOUNT_WALLS = {
+    # (tangent axis index, perpendicular axis, wall_sign, inward yaw_deg)
+    # wall_sign: the signed wall-plane coordinate = wall_sign * span / 2
+    "wall_north": (0, "z", -1.0, 180.0),  # z=-sz/2, faces +z
+    "wall_south": (0, "z", +1.0, 0.0),    # z=+sz/2, faces -z
+    "wall_east": (2, "x", +1.0, 90.0),    # x=+sx/2, faces -x
+    "wall_west": (2, "x", -1.0, 270.0),   # x=-sx/2, faces +x
+}
+
+
+def _mount_transform(
+    obj: SceneObject, room_size: tuple[float, float, float]
+) -> tuple[tuple[float, float, float], tuple[float, float, float], list[str]]:
+    """Derive (origin, euler_radians, warnings) for a mounted object (§4).
+
+    Walls: position on the boundary plane (embedded straddles it, adjacent
+    sits ``t/2`` inside), yaw facing inward, y = sill + height/2, tangent
+    offset from ``offset_along`` — all clamped to fit (D-3) with warnings.
+    Floor/ceiling: y derived, x/z and rotation from the LLM's free values.
+    """
+    sx, sy, sz = room_size
+    m = obj.mount
+    assert m is not None  # callers gate on this
+    warnings: list[str] = []
+    width, height, thick = obj.scale.x, obj.scale.y, obj.scale.z
+
+    if m.anchor == "floor":  # relation=on: rests on the floor
+        return (
+            (obj.position.x, max(height / 2.0, 0.0), obj.position.z),
+            (math.radians(obj.rotation_deg.x), math.radians(obj.rotation_deg.y),
+             math.radians(obj.rotation_deg.z)),
+            warnings,
+        )
+    if m.anchor == "ceiling":  # relation=hanging: top at sy - height
+        center_y = sy - m.height - height / 2.0
+        if center_y - height / 2.0 < 0.0:
+            warnings.append(
+                f"{obj.id}: hanging mount reaches below the floor; clamped"
+            )
+            center_y = height / 2.0
+        return (
+            (obj.position.x, center_y, obj.position.z),
+            (math.radians(obj.rotation_deg.x), math.radians(obj.rotation_deg.y),
+             math.radians(obj.rotation_deg.z)),
+            warnings,
+        )
+
+    # Wall anchors: tangent axis, boundary plane, wall sign, inward yaw.
+    tangent, axis, wall_sign, yaw_deg = _MOUNT_WALLS[m.anchor]
+    span = sx if axis == "x" else sz
+    boundary = wall_sign * span / 2.0  # signed plane coordinate
+
+    # Along-the-wall offset, clamped so width stays within the wall span.
+    offset = m.offset_along
+    if abs(offset) + width / 2.0 > span / 2.0:
+        clamped = math.copysign(max(span / 2.0 - width / 2.0, 0.0), offset)
+        warnings.append(
+            f"{obj.id}: offset_along {offset} exceeds wall span; clamped to {clamped}"
+        )
+        offset = clamped
+
+    # Perpendicular coordinate: embedded straddles the plane, adjacent
+    # sits flush against the inner face.
+    if m.relation == "embedded":
+        perp = boundary
+    else:  # adjacent: sits flush against the inner face (toward -wall_sign)
+        perp = boundary - wall_sign * thick / 2.0
+
+    # Sill height: center y = sill + height/2, clamped into [h/2, sy - h/2].
+    center_y = m.height + height / 2.0
+    if center_y + height / 2.0 > sy:
+        clamped_y = sy - height / 2.0
+        warnings.append(
+            f"{obj.id}: sill+height {m.height + height} exceeds ceiling; clamped"
+        )
+        center_y = clamped_y
+    if center_y - height / 2.0 < 0.0:
+        warnings.append(f"{obj.id}: sill below floor; clamped")
+        center_y = height / 2.0
+
+    x = offset if tangent == 0 else perp
+    z = perp if tangent == 0 else offset
+    yaw = math.radians(yaw_deg)
+    return ((x, center_y, z), (0.0, yaw, 0.0), warnings)
 
 
 def _object_nodes(
@@ -246,20 +341,27 @@ def _object_nodes(
     room_path: str,
     pool: _NamePool,
     materials: dict[str, str],
+    room_size: tuple[float, float, float],
 ) -> None:
     """Emit one scene_object per spec §4: StaticBody3D (+mesh+collision
     children) or a bare MeshInstance3D when ``collision == "none"`` (R-4).
-    ``custom_model`` objects carry ``wb_meshy_prompt`` metadata (D-2, R-5)."""
+    ``custom_model`` objects carry ``wb_meshy_prompt`` metadata (D-2, R-5).
+    WB-022: mounted objects get a derived transform (§4 math, D-3 clamp)
+    instead of the LLM's free placement."""
     node_name = pool.unique(obj.name)
     scale = (obj.scale.x, obj.scale.y, obj.scale.z)
-    transform = transform3d(
-        (obj.position.x, obj.position.y, obj.position.z),
-        (
+    if obj.mount is not None:
+        origin, euler, warnings = _mount_transform(obj, room_size)
+        for w in warnings:
+            logger.warning("mount clamp: %s", w)
+    else:
+        origin = (obj.position.x, obj.position.y, obj.position.z)
+        euler = (
             math.radians(obj.rotation_deg.x),
             math.radians(obj.rotation_deg.y),
             math.radians(obj.rotation_deg.z),
-        ),
-    )
+        )
+    transform = transform3d(origin, euler)
     mesh = _mesh_for(builder, obj, materials, scale)
     props: dict[str, str] = {"transform": transform, "mesh": mesh}
     if obj.kind == "custom_model":
