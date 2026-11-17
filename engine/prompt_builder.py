@@ -36,6 +36,21 @@ _FIELD_NOTES: list[str] = [
     " (use none for cosmetic-only things like fire or window glass)",
     "  windows: a thin CubeMesh (near-flat scale on one axis); fire: cosmetic"
     " primitives (e.g. CylinderMesh logs + SphereMesh flames) with collision=none",
+    "  wall-mounted objects (windows, doors, paintings, sconces, mirrors,"
+    " torches, tapestries): add \"mount\": {anchor, relation, offset_along,"
+    " height} and the builder positions them flush in the wall for you —"
+    "    anchor: wall_north | wall_south | wall_east | wall_west | floor | ceiling",
+    "    relation: embedded (sits IN the wall, e.g. a window) | adjacent"
+    " (flat against the wall, e.g. a painting) — walls only; floor takes"
+    " relation=on; ceiling takes relation=hanging",
+    "    offset_along: meters along the wall from its center (-50..50);"
+    " height: meters up from the floor for walls (-50..50; a window's"
+    " center typically 1.0-2.0)",
+    "  objects with mount keep position/rotation_deg but the builder"
+    " overrides them from the mount — put the free-placement values you"
+    " would use, they are only a fallback",
+    "  scale of a mounted object is its real-world size {width, height,"
+    " thickness} — thickness is the axis poking through/along the wall",
     "  light: kind omni | spot | directional; energy 0.1-16.0; color hex #rrggbb",
     "  room.navmesh_hint: {floor_y: number, walkable_area: full_floor | center_only}",
     "player_spawn: {position: {x, y, z}, facing_deg: 0.0-360.0} inside the room",
@@ -61,7 +76,7 @@ _SYSTEM_TEMPLATE = (
 )
 
 
-_PROMPT_VERSION = "wb008-flat-2"  # v2: teaches the beta schema (defect b fix)
+_PROMPT_VERSION = "wb022-mount-3"  # v3: teaches optional mount (WB-022)
 
 
 def _to_chatml(messages: list[dict[str, str]]) -> str:
