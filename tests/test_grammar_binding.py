@@ -91,9 +91,12 @@ class TestKeyBinding(unittest.TestCase):
     def test_mount_is_optional_group_on_both_alternatives(self) -> None:
         line = _rule("sceneObject")
         # primitive and custom_model alternatives both end in the optional
-        # mount group (WB-022: custom models can be wall-mounted too)
+        # mount + clearance groups (WB-022: custom models can be wall-mounted
+        # and solid furniture can declare clearance too)
+        tail = '( "," q "mount" q ":" mount )? ( "," q "clearance" q ":" number )? "}"'
         self.assertEqual(line.count('q "mount" q'), 2)
-        self.assertEqual(line.count('( "," q "mount" q ":" mount )? "}"'), 2)
+        self.assertEqual(line.count('q "clearance" q'), 2)
+        self.assertEqual(line.count(tail), 2)
 
     def test_mount_rule_keys(self) -> None:
         line = _rule("mount")

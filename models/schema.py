@@ -145,6 +145,16 @@ class SceneObject(BaseModel):
     scale: Vec3
     collision: Literal["box", "cylinder", "sphere", "mesh", "none"]
     mount: MountSpec | None = None
+    clearance: float = Field(
+        default=0.05,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "WB-022 amendment 2: personal-space buffer in meters around this "
+            "solid object that other solids must honor (deterministic "
+            "push-out). Ignored for collision='none' decor."
+        ),
+    )
 
 
     @model_validator(mode="after")

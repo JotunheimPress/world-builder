@@ -130,6 +130,31 @@ priority order (offload from the LLM wherever deterministic math suffices):
 No schema or grammar change (same `mount` field, clarified semantics).
 Prompt version bumps to `wb022-mount-4`.
 
+## 4.2 Amendment 2 (2026-11-17, second live-tavern pass) -------------------
+
+Live-tavern round 2 found: chairs still partly inside one table (minimal-
+translation push-out is exact, no margin), and doors still floating (LLM
+ignored the per-type height table). Two deterministic fixes:
+
+1. **`clearance` field (schema + grammar):** every `SceneObject` gains
+   `clearance: float = 0.05` (0.0–1.0 m) — "my footprint includes a buffer
+   that other solids must honor." The resolution pass pads each solid's
+   yaw-aware half-extents by its own clearance before the pairwise test,
+   so interpenetration margins are explicit and tunable per object (a
+   throne may demand 0.5 m of personal space; a crate 0). `collision:
+   "none"` decor still never participates. Room-containment clamping
+   stays UNPADDED: furniture flush against a wall (bookshelves) is wanted
+   — walls remain exempt as causes vs their own mounts per §4.1.
+2. **Wall-mount floor snap:** a wall-mounted object whose sill
+   (`mount.height`) is within `WALL_MOUNT_FLOOR_SNAP = 0.25` m of the
+   floor is a floor-reaching mount (doors, archways) whose LLM sill is a
+   fumble — the builder snaps its bottom face to the wall's bottom edge
+   (y = 0) with a logged warning. Real sills (windows at 0.8 m+) are far
+   above the threshold and untouched. Prompt v5 keeps "doors: height
+   exactly 0" as the soft guidance; the snap is the hard guarantee.
+
+Prompt version bumps to `wb022-mount-5`.
+
 ## 5. Out of scope
 
 Object-to-object anchors (WB-016); mounting lights; wall openings/cutouts

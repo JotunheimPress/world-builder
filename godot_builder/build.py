@@ -50,6 +50,9 @@ PLACEHOLDER_ALPHA = 0.45  # semi-transparent so WB-011 swaps are visible
 EYE_HEIGHT = 1.6  # meters; preview camera above the spawn point (R-8)
 AMBIENT_ENERGY = 0.3  # WorldEnvironment ambient from sky (R-8)
 FILL_LIGHT_ENERGY = 0.2  # wb_fill_light, dim by design (R-8)
+# WB-022 amendment 2: wall mounts with a sill at or below this height are
+# treated as floor-reaching (doors/archways) and snapped to y=0.
+WALL_MOUNT_FLOOR_SNAP = 0.25
 FILL_LIGHT_EULER_DEG = (-30.0, -45.0, 0.0)  # "slightly angled"
 
 # schema `collision` -> Godot 4 shape class (spec §4).
@@ -325,7 +328,17 @@ def _mount_transform(
         perp = boundary - wall_sign * thick / 2.0
 
     # Sill height: center y = sill + height/2, clamped into [h/2, sy - h/2].
+    # Amendment 2 door rule: an object mounted barely above the floor is a
+    # floor-reaching mount (doors, archways) whose LLM sill is a fumble —
+    # snap the bottom face to the wall's bottom edge (y=0). Real sills
+    # (windows ~0.8 m+) are far above the threshold and untouched.
     center_y = m.height + height / 2.0
+    if 0.0 < m.height <= WALL_MOUNT_FLOOR_SNAP:
+        warnings.append(
+            f"{obj.id}: wall-mount sill {m.height} m within snap threshold; "
+            "bottom clamped to floor level"
+        )
+        center_y = height / 2.0
     if center_y + height / 2.0 > sy:
         clamped_y = sy - height / 2.0
         warnings.append(
@@ -421,8 +434,14 @@ def _resolve_overlaps(
                 continue  # separated vertically — no interaction
             (ax, _, az), a_eul, _ = derived[cause.id]
             (bx, by, bz), b_eul, b_warns = derived[mover.id]
+            # Amendment 2: each solid's clearance pads its own footprint —
+            # "I cannot have objects inside of me" (defaults to 0.05 m).
             hax, haz = _yaw_half_extents((cause.scale.x, cause.scale.y, cause.scale.z), a_eul[1])
             hbx, hbz = _yaw_half_extents((mover.scale.x, mover.scale.y, mover.scale.z), b_eul[1])
+            hax += cause.clearance
+            haz += cause.clearance
+            hbx += mover.clearance
+            hbz += mover.clearance
             dx, dz = bx - ax, bz - az
             px = (hax + hbx) - abs(dx)
             pz = (haz + hbz) - abs(dz)
