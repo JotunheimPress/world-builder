@@ -46,6 +46,16 @@ _FIELD_NOTES: list[str] = [
     "    offset_along: meters along the wall from its center (-50..50);"
     " height: meters up from the floor for walls (-50..50; a window's"
     " center typically 1.0-2.0)",
+    "    heights: windows center 1.0-2.0; paintings 1.4-1.8; sconces/torches"
+    " 1.8-2.2; doors rest on the floor so height = door height / 2"
+    " (e.g. 1.05 for a 2.1 m door)",
+    "  floor-standing furniture (tables, chairs, beds, shelves, crates,"
+    " barrels): add \"mount\": {\"anchor\": \"floor\", \"relation\": \"on\"}"
+    " so the builder rests each piece exactly on the floor — never leave"
+    " furniture floating",
+    "  chairs/stools go BESIDE tables with clearance (~0.5 m from the table"
+    " edge, not overlapping it); the builder pushes overlapping furniture"
+    " apart deterministically, but place them separated to keep your layout",
     "  objects with mount keep position/rotation_deg but the builder"
     " overrides them from the mount — put the free-placement values you"
     " would use, they are only a fallback",
@@ -76,7 +86,8 @@ _SYSTEM_TEMPLATE = (
 )
 
 
-_PROMPT_VERSION = "wb022-mount-3"  # v3: teaches optional mount (WB-022)
+_PROMPT_VERSION = "wb022-mount-4"  # v4: furniture floor-mounts, height table,
+# separation guidance (2026-11-17 live-tavern amendment)
 
 
 def _to_chatml(messages: list[dict[str, str]]) -> str:
