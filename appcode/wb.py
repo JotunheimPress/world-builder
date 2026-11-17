@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import js
 
 from wapyt import (
@@ -66,6 +67,7 @@ class WorldBuilder(MainWindow):
         super().__init__(*args, **kwargs)
         self._backend_ok: bool | None = None  # None = not probed yet
         self._has_scene = False
+        self._scene_name = ""
 
     def load_ui(self):
         js.document.title = "World Builder"
@@ -232,7 +234,7 @@ class WorldBuilder(MainWindow):
         last = data["generations"][-1] if data.get("generations") else {}
         secs = (last.get("latency_ms") or 0) / 1000.0
         tag = " · repaired" if data.get("repaired") else ""
-        self.toolbar.set_text("genstatus", f"done in {secs:.1f}s{tag}")
+        self.toolbar.set_text("genstatus", f"generated ✓ in {secs:.1f}s{tag}")
         message("Scene generated.")
 
     # ---- WB-010 handoff (Step C) ----------------------------------------
@@ -258,15 +260,38 @@ class WorldBuilder(MainWindow):
             js.console.error(f"to-builder: {data!r}")
             message(f"send to builder failed: {data.get('error', resp.status)}")
             return
-        self.toolbar.set_text("genstatus", f"sent to builder: {data['file']}")
+        self.toolbar.set_text("genstatus", f"sent: {data['file']} — waiting for build…")
+        # Poll the outbox for the matching scene-id; the watcher builds
+        # asynchronously, so the .tscn path only becomes known here.
+        slug = (
+            re.sub(r"[^a-z0-9]+", "-", self._scene_name.lower()).strip("-") or "scene"
+        )
+        for _ in range(15):
+            await asyncio.sleep(1.0)
+            try:
+                poll = await pyfetch("/api/scene/outbox")
+                ob = await poll.json()
+            except Exception:  # noqa: BLE001 — transient; keep polling
+                continue
+            sid = ob.get("scene_id")
+            if ob.get("ok") and sid and sid.startswith(slug + "-") and ob.get("tscn"):
+                self.toolbar.set_text("genstatus", f"built: {sid}")
+                message(
+                    f"Builder wrote {ob.get('dir')}/scene_001.tscn — copy that "
+                    "folder into the Godot template's scenes/ to walk it."
+                )
+                return
+        self.toolbar.set_text("genstatus", "sent (no .tscn within 15 s)")
         message(
-            f"Scene dropped into {data['inbox']} as {data['file']} — the "
-            "godot_builder watcher (if running) builds the .tscn within ~2 s."
+            "Scene sent to the inbox, but the builder produced no .tscn "
+            "within 15 s — check that `python -m godot_builder watch` is "
+            "running and data/scenes_failed/ for rejects."
         )
 
     def _render_scene(self, result: dict) -> None:
         self._has_scene = True
         scene = result["scene"]
+        self._scene_name = scene.get("name") or ""
         room = (scene.get("rooms") or [{}])[0]
         objects = room.get("objects") or []
         self._objects = objects

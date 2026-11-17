@@ -130,12 +130,41 @@ def build_app():
         )
         return {"ok": True, "file": target.name, "inbox": str(inbox)}
 
+    @application.get("/api/scene/outbox")
+    def outbox_status():
+        """Build status for the UI's sent->built poll (Step C).
+
+        Reports the newest scene dir under SCENE_OUTBOX (same env contract
+        as the WB-010 CLI), newest by directory mtime (the build writes
+        files into it, so mtime == build time regardless of slug).
+        """
+        outbox = _outbox_dir()
+        dirs = (
+            sorted((d for d in outbox.glob("*") if d.is_dir()), key=lambda d: d.stat().st_mtime)
+            if outbox.exists()
+            else []
+        )
+        if not dirs:
+            return {"ok": True, "scene_id": None, "tscn": False}
+        newest = dirs[-1]
+        return {
+            "ok": True,
+            "scene_id": newest.name,
+            "tscn": (newest / "scene_001.tscn").exists(),
+            "dir": str(newest),
+        }
+
     return application
 
 
 def _inbox_dir() -> Path:
     """Builder inbox location — same SCENE_INBOX contract as the WB-010 CLI."""
     return Path(os.environ.get("SCENE_INBOX", str(HERE / "data" / "scenes_inbox")))
+
+
+def _outbox_dir() -> Path:
+    """Builder output root — same SCENE_OUTBOX contract as the WB-010 CLI."""
+    return Path(os.environ.get("SCENE_OUTBOX", str(HERE / "data" / "scenes_outbox")))
 
 
 def _scene_slug(name: str) -> str:

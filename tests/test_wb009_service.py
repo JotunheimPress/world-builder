@@ -182,6 +182,32 @@ class WB009ServiceTest(unittest.TestCase):
             self.assertNotEqual(first["file"], second["file"])
             self.assertEqual(len(list(Path(tmp).glob("*.json"))), 2)
 
+    # --- /api/scene/outbox (sent->built poll) -----------------------------
+
+    def test_outbox_empty(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            "os.environ", {"SCENE_OUTBOX": tmp}
+        ):
+            data = self.client.get("/api/scene/outbox").json()
+        self.assertTrue(data["ok"])
+        self.assertIsNone(data["scene_id"])
+        self.assertFalse(data["tscn"])
+
+    def test_outbox_newest_dir_and_tscn_flag(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            "os.environ", {"SCENE_OUTBOX": tmp}
+        ):
+            old = Path(tmp, "old-scene-20261117-000001")
+            old.mkdir()
+            (old / "scene.json").write_text("{}")
+            new = Path(tmp, "new-scene-20261117-010203")
+            new.mkdir()
+            (new / "scene_001.tscn").write_text("[gd_scene format=3]")
+            data = self.client.get("/api/scene/outbox").json()
+        self.assertEqual(data["scene_id"], "new-scene-20261117-010203")
+        self.assertTrue(data["tscn"])
+        self.assertTrue(data["dir"].endswith("new-scene-20261117-010203"))
+
 
 if __name__ == "__main__":
     unittest.main()
