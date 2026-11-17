@@ -52,6 +52,35 @@ pipeline:
 - R-5: Harness stays out of version control (outside the repo); the
   template in `templates/godot_project/` remains the canonical source.
 
+## 5. Amendment (A-2 walkthrough findings, 2026-11-17)
+
+Two findings from the first `~/scene_check` walkthrough:
+
+1. **Newest-selection bug (R-6):** `main.gd` picked the newest scene
+   lexicographically, which only sorts correctly within one slug —
+   `wizard-s-study…` outranks `fantasy-tavern…` regardless of age.
+   Ordering is now by the scene file's mtime (sync preserves it), so
+   the most recently *built* scene loads on boot.
+2. **Runtime scene picker (R-7):** the player rig lives in `main.tscn`,
+   so F6 on a bare `scene_001.tscn` correctly shows only the static
+   preview camera (R-8 of WB-010) — no walking. Rather than embedding
+   a rig into every generated scene (builder + spec coupling), the
+   template shell gains an in-game picker: an overlay label shows the
+   current scene id, **Tab** loads the next scene, **Shift+Tab** the
+   previous (wrap-around); each switch frees the old world, instantiates
+   the new one, and re-teleports the existing rig to its `PlayerSpawn`
+   and deactivates its preview camera. F6 on bare scenes is documented
+   as expected-not-walkable in the harness README.
+- R-6: Scene selection order is mtime-descending, never lexicographic.
+- R-7: Running the project cycles scenes with Tab / Shift+Tab and
+  shows the current scene id on-screen; the rig survives switches.
+
+## 6. Acceptance (amended)
+
+- A-2 (walkthrough, updated): project boots into the newest *built*
+  scene with walking enabled; Tab switches to the next scene with the
+  rig teleported to that scene's spawn; overlay shows the scene id.
+
 ## 4. Acceptance
 
 - A-1: offline unit tests — sync backfill (existing outbox), idempotent

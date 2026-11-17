@@ -58,3 +58,16 @@ Per the WB-010/WB-020 decisions, this template intentionally does **not** includ
 
 VR: `project.godot` ships the `[xr]` OpenXR section **disabled**; WB-013
 flips it and swaps the preview camera for `XROrigin3D`.
+
+## WB-021 — scene-check harness + runtime picker
+
+- `main.gd` orders scenes **by build time (mtime)**, never lexicographic
+  (R-6) — the newest built scene loads on boot.
+- **Runtime scene picker (R-7):** in the running game, **Tab** /
+  **Shift+Tab** cycle scenes (wrap-around); the overlay shows the
+  current scene id and the rig re-spawns at each scene's `PlayerSpawn`.
+- The player rig lives in `main.tscn` (the shell), **not** in generated
+  scenes — running a bare `scene_001.tscn` with F6 shows only the
+  static preview camera and is not walkable, by design.
+- `python -m godot_builder sync` backfills `~/scene_check` (or
+  `SCENE_CHECK_DIR`) from the outbox; the watcher syncs after every build.
