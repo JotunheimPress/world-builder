@@ -38,7 +38,7 @@ root ::= "{" q "schema_version" q ":" q "1" q "," q "name" q ":" string "," q "d
 room ::= "{" q "id" q ":" id "," q "name" q ":" string "," q "size" q ":" vec3 "," q "objects" q ":" objectsArray "," q "lights" q ":" lightsArray "," q "navmesh_hint" q ":" navmeshHint "}"
 objectsArray ::= "[" (sceneObject ("," sceneObject){0,23})? "]"
 lightsArray ::= "[" (light ("," light){0,23})? "]"
-sceneObject ::= "{" q "id" q ":" id "," q "name" q ":" string "," q "kind" q ":" q "primitive" q "," q "primitive" q ":" primitiveKind "," q "meshy_prompt" q ":" null "," q "position" q ":" vec3 "," q "rotation_deg" q ":" vec3 "," q "scale" q ":" vec3 "," q "collision" q ":" collisionKind "}" | "{" q "id" q ":" id "," q "name" q ":" string "," q "kind" q ":" q "custom_model" q "," q "primitive" q ":" null "," q "meshy_prompt" q ":" string "," q "position" q ":" vec3 "," q "rotation_deg" q ":" vec3 "," q "scale" q ":" vec3 "," q "collision" q ":" collisionKind "}"
+sceneObject ::= "{" q "id" q ":" id "," q "name" q ":" string "," q "kind" q ":" q "primitive" q "," q "primitive" q ":" primitiveKind "," q "meshy_prompt" q ":" null "," q "position" q ":" vec3 "," q "rotation_deg" q ":" vec3 "," q "scale" q ":" vec3 "," q "collision" q ":" collisionKind ( "," q "mount" q ":" mount )? "}" | "{" q "id" q ":" id "," q "name" q ":" string "," q "kind" q ":" q "custom_model" q "," q "primitive" q ":" null "," q "meshy_prompt" q ":" string "," q "position" q ":" vec3 "," q "rotation_deg" q ":" vec3 "," q "scale" q ":" vec3 "," q "collision" q ":" collisionKind ( "," q "mount" q ":" mount )? "}"
 light ::= "{" q "id" q ":" id "," q "kind" q ":" lightKind "," q "position" q ":" vec3 "," q "energy" q ":" number "," q "color" q ":" color "}"
 playerSpawn ::= "{" q "position" q ":" vec3 "," q "facing_deg" q ":" number "}"
 navmeshHint ::= "{" q "floor_y" q ":" number "," q "walkable_area" q ":" walkable "}"
@@ -51,6 +51,9 @@ null ::= "null"
 primitiveKind ::= q "CubeMesh" q | q "CylinderMesh" q | q "SphereMesh" q | q "PlaneMesh" q | q "PrismMesh" q | q "TorusMesh" q
 lightKind ::= q "omni" q | q "spot" q | q "directional" q
 collisionKind ::= q "box" q | q "cylinder" q | q "sphere" q | q "mesh" q | q "none" q
+mount ::= "{" q "anchor" q ":" anchorKind "," q "relation" q ":" relationKind "," q "offset_along" q ":" number "," q "height" q ":" number "}"
+anchorKind ::= q "wall_north" q | q "wall_south" q | q "wall_east" q | q "wall_west" q | q "floor" q | q "ceiling" q
+relationKind ::= q "embedded" q | q "adjacent" q | q "on" q | q "hanging" q
 walkable ::= q "full_floor" q | q "center_only" q
 '''
 

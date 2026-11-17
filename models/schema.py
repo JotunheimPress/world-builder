@@ -87,11 +87,50 @@ class Light(BaseModel):
     color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
 
 
+class MountSpec(BaseModel):
+    """Surface-anchored placement intent (WB-022, spec §3).
+
+    The LLM declares *which surface* and *how attached*; the Godot builder
+    derives position/rotation from room geometry (D-1/D-2). Anchors are the
+    six room surfaces only — object-to-object anchoring is WB-016 scope.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    anchor: Literal[
+        "wall_north", "wall_south", "wall_east", "wall_west", "floor", "ceiling"
+    ]
+    relation: Literal["embedded", "adjacent", "on", "hanging"]
+    offset_along: float = Field(default=0.0, ge=-100.0, le=100.0)
+    height: float = Field(default=0.0, ge=-100.0, le=100.0)
+
+    @model_validator(mode="after")
+    def _relation_matches_anchor(self) -> "MountSpec":
+        pairs = {
+            "wall_north": ("embedded", "adjacent"),
+            "wall_south": ("embedded", "adjacent"),
+            "wall_east": ("embedded", "adjacent"),
+            "wall_west": ("embedded", "adjacent"),
+            "floor": ("on",),
+            "ceiling": ("hanging",),
+        }
+        allowed = pairs[self.anchor]
+        if self.relation not in allowed:
+            raise ValueError(
+                f"relation={self.relation!r} is invalid for anchor="
+                f"{self.anchor!r} (allowed: {', '.join(allowed)})"
+            )
+        return self
+
+
 class SceneObject(BaseModel):
     """A placeable scene object (S-4).
 
     `kind` selects the payload: primitives use `primitive`; custom models
     must carry a `meshy_prompt` (validated conditionally below).
+    WB-022: optional `mount` tags surface-anchored placement intent — the
+    builder derives the object's transform from room geometry; unmounted
+    objects keep the free-placement code path unchanged (D-4).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -105,6 +144,8 @@ class SceneObject(BaseModel):
     rotation_deg: RotationDeg
     scale: Vec3
     collision: Literal["box", "cylinder", "sphere", "mesh", "none"]
+    mount: MountSpec | None = None
+
 
     @model_validator(mode="after")
     def _kind_payload(self) -> "SceneObject":
