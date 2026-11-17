@@ -76,7 +76,15 @@ class NavmeshHint(BaseModel):
 
 
 class Light(BaseModel):
-    """A scene light (S-5)."""
+    """A scene light (S-5).
+
+    WB-023 amendment 3 (R-A3): optional `parent_id` (a sconce light follows
+    its sconce object) and `mount` (surface-anchored placement, same
+    MountSpec rules as objects — walls→adjacent, ceiling→hanging in
+    practice). Lights without either keep free placement but are clamped
+    inside the room shell by the builder: a light can never be emitted
+    outside the room bounds.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -85,6 +93,17 @@ class Light(BaseModel):
     position: Vec3
     energy: float = Field(ge=0.1, le=16.0)
     color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    parent_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        pattern=r"^[a-z0-9_]+$",
+        description=(
+            "WB-023 amendment 3 (R-A3): object id this light belongs to "
+            "(e.g. its sconce fixture). Optional."
+        ),
+    )
+    mount: MountSpec | None = None
 
 
 class MountSpec(BaseModel):
@@ -121,6 +140,10 @@ class MountSpec(BaseModel):
                 f"{self.anchor!r} (allowed: {', '.join(allowed)})"
             )
         return self
+
+
+# Light (defined before MountSpec above) forward-references it.
+Light.model_rebuild()
 
 
 class SceneObject(BaseModel):
@@ -235,6 +258,12 @@ class Room(BaseModel):
                     "earlier in this room's objects list (R-1)"
                 )
             seen.add(obj.id)
+        for light in self.lights:
+            if light.parent_id is not None and light.parent_id not in seen:
+                raise ValueError(
+                    f"light parent_id '{light.parent_id}' must reference an "
+                    "object in this room (amendment 3, R-A3)"
+                )
         return self
 
 

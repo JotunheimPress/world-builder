@@ -109,6 +109,19 @@ class TestKeyBinding(unittest.TestCase):
         for field in MountSpec.model_fields:
             self.assertIn(f'q "{field}" q', line, f"missing key: {field}")
 
+    def test_light_keys(self) -> None:
+        """Amendment 3 (R-A3): Light's fields bind to the light rule."""
+        line = _rule("light")
+        for field in Light.model_fields:
+            self.assertIn(f'q "{field}" q', line, f"missing key: {field}")
+        # both optional groups present, parent_id before mount
+        self.assertIn('( "," q "parent_id" q ":" id )?', line)
+        self.assertIn('( "," q "mount" q ":" mount )?', line)
+        self.assertLess(
+            line.index("parent_id"), line.index("mount"),
+            "grammar field order must match schema declaration order",
+        )
+
     def test_cardinality_caps(self) -> None:
         self.assertIn(f"{{0,{MAX_OBJECTS - 1}}}", _rule("objectsArray"))
         self.assertIn(f"{{0,{MAX_LIGHTS - 1}}}", _rule("lightsArray"))
