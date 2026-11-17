@@ -1,0 +1,187 @@
+"""WB-009 §9 unit tests — route handlers, offline, no GPU, no KoboldCPP.
+
+Run:  .venv/bin/python tests/test_wb009_service.py  (stdlib unittest,
+matching the repo's no-pytest convention; pytest also collects these).
+
+Covers:
+- /api/generate with a mocked pipeline: happy path (A-4 structural
+  invariant — the returned scene re-validates through the schema) and
+  both failure paths (empty prompt, SceneGenError)
+- /api/health against a real local stub (up) and a closed port (down)
+  — A-1 truthfulness, offline
+- /api/scene/to-builder: no-scene error, write + collision-safe rename,
+  payload being a bare SceneDescription the WB-010 builder accepts
+- A-5: /api/health answers after pytincture's catch-all is mounted
+  (the TestClient exercises the fully-built app, so this assertion is
+  structural: a shadowed route would 404/HTML instead of JSON)
+"""
+
+from __future__ import annotations
+
+import json
+import socket
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)  # `import service` lives at the repo root
+
+from fastapi.testclient import TestClient
+
+import service
+from models.schema import SceneDescription
+
+FIXTURE = Path(__file__).resolve().parent / "wb008_scene_out.json"
+
+
+def _fake_result(scene: SceneDescription, repaired: bool = False):
+    gen = SimpleNamespace(
+        stage="done",
+        attempt=1,
+        seed=1234,
+        latency_ms=42100,
+        truncated=False,
+        grammar_hash="abc123def4567890",
+    )
+    return SimpleNamespace(scene=scene, repaired=repaired, generations=[gen])
+
+
+class _StubKobold(BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802 — http.server API
+        body = json.dumps({"ok": True}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):  # silence per-request stderr
+        pass
+
+
+def _closed_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class WB009ServiceTest(unittest.TestCase):
+    def setUp(self):
+        self.scene = SceneDescription.model_validate_json(
+            FIXTURE.read_text(encoding="utf-8")
+        )
+        self.client = TestClient(service.build_app())
+        service._LAST = None
+
+    def tearDown(self):
+        service._LAST = None
+
+    # --- /api/generate (mocked pipeline) ---------------------------------
+
+    def test_generate_happy_path_and_a4_invariant(self):
+        fake = _fake_result(self.scene)
+        with patch.object(service, "generate_scene", return_value=fake):
+            resp = self.client.post(
+                "/api/generate", json={"prompt": "a tavern", "seed": 7}
+            )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["scene"]["name"], self.scene.name)
+        self.assertEqual(data["generations"][0]["seed"], 1234)
+        # A-4: whatever the route returns must re-validate through the schema.
+        SceneDescription.model_validate(data["scene"])
+
+    def test_generate_empty_prompt_rejected(self):
+        resp = self.client.post("/api/generate", json={"prompt": "   "})
+        self.assertEqual(resp.json()["ok"], False)
+
+    def test_generate_scene_error_surfaced(self):
+        with patch.object(
+            service,
+            "generate_scene",
+            side_effect=service.SceneGenError("backend down"),
+        ):
+            resp = self.client.post("/api/generate", json={"prompt": "x"})
+        data = resp.json()
+        self.assertFalse(data["ok"])
+        self.assertIn("backend down", data["error"])
+
+    # --- /api/health (A-1, offline) ---------------------------------------
+
+    def test_health_up_against_stub(self):
+        stub = HTTPServer(("127.0.0.1", 0), _StubKobold)
+        threading.Thread(target=stub.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{stub.server_address[1]}"
+            with patch.object(service, "KOBOLD_URL", url):
+                data = self.client.get("/api/health").json()
+        finally:
+            stub.shutdown()
+        self.assertTrue(data["kobold_ok"])
+        self.assertEqual(data["kobold_url"], url)
+
+    def test_health_down_closed_port(self):
+        with patch.object(service, "KOBOLD_URL", f"http://127.0.0.1:{_closed_port()}"):
+            data = self.client.get("/api/health").json()
+        self.assertFalse(data["kobold_ok"])  # truthful, not faked ok
+
+    # --- A-5: catch-all shadowing regression ------------------------------
+
+    def test_health_not_shadowed_by_catch_all(self):
+        # build_app() mounts pytincture's catch-all; a shadowed route would
+        # return HTML (the wapyt page) instead of this JSON contract.
+        resp = self.client.get("/api/health")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.headers["content-type"], "application/json")
+        self.assertIn("kobold_ok", resp.json())
+
+    # --- /api/scene/to-builder (WB-010 handoff) ---------------------------
+
+    def test_to_builder_without_scene(self):
+        data = self.client.post("/api/scene/to-builder").json()
+        self.assertFalse(data["ok"])
+        self.assertIn("no generated scene", data["error"])
+
+    def test_to_builder_writes_bare_scene_json(self):
+        with patch.object(
+            service, "generate_scene", return_value=_fake_result(self.scene)
+        ):
+            self.client.post("/api/generate", json={"prompt": "a tavern"})
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            "os.environ", {"SCENE_INBOX": tmp}
+        ):
+            data = self.client.post("/api/scene/to-builder").json()
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["file"], "wizard-s-study.json")
+            written = json.loads((Path(tmp) / data["file"]).read_text())
+        # Payload must be the bare SceneDescription (what build_json
+        # validates), not the UI envelope — WB-010's watcher reads it raw.
+        SceneDescription.model_validate(written)
+
+    def test_to_builder_collision_safe(self):
+        with patch.object(
+            service, "generate_scene", return_value=_fake_result(self.scene)
+        ):
+            self.client.post("/api/generate", json={"prompt": "a tavern"})
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            "os.environ", {"SCENE_INBOX": tmp}
+        ):
+            first = self.client.post("/api/scene/to-builder").json()
+            self.assertTrue(first["ok"])
+            service._LAST["scene"]["name"] = "Wizard's Study"  # same slug
+            second = self.client.post("/api/scene/to-builder").json()
+            self.assertTrue(second["ok"])
+            self.assertNotEqual(first["file"], second["file"])
+            self.assertEqual(len(list(Path(tmp).glob("*.json"))), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

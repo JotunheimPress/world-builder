@@ -14,9 +14,12 @@ is not same-origin ``application/json``.
 """
 from __future__ import annotations
 
+import json
 import os
+import re
 import sys
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -103,7 +106,41 @@ def build_app():
     def last_scene():
         return {"ok": _LAST is not None, **(_LAST or {})}
 
+    @application.post("/api/scene/to-builder")
+    def to_builder():
+        """WB-009 Step C / WB-010 handoff (the first BFF file write).
+
+        Writes the last generated scene's JSON (bare SceneDescription dump —
+        exactly what the builder validates) into the builder inbox, where
+        ``godot_builder.watch`` picks it up and emits the .tscn. Same-origin
+        JSON enforced by pytincture (WB-005). Collision-safe: an existing
+        inbox file for the same scene name gets a UTC stamp suffix.
+        """
+        if _LAST is None:
+            return {"ok": False, "error": "no generated scene to hand off"}
+        inbox = _inbox_dir()
+        inbox.mkdir(parents=True, exist_ok=True)
+        name = (_LAST.get("scene") or {}).get("name") or "scene"
+        target = inbox / f"{_scene_slug(name)}.json"
+        if target.exists():
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+            target = inbox / f"{_scene_slug(name)}-{stamp}.json"
+        target.write_text(
+            json.dumps(_LAST["scene"], indent=2) + "\n", encoding="utf-8"
+        )
+        return {"ok": True, "file": target.name, "inbox": str(inbox)}
+
     return application
+
+
+def _inbox_dir() -> Path:
+    """Builder inbox location — same SCENE_INBOX contract as the WB-010 CLI."""
+    return Path(os.environ.get("SCENE_INBOX", str(HERE / "data" / "scenes_inbox")))
+
+
+def _scene_slug(name: str) -> str:
+    """``<name-slug>`` matching godot_builder.build.make_scene_id's slug rule."""
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "scene"
 
 
 app = build_app()
