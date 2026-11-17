@@ -1,0 +1,109 @@
+# WB-022 — Object Mounting: Surface-Anchored Placement
+
+**Status:** APPROVED (design discussed 2026-11-17, all decisions closed)
+**Depends on:** WB-008 (schema), WB-009 (prompt/engine), WB-010 (builder)
+**Coordinates with:** WB-016 (multi-room superset — must fold `mount` in additively)
+
+## 1. Purpose
+
+With a limited local LLM (Qwen3.5-9B) as scene generator, anything the model
+must compute geometrically is a failure source. Live evidence (both
+`fantasy-tavern-common-room` builds, 2026-11-17): windows emitted as
+flat horizontal pancakes (`scale.y=0.15` — thin axis on height), windows
+rotated parallel to the wrong walls, and wall guesses 1.5 m off the actual
+wall plane. One build got a window perfect; compliance is luck.
+
+This feature moves mounting geometry from the LLM to the code, following the
+pattern already proven by WB-010 D-2 (placeholder boxes) and D-3
+(spot auto-aim): **the LLM declares intent (relationships), the code owns
+transforms.** The LLM tags an object with an anchor surface and a relation;
+the builder computes position and rotation deterministically so that, e.g., a
+window's plane is *guaranteed by construction* to be parallel to and embedded
+in its wall.
+
+## 2. Deliverables
+
+1. `models/schema.py` — optional `mount: MountSpec | None` on `SceneObject`
+   (see §3); additive; old scene JSON validates and builds unchanged.
+2. `engine/grammar.py` — `sceneObject` rule gains a nullable `mount` field
+   (hand-edited, eye-reviewable; binding test updated).
+3. `engine/prompt_builder.py` — prompt v3 teaches the mount vocabulary, the
+   mounted scale convention, and the zeroed-position convention (P-2 notes).
+4. `godot_builder/build.py` — mount math per §4 (derive + override, clamp).
+5. Tests: schema validation, grammar binding, builder transform math,
+   back-compat fixture, all-anchor mount fixture.
+
+## 3. Schema addition (D-1, D-2, D-4)
+
+```python
+class MountSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    anchor: Literal["wall_north", "wall_south", "wall_east",
+                    "wall_west", "floor", "ceiling"]
+    relation: Literal["embedded", "adjacent", "on", "hanging"]
+    offset_along: float = 0.0   # signed meters along the wall from its center
+    height: float = 0.0         # sill height (walls) / drop distance (ceiling)
+```
+
+Closed decisions:
+
+- **D-1 — Anchors are surfaces only** (walls, floor, ceiling). Beta rooms are
+  centered at origin, so surfaces are derivable from `room.size`.
+  Object-to-object anchoring (lamp on table) is deferred to WB-016.
+- **D-2 — Relation set:** `embedded` (centered on the wall plane, straddles
+  it — windows, doors), `adjacent` (inner face flush against the wall inner
+  face — shelves, sconces, paintings), `on` (rests on floor), `hanging`
+  (drops from ceiling). `embedded`/`adjacent` are valid only with wall
+  anchors; `on` only with `floor`; `hanging` only with `ceiling` (model
+  validator enforces).
+- **D-3 — Clamp-to-fit:** out-of-bounds mounts (object wider than its wall,
+  sill + height above the ceiling, offset beyond the wall span) are clamped
+  to fit and logged as warnings — never rejected, never silently broken
+  scenes. Keeps scenes buildable and repair rounds parse-only (WB-009 D-2).
+- **D-4 — Back-compat:** field is optional; `schema_version` stays `"1"`;
+  unmounted objects take today's exact code path.
+
+Mounted-object conventions (taught in prompt v3, honored by builder):
+
+- `scale` for a mounted object means `{width, height, thickness}` in the
+  wall-local frame — the builder rotates so thickness meets the wall normal.
+- `rotation_deg` is **derived** for wall-mounted objects: the LLM should emit
+  zeros (prompt instruction); the builder overrides regardless.
+- `position` is **derived** for wall-mounted objects (zeros in prompt);
+  for `floor`/`ceiling` anchors, `position.x`/`position.z` ARE honored
+  (in-plane placement) — only `y` is derived. One field, no duplication.
+- `mount` applies to objects only, never lights (beta).
+
+## 4. Builder mount math (R-4)
+
+Room boundaries: walls centered on planes x=±size.x/2 and z=±size.z/2
+(inner faces flush at the boundary, per WB-010 R-9 shell). Per anchor:
+
+| Anchor | Embedded center | Adjacent center | Yaw |
+|---|---|---|---|
+| wall_north (z=+sz/2) | z=+sz/2 | z=+sz/2−t/2 | 0 |
+| wall_south (z=−sz/2) | z=−sz/2 | z=−sz/2+t/2 | 0 |
+| wall_east (x=+sz/2) | x=+sz/2 | x=+sz/2−t/2 | 90 |
+| wall_west (x=−sz/2) | x=−sz/2 | x=−sz/2+t/2 | 90 |
+
+where `t` = mounted thickness (scale.z). Height: center y = sill + scale.y/2.
+Width runs along the wall tangent; `offset_along` shifts along it, clamped
+so the object stays within the wall span (D-3). `floor/on`: y=scale.y/2,
+x/z from `position`. `ceiling/hanging`: top at size.y−height, x/z from
+`position`. Wall-span and ceiling-height clamps emit warnings.
+
+## 5. Out of scope
+
+Object-to-object anchors (WB-016); mounting lights; wall openings/cutouts
+(walls stay solid — window glass remains an opaque beta primitive);
+semantic repair rounds; multi-room surfaces.
+
+## 6. Acceptance
+
+- **A-1 (offline):** suite green — schema validator (anchor/relation
+  pairing), grammar binding, builder math for all four walls + floor +
+  ceiling (exact transform asserts), clamp warnings, wb008 fixture
+  byte-compat back-compat.
+- **A-2 (live):** UI-generated scene containing windows/doors builds with
+  them embedded, parallel, and flush in the walkthrough harness
+  (`~/scene_check`); clamped over-wide mounts visible in the log.
