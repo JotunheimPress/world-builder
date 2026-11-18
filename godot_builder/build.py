@@ -21,6 +21,7 @@ import math
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 from pydantic import ValidationError
 
 from godot_builder.emit_tscn import (
@@ -69,6 +70,38 @@ WALL_MOUNT_FLOOR_SNAP = 0.25
 # floor (doors, hearths) — furniture is kept ~2 m away ("no tables next
 # to the door"), the user's rule from the 154622 walkthrough.
 DOOR_APRON = 1.0
+# Amendment 4: embedded wall mounts must not be thicker than this (the
+# 154622 door was a 1.5 m block; doors sit IN the wall like windows —
+# prompt v8 teaches it, this clamp enforces it deterministically).
+EMBEDDED_THICKNESS_MAX = 0.5
+
+
+class _EffScale(NamedTuple):
+    """Effective object scale after the amendment-4 thickness backstop."""
+
+    x: float
+    y: float
+    z: float
+
+
+def _effective_scale(obj: SceneObject) -> _EffScale:
+    """Schema scale, clamped for wall-mounted embedded objects whose
+    thickness (scale.z, the wall-normal axis) exceeds
+    ``EMBEDDED_THICKNESS_MAX``. Adjacent mounts (bookshelves, sconces)
+    legitimately protrude and are untouched."""
+    s = obj.scale
+    if (
+        obj.mount is not None
+        and obj.mount.relation == "embedded"
+        and obj.mount.anchor not in ("floor", "ceiling")
+        and s.z > EMBEDDED_THICKNESS_MAX
+    ):
+        logger.warning(
+            "embedded thickness clamp: %s scale.z %.2f -> %.2f",
+            obj.name, s.z, EMBEDDED_THICKNESS_MAX,
+        )
+        return _EffScale(s.x, s.y, EMBEDDED_THICKNESS_MAX)
+    return _EffScale(s.x, s.y, s.z)
 # WB-023: default parent-child distance caps per association kind (R-5);
 # a child's explicit max_distance overrides its kind default.
 ASSOCIATION_DEFAULT_CAPS = {"furniture_set": 1.5, "decor_group": 2.5}
@@ -317,7 +350,8 @@ def _mount_transform(
     m = obj.mount
     assert m is not None  # callers gate on this
     warnings: list[str] = []
-    width, height, thick = obj.scale.x, obj.scale.y, obj.scale.z
+    _eff = _effective_scale(obj)
+    width, height, thick = _eff.x, _eff.y, _eff.z
 
     if m.anchor == "floor":  # relation=on: rests on the floor
         return (
@@ -568,7 +602,8 @@ def _resolve_overlaps(
     # faces (R-9 wall planes) — closes the WB-010 through-wall carry-forward.
     for obj in movers:
         origin, euler, warns = derived[obj.id]
-        hx, hz = _yaw_half_extents((obj.scale.x, obj.scale.y, obj.scale.z), euler[1])
+        _eff = _effective_scale(obj)
+        hx, hz = _yaw_half_extents((_eff.x, _eff.y, _eff.z), euler[1])
         x, y, z = origin
         nx = min(max(x, -sx / 2.0 + hx), sx / 2.0 - hx)
         nz = min(max(z, -sz / 2.0 + hz), sz / 2.0 - hz)
@@ -596,7 +631,7 @@ def _object_nodes(
     ``_derive_object_transforms`` + ``_resolve_overlaps`` — mount math and
     push-out happen in the pre-pass, never here."""
     node_name = pool.unique(obj.name)
-    scale = (obj.scale.x, obj.scale.y, obj.scale.z)
+    scale = _effective_scale(obj)
     origin, euler = placement
     transform = transform3d(origin, euler)
     mesh = _mesh_for(builder, obj, materials, scale)
@@ -889,8 +924,9 @@ def _placement_passes(
 
     def half_xz(obj: SceneObject) -> tuple[float, float]:
         yaw = derived[obj.id][1][1]
+        _eff = _effective_scale(obj)
         return rotated_half_extents(
-            (obj.scale.x / 2.0, obj.scale.y / 2.0, obj.scale.z / 2.0), yaw
+            (_eff.x / 2.0, _eff.y / 2.0, _eff.z / 2.0), yaw
         )
 
     def blocker_of(obj: SceneObject) -> Blocker:

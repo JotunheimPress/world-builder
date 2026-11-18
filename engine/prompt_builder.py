@@ -80,6 +80,9 @@ _FIELD_NOTES: list[str] = [
     " size.x = 2 x size.z (x is the long axis)",
     "  leave >= 0.5 m of tangent spacing between fixtures mounted on the"
     " same wall (the builder also enforces this)",
+    "  doors and gates: relation embedded with a THIN thickness like"
+    " windows (scale.z 0.1-0.2) — never adjacent with a thick scale; the"
+    " door panel sits IN the wall opening, protruding only slightly",
     "  objects with mount keep position/rotation_deg but the builder"
     " overrides them from the mount — put the free-placement values you"
     " would use, they are only a fallback",
@@ -110,8 +113,8 @@ _SYSTEM_TEMPLATE = (
 )
 
 
-_PROMPT_VERSION = "wb023-assoc-7"  # v7: R-A5 — hearth parenting, rod drop,
-# opposite-wall honoring, aspect ratios, wall-slot spacing (amendment 3)
+_PROMPT_VERSION = "wb023-assoc-8"  # v8: R-A5 doors-embedded-thin line
+# (amendment 4); supersedes v7 hearth/rod/opposite-wall/proportions
 
 
 def _to_chatml(messages: list[dict[str, str]]) -> str:

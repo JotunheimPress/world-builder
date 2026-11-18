@@ -105,6 +105,25 @@ def _sub_resource_types(text: str) -> list[str]:
     return re.findall(r"^\[sub_resource type=\"(\w+)\"", text, re.M)
 
 
+def _min_scene(objects, room_size=(12.0, 5.0, 12.0)):
+    """Wrap objects in a minimal valid single-room SceneDescription."""
+    room = Room.model_validate({
+        "id": "test_room", "name": "R",
+        "size": {"x": room_size[0], "y": room_size[1], "z": room_size[2]},
+        "objects": [json.loads(o.model_dump_json()) for o in objects],
+        "lights": [],
+        "navmesh_hint": {"floor_y": 0.0, "walkable_area": "full_floor"},
+    })
+    return SceneDescription.model_validate({
+        "schema_version": "1",
+        "name": "Min Scene",
+        "description": "d",
+        "rooms": [json.loads(room.model_dump_json())],
+        "player_spawn": {"position": {"x": 0, "y": 0, "z": 0},
+                         "facing_deg": 0},
+    })
+
+
 class TestEmitPrimitives(unittest.TestCase):
     """emit_tscn primitives must match Godot 4's actual serialization."""
 
@@ -870,6 +889,40 @@ class TestResolveOverlaps(unittest.TestCase):
         self.assertAlmostEqual(d1["chair"][0][0], 1.85, places=6)
         gap = d1["chair"][0][0] - (1.0 + 0.3)  # beyond bare face contact
         self.assertAlmostEqual(gap, 0.55, places=6)  # 0.05 + 0.5 clearance
+
+    def test_embedded_thickness_backstop_clamps_door(self) -> None:
+        """Amendment 4: a wall-mounted embedded object thicker than
+        EMBEDDED_THICKNESS_MAX (the 154622 door: adjacent 1.5 m block)
+        is clamped in mount math, mesh sizing, and zone blockers alike;
+        adjacent mounts (sconces) are untouched."""
+        door = self._obj(
+            "main_door", "Main Door", 0, 1.4, 5.9, 1.4, 2.8, 1.5,
+            mount={"anchor": "wall_south", "relation": "embedded",
+                   "offset_along": 0.0, "height": 0.0},
+        )
+        with self.assertLogs("godot_builder.build", level="WARNING") as logs:
+            scene = _min_scene([door])
+            text = build_scene_text(scene)
+        self.assertTrue(
+            any("embedded thickness clamp" in line for line in logs.output),
+            logs.output,
+        )
+        # emitted mesh size uses the clamped thickness...
+        self.assertIn("Vector3(1.4, 2.8, 0.5)", text)
+        # ...and the origin sits ON the wall plane (z = +6.0), straddling
+        self.assertIn("0, 1.4, 6)", text)
+
+    def test_adjacent_mounts_escape_thickness_clamp(self) -> None:
+        # Sconces/bookshelves legitimately protrude — adjacent relation
+        # must never be clamped.
+        sconce = self._obj(
+            "sconce", "Sconce", 0, 2.3, 5.8, 0.4, 1.0, 0.9,
+            mount={"anchor": "wall_south", "relation": "adjacent",
+                   "offset_along": 0.0, "height": 1.8},
+        )
+        scene = _min_scene([sconce])
+        text = build_scene_text(scene)
+        self.assertIn("Vector3(0.4, 1, 0.9)", text)
 
     def test_wall_mount_near_floor_snaps_down(self) -> None:
         room = (8.5, 3.5, 7.0)
