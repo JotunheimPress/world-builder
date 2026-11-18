@@ -105,13 +105,13 @@ def _sub_resource_types(text: str) -> list[str]:
     return re.findall(r"^\[sub_resource type=\"(\w+)\"", text, re.M)
 
 
-def _min_scene(objects, room_size=(12.0, 5.0, 12.0)):
-    """Wrap objects in a minimal valid single-room SceneDescription."""
+def _min_scene(objects, room_size=(12.0, 5.0, 12.0), lights=()):
+    """Wrap objects (+optional light dicts) in a minimal valid room."""
     room = Room.model_validate({
         "id": "test_room", "name": "R",
         "size": {"x": room_size[0], "y": room_size[1], "z": room_size[2]},
         "objects": [json.loads(o.model_dump_json()) for o in objects],
-        "lights": [],
+        "lights": list(lights),
         "navmesh_hint": {"floor_y": 0.0, "walkable_area": "full_floor"},
     })
     return SceneDescription.model_validate({
@@ -768,6 +768,12 @@ class TestMountMath(unittest.TestCase):
             # rides the spawn marker.
             "PlayerSpawn",
             "Camera3D",
+            # Amendment 4: explicit light ranges (omni/spot default 5 m
+            # made the fixture's sconce pools invisible) — range props on
+            # the three fixture lights, geometry untouched.
+            "light_main_ambient",
+            "light_sconce_left",
+            "light_sconce_right",
         }
         changed = {
             name
@@ -995,6 +1001,49 @@ class TestResolveOverlaps(unittest.TestCase):
         self.assertLessEqual(abs(tz) + 0.9, 1.5)
         # no 2D overlap with the door remains (apron-padded separation)
         self.assertGreaterEqual(abs(tx), 0.7 + 1.0 + 0.05 + 0.95 - 1e-6)
+
+
+class TestLightEmission(unittest.TestCase):
+    """Amendment 4 R-A3 follow-ups: ranges and aim for emitted lights."""
+
+    def test_omni_and_spot_get_explicit_range(self) -> None:
+        # Godot's default range is 5 m; the 154622 sconce pools were
+        # invisible because their targets sat ~6 m away. The builder
+        # must emit an explicit 12 m range per kind.
+        lights = [
+            {"id": "l_omni", "kind": "omni", "position":
+             {"x": 0.0, "y": 4.0, "z": 0.0}, "energy": 3.0,
+             "color": "#ffffee"},
+            {"id": "l_spot", "kind": "spot", "position":
+             {"x": -2.5, "y": 2.0, "z": 5.7}, "energy": 1.2,
+             "color": "#ffddaa"},
+        ]
+        text = build_scene_text(_min_scene([], lights=lights))
+        self.assertIn("omni_range = 12", text)
+        self.assertIn("spot_range = 12", text)
+
+    def test_spot_aims_at_room_center_height(self) -> None:
+        # D-3 aim: -Z forward equals the normalized direction from the
+        # light to (0, size.y/2, 0) — pitch included, not just yaw.
+        lights = [
+            {"id": "l_spot", "kind": "spot", "position":
+             {"x": -2.5, "y": 2.0, "z": 5.7}, "energy": 1.2,
+             "color": "#ffddaa"},
+        ]
+        text = build_scene_text(_min_scene([], lights=lights))
+        # direction to (0, 2.5, 0): d = (2.5, 0.5, -5.7), |d| = 6.243
+        d = (2.5, 0.5, -5.7)
+        n = math.sqrt(sum(c * c for c in d))
+        want = tuple(round(c / n, 6) for c in d)
+        m = re.search(
+            r'\[node name="l_spot"[^\]]*\]\n'
+            r'transform = Transform3D\(([^)]+)\)', text)
+        self.assertIsNotNone(m)
+        f = [float(v) for v in m.group(1).split(",")]
+        # Godot forward = -(third column) = (-f[2], -f[5], -f[8])
+        fwd = tuple(round(-f[i], 6) for i in (2, 5, 8))
+        for got, exp in zip(fwd, want):
+            self.assertAlmostEqual(got, exp, places=5)
 
 
 class TestAssociationCaps(unittest.TestCase):

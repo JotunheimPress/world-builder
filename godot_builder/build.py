@@ -63,6 +63,9 @@ PLACEHOLDER_ALPHA = 0.45  # semi-transparent so WB-011 swaps are visible
 EYE_HEIGHT = 1.6  # meters; preview camera above the spawn point (R-8)
 AMBIENT_ENERGY = 0.3  # WorldEnvironment ambient from sky (R-8)
 FILL_LIGHT_ENERGY = 0.2  # wb_fill_light, dim by design (R-8)
+# Amendment 4: Godot defaults to 5 m — too short for wall sconces and
+# hearth lights in real room proportions; 12 m covers any beta room.
+LIGHT_RANGE = 12.0
 # WB-022 amendment 2: wall mounts with a sill at or below this height are
 # treated as floor-reaching (doors/archways) and snapped to y=0.
 WALL_MOUNT_FLOOR_SNAP = 0.25
@@ -710,6 +713,12 @@ def _light_nodes(
         "light_energy": fmt_float(light.energy),
         "light_color": color_from_hex(light.color),
     }
+    # Amendment 4: Godot's default range is 5 m — wall sconces sit ~6 m
+    # from anything they should light, so their pools never rendered.
+    if light.kind == "omni":
+        props["omni_range"] = fmt_float(LIGHT_RANGE)
+    elif light.kind == "spot":
+        props["spot_range"] = fmt_float(LIGHT_RANGE)
     node_type = {
         "omni": "OmniLight3D",
         "spot": "SpotLight3D",
