@@ -56,6 +56,16 @@ WALL_MOUNT_FLOOR_SNAP = 0.25
 # WB-023: default parent-child distance caps per association kind (R-5);
 # a child's explicit max_distance overrides its kind default.
 ASSOCIATION_DEFAULT_CAPS = {"furniture_set": 1.5, "decor_group": 2.5}
+
+# WB-023 amendment 3 (R-A1..R-A4) — placement feasibility constants.
+ANGLE_SAMPLES = 24            # donut candidates per ring (R-A1)
+SAMPLING_ESCALATION = 0.5     # outer-radius widening per retry (R-A1)
+SAMPLING_MAX_ESCALATIONS = 2  # retries before push-out fallback (R-A1)
+SPAWN_CLEARANCE_RADIUS = 0.4  # capsule footprint (R-A4)
+SPAWN_RING_STEP = 0.25        # ring spacing in the relocation search (R-A4)
+SPAWN_MAX_SEARCH = 4.0        # relocation search radius (R-A4)
+LIGHT_EMITTER_OFFSET = 0.3    # wall-mounted emitter into open air (R-A3)
+LIGHT_SHELL_MARGIN = 0.1      # containment margin for unmounted lights (R-A3)
 FILL_LIGHT_EULER_DEG = (-30.0, -45.0, 0.0)  # "slightly angled"
 
 # schema `collision` -> Godot 4 shape class (spec §4).
