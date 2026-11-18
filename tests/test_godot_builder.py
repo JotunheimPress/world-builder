@@ -913,14 +913,64 @@ class TestResolveOverlaps(unittest.TestCase):
             any("embedded thickness clamp" in line for line in logs.output),
             logs.output,
         )
-        # emitted mesh size uses the clamped thickness...
-        self.assertIn("Vector3(1.4, 2.8, 0.5)", text)
+        # emitted mesh size: encoding-agnostic reorder puts width=max
+        # (1.5) along the wall and clamped thickness (0.5) through it
+        self.assertIn("Vector3(1.5, 2.8, 0.5)", text)
         # ...and the origin sits ON the wall plane (z = +6.0), straddling
         self.assertIn("0, 1.4, 6)", text)
 
+    def test_wall_mount_axis_encoding_agnostic(self) -> None:
+        """Amendment 5: the LLM writes the thin axis in either horizontal
+        slot (thin-in-x for east/west walls, thin-in-z for north/south).
+        The reorder must make both encodings equivalent — regression for
+        the 185751 window slivers (Vector3(0.15, 2, 0.5))."""
+        east_window = self._obj(
+            "win_e", "East Window", 0, 1.8, 5.9, 0.15, 2.0, 1.8,
+            mount={"anchor": "wall_east", "relation": "embedded",
+                   "offset_along": -3.0, "height": 0.8},
+        )
+        north_door = self._obj(
+            "door_n", "Kitchen Door", 0, 1.2, 5.9, 0.2, 2.4, 2.0,
+            mount={"anchor": "wall_north", "relation": "embedded",
+                   "offset_along": 0.0, "height": 0.0},
+        )
+        scene = _min_scene(
+            [east_window, north_door], room_size=(12.0, 5.0, 12.0)
+        )
+        text = build_scene_text(scene)
+        # east window: thin 0.15 through the wall, 1.8 wide along it
+        self.assertIn("Vector3(1.8, 2, 0.15)", text)
+        # north door: thin 0.2, 2.0 wide along the wall
+        self.assertIn("Vector3(2, 2.4, 0.2)", text)
+
+    def test_hanging_clamp_keeps_head_clearance(self) -> None:
+        """Amendment 5: a ceiling fixture never hangs below 2.0 m — the
+        185751 chandelier (2.5 m drop, 4 m ceiling) walled off head-height
+        space at the room center."""
+        chandelier = self._obj(
+            "chand", "Main Chandelier", 0, 2.75, 0, 1.5, 2.5, 1.5,
+            collision="mesh",
+            mount={"anchor": "ceiling", "relation": "hanging",
+                   "offset_along": 0.0, "height": 0.0},
+        )
+        with self.assertLogs("godot_builder.build", level="WARNING") as logs:
+            text = build_scene_text(
+                _min_scene([chandelier], room_size=(12.0, 4.0, 12.0))
+            )
+        self.assertTrue(
+            any("hanging drop clamp" in line for line in logs.output),
+            logs.output,
+        )
+        # drop clamped 2.5 -> 2.0 (max_y = ceiling - HANGING_MIN_BOTTOM);
+        # center y = 4 - 0 - 1.0 = 3.0, so the bottom sits at exactly
+        # 2.0 m — above head height
+        self.assertIn("Vector3(1.5, 2, 1.5)", text)
+        self.assertIn(", 3, 0)", text)
+
     def test_adjacent_mounts_escape_thickness_clamp(self) -> None:
         # Sconces/bookshelves legitimately protrude — adjacent relation
-        # must never be clamped.
+        # must never be thickness-clamped; the reorder puts the wide axis
+        # along the wall (0.9) and thin along the normal (0.4).
         sconce = self._obj(
             "sconce", "Sconce", 0, 2.3, 5.8, 0.4, 1.0, 0.9,
             mount={"anchor": "wall_south", "relation": "adjacent",
@@ -928,7 +978,7 @@ class TestResolveOverlaps(unittest.TestCase):
         )
         scene = _min_scene([sconce])
         text = build_scene_text(scene)
-        self.assertIn("Vector3(0.4, 1, 0.9)", text)
+        self.assertIn("Vector3(0.9, 1, 0.4)", text)
 
     def test_wall_mount_near_floor_snaps_down(self) -> None:
         room = (8.5, 3.5, 7.0)
@@ -965,15 +1015,15 @@ class TestResolveOverlaps(unittest.TestCase):
         )
         d = self._run([door, table], room=(24.0, 5.0, 12.0))
         tx, ty, tz = d["table_3"][0]
-        # Apron (amendment 4): the door reaches the floor, so its pads
-        # grow by DOOR_APRON — least penetration still z (2.60 < 2.70),
-        # and the applied separation is haz+hbz = 2.75, landing the
-        # table at 5.25 - 2.75 = 2.50. The user's rule holds: no
-        # furniture within 2 m of the door.
-        self.assertAlmostEqual(tz, 2.50, places=6)
-        self.assertGreaterEqual(abs(tz - 5.25), 2.0 - 1e-6)
+        # Apron (amendment 4) + amendment-5 reorder: the door's thin axis
+        # is 1.4 (min(1.4, 1.5)), so adjacent az = 6 - 0.7 = 5.3; pads
+        # haz = 0.7+1.05, hbz = 0.95; least penetration z (2.50 < 2.75)
+        # applies sep 2.70 -> tz = 5.3 - 2.70 = 2.60. The user's rule
+        # holds: no furniture within 2 m of the door.
+        self.assertAlmostEqual(tz, 2.60, places=6)
+        self.assertGreaterEqual(abs(tz - 5.3), 2.0 - 1e-6)
         # door itself never moved (wall mounts push but never move)
-        self.assertEqual(d["main_door"][0], (0.0, 1.4, 5.25))
+        self.assertEqual(d["main_door"][0], (0.0, 1.4, 5.3))
 
     def test_door_push_prefers_axis_inside_shell(self) -> None:
         """Amendment 4 core case: narrow room makes the least-penetration
@@ -991,10 +1041,11 @@ class TestResolveOverlaps(unittest.TestCase):
         )
         d = self._run([door, table], room=(24.0, 5.0, 3.0))
         tx, ty, tz = d["table_3"][0]
-        # z candidate: with the apron, sep_z = (0.75+1.05)+0.95 = 2.75 ->
-        # az - 2.75 = -2.0 -> |z|+0.95 = 2.95 exceeds the 1.5 half-depth
-        # — infeasible. x wins (2.70): tx = 0 + (0.7+1.05) + 0.95.
-        self.assertAlmostEqual(tx, 2.70, places=6)
+        # Amendment-5 reorder: door thin axis = 1.4, adjacent az =
+        # 1.5 - 0.7 = 0.8; apron pads haz = 0.7+1.05 = 1.75, hbz = 0.95
+        # -> z candidate 0.8 - 2.70 = -1.9 -> |z|+0.95 = 2.85 exceeds the
+        # 1.5 half-depth — infeasible. x wins (2.75): nbx = 0 + 1.80+0.95.
+        self.assertAlmostEqual(tx, 2.75, places=6)
         self.assertAlmostEqual(tz, 0.6, places=6)  # 0.6+0.9 = 1.5 fits exactly
         # and the final position is inside the shell (clamp only trims z)
         self.assertLessEqual(abs(tx) + 0.9, 12.0)

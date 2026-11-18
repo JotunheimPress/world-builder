@@ -77,6 +77,10 @@ DOOR_APRON = 1.0
 # 154622 door was a 1.5 m block; doors sit IN the wall like windows —
 # prompt v8 teaches it, this clamp enforces it deterministically).
 EMBEDDED_THICKNESS_MAX = 0.5
+# Amendment 5: ceiling-hanging fixtures never hang below this height —
+# the 185751 chandelier (2.5 m drop in a 4 m room) walled off head-height
+# space at the room center.
+HANGING_MIN_BOTTOM = 2.0
 
 
 class _EffScale(NamedTuple):
@@ -87,24 +91,41 @@ class _EffScale(NamedTuple):
     z: float
 
 
-def _effective_scale(obj: SceneObject) -> _EffScale:
-    """Schema scale, clamped for wall-mounted embedded objects whose
-    thickness (scale.z, the wall-normal axis) exceeds
-    ``EMBEDDED_THICKNESS_MAX``. Adjacent mounts (bookshelves, sconces)
-    legitimately protrude and are untouched."""
+def _effective_scale(obj: SceneObject, max_y: float | None = None) -> _EffScale:
+    """Effective scale for geometry consumers (mount math, mesh sizing,
+    resolver halves, zone blockers).
+
+    Wall mounts (amendment 5): the LLM encodes the thin axis in *either*
+    horizontal slot (world-aligned thinking — thin-in-x for east/west
+    walls, thin-in-z for north/south), so reorder to (width = max, height,
+    thickness = min): local x is the wall-tangent axis and local z is the
+    wall normal for every anchor after the yaw remap, making both
+    encodings equivalent.
+
+    Embedded wall mounts (amendment 4) clamp thickness to
+    ``EMBEDDED_THICKNESS_MAX``; adjacent mounts keep their protrusion.
+
+    Ceiling hanging mounts (amendment 5) clamp height to ``max_y`` so a
+    fixture never hangs into head-height space (bottom >= HANGING_MIN_BOTTOM)."""
     s = obj.scale
-    if (
-        obj.mount is not None
-        and obj.mount.relation == "embedded"
-        and obj.mount.anchor not in ("floor", "ceiling")
-        and s.z > EMBEDDED_THICKNESS_MAX
-    ):
+    if obj.mount is not None and obj.mount.anchor not in ("floor", "ceiling"):
+        thin = min(s.x, s.z)
+        wide = max(s.x, s.z)
+        if obj.mount.relation == "embedded" and thin > EMBEDDED_THICKNESS_MAX:
+            logger.warning(
+                "embedded thickness clamp: %s thickness %.2f -> %.2f",
+                obj.name, thin, EMBEDDED_THICKNESS_MAX,
+            )
+            thin = EMBEDDED_THICKNESS_MAX
+        sy = s.y if max_y is None else min(s.y, max_y)
+        return _EffScale(wide, sy, thin)
+    sy = s.y if max_y is None else min(s.y, max_y)
+    if max_y is not None and sy != s.y:
         logger.warning(
-            "embedded thickness clamp: %s scale.z %.2f -> %.2f",
-            obj.name, s.z, EMBEDDED_THICKNESS_MAX,
+            "hanging drop clamp: %s scale.y %.2f -> %.2f (bottom >= %.2f)",
+            obj.name, s.y, sy, HANGING_MIN_BOTTOM,
         )
-        return _EffScale(s.x, s.y, EMBEDDED_THICKNESS_MAX)
-    return _EffScale(s.x, s.y, s.z)
+    return _EffScale(s.x, sy, s.z)
 # WB-023: default parent-child distance caps per association kind (R-5);
 # a child's explicit max_distance overrides its kind default.
 ASSOCIATION_DEFAULT_CAPS = {"furniture_set": 1.5, "decor_group": 2.5}
@@ -318,7 +339,10 @@ def _room_nodes(
         origin, euler, warns = derived[obj.id]
         for w in warns:
             logger.warning("placement: %s", w)
-        _object_nodes(builder, obj, room_path, pool, materials, (origin, euler))
+        _object_nodes(
+            builder, obj, room_path, pool, materials, (origin, euler),
+            room_size=(sx, sy, sz),
+        )
     for light in room.lights:
         _light_nodes(builder, light, room_path, pool, (sx, sy, sz), derived)
 
@@ -353,7 +377,14 @@ def _mount_transform(
     m = obj.mount
     assert m is not None  # callers gate on this
     warnings: list[str] = []
-    _eff = _effective_scale(obj)
+    # Amendment 5: hanging fixtures never drop below HANGING_MIN_BOTTOM —
+    # cap the object height so top-of-fixture minus height stays walkable.
+    max_y = (
+        sy - HANGING_MIN_BOTTOM
+        if m.anchor == "ceiling" and sy > HANGING_MIN_BOTTOM
+        else None
+    )
+    _eff = _effective_scale(obj, max_y=max_y)
     width, height, thick = _eff.x, _eff.y, _eff.z
 
     if m.anchor == "floor":  # relation=on: rests on the floor
@@ -365,11 +396,14 @@ def _mount_transform(
         )
     if m.anchor == "ceiling":  # relation=hanging: top at sy - height
         center_y = sy - m.height - height / 2.0
-        if center_y - height / 2.0 < 0.0:
+        if center_y - height / 2.0 < HANGING_MIN_BOTTOM:
             warnings.append(
-                f"{obj.id}: hanging mount reaches below the floor; clamped"
+                f"{obj.id}: hanging mount below {HANGING_MIN_BOTTOM:.1f} m;"
+                " clamped to floor clearance"
             )
-            center_y = height / 2.0
+            center_y = min(
+                sy - height / 2.0, HANGING_MIN_BOTTOM + height / 2.0
+            )
         return (
             (obj.position.x, center_y, obj.position.z),
             (math.radians(obj.rotation_deg.x), math.radians(obj.rotation_deg.y),
@@ -539,7 +573,13 @@ def _resolve_overlaps(
 
     def y_span(obj: SceneObject) -> tuple[float, float]:
         y = derived[obj.id][0][1]
-        return y - obj.scale.y / 2.0, y + obj.scale.y / 2.0
+        my = (
+            sy - HANGING_MIN_BOTTOM
+            if obj.mount is not None and obj.mount.anchor == "ceiling"
+            else None
+        )
+        sy_eff = _effective_scale(obj, max_y=my).y
+        return y - sy_eff / 2.0, y + sy_eff / 2.0
 
     # Pairwise push-out: when a mover overlaps a cause, the mover moves
     # along the axis of least penetration; between two movers the
@@ -567,8 +607,23 @@ def _resolve_overlaps(
                 <= WALL_MOUNT_FLOOR_SNAP
             ):
                 cause_clr += DOOR_APRON
-            hax, haz = _yaw_half_extents((cause.scale.x, cause.scale.y, cause.scale.z), a_eul[1])
-            hbx, hbz = _yaw_half_extents((mover.scale.x, mover.scale.y, mover.scale.z), b_eul[1])
+            # Amendment 5: pads derive from effective scale (thin-axis
+            # reorder + embedded thickness clamp + hanging drop clamp),
+            # not the raw schema scale.
+            c_my = (
+                sy - HANGING_MIN_BOTTOM
+                if cause.mount is not None and cause.mount.anchor == "ceiling"
+                else None
+            )
+            m_my = (
+                sy - HANGING_MIN_BOTTOM
+                if mover.mount is not None and mover.mount.anchor == "ceiling"
+                else None
+            )
+            c_eff = _effective_scale(cause, max_y=c_my)
+            m_eff = _effective_scale(mover, max_y=m_my)
+            hax, haz = _yaw_half_extents((c_eff.x, c_eff.y, c_eff.z), a_eul[1])
+            hbx, hbz = _yaw_half_extents((m_eff.x, m_eff.y, m_eff.z), b_eul[1])
             hax += cause_clr
             haz += cause_clr
             hbx += mover.clearance
@@ -605,7 +660,12 @@ def _resolve_overlaps(
     # faces (R-9 wall planes) — closes the WB-010 through-wall carry-forward.
     for obj in movers:
         origin, euler, warns = derived[obj.id]
-        _eff = _effective_scale(obj)
+        my = (
+            sy - HANGING_MIN_BOTTOM
+            if obj.mount is not None and obj.mount.anchor == "ceiling"
+            else None
+        )
+        _eff = _effective_scale(obj, max_y=my)
         hx, hz = _yaw_half_extents((_eff.x, _eff.y, _eff.z), euler[1])
         x, y, z = origin
         nx = min(max(x, -sx / 2.0 + hx), sx / 2.0 - hx)
@@ -626,6 +686,7 @@ def _object_nodes(
     placement: tuple[
         tuple[float, float, float], tuple[float, float, float]
     ],
+    room_size: tuple[float, float, float] = (8.0, 3.0, 8.0),
 ) -> None:
     """Emit one scene_object per spec §4: StaticBody3D (+mesh+collision
     children) or a bare MeshInstance3D when ``collision == "none"`` (R-4).
@@ -634,7 +695,12 @@ def _object_nodes(
     ``_derive_object_transforms`` + ``_resolve_overlaps`` — mount math and
     push-out happen in the pre-pass, never here."""
     node_name = pool.unique(obj.name)
-    scale = _effective_scale(obj)
+    my = (
+        room_size[1] - HANGING_MIN_BOTTOM
+        if obj.mount is not None and obj.mount.anchor == "ceiling"
+        else None
+    )
+    scale = _effective_scale(obj, max_y=my)
     origin, euler = placement
     transform = transform3d(origin, euler)
     mesh = _mesh_for(builder, obj, materials, scale)
@@ -933,7 +999,12 @@ def _placement_passes(
 
     def half_xz(obj: SceneObject) -> tuple[float, float]:
         yaw = derived[obj.id][1][1]
-        _eff = _effective_scale(obj)
+        my = (
+            room_size[1] - HANGING_MIN_BOTTOM
+            if obj.mount is not None and obj.mount.anchor == "ceiling"
+            else None
+        )
+        _eff = _effective_scale(obj, max_y=my)
         return rotated_half_extents(
             (_eff.x / 2.0, _eff.y / 2.0, _eff.z / 2.0), yaw
         )
