@@ -83,6 +83,13 @@ _FIELD_NOTES: list[str] = [
     "  doors and gates: relation embedded with a THIN thickness like"
     " windows (scale.z 0.1-0.2) — never adjacent with a thick scale; the"
     " door panel sits IN the wall opening, protruding only slightly",
+    "  fixture lights (sconce, fireplace, chandelier): give the light the"
+    " SAME mount as its fixture — same anchor, relation, offset_along and"
+    " height — or parent_id the light to the fixture object; a fixture's"
+    " light is never a free-floating room light",
+    "  chandeliers: ceiling drop (scale.y) must keep the fixture bottom"
+    " above 2.2 m — in a 4 m room that means scale.y <= 1.8; the builder"
+    " clamps drops that hang into head-height space",
     "  objects with mount keep position/rotation_deg but the builder"
     " overrides them from the mount — put the free-placement values you"
     " would use, they are only a fallback",
@@ -113,8 +120,8 @@ _SYSTEM_TEMPLATE = (
 )
 
 
-_PROMPT_VERSION = "wb023-assoc-8"  # v8: R-A5 doors-embedded-thin line
-# (amendment 4); supersedes v7 hearth/rod/opposite-wall/proportions
+_PROMPT_VERSION = "wb023-assoc-9"  # v9: fixture lights mount like their
+# fixtures; chandelier drop guidance (amendment 5); supersedes v8
 
 
 def _to_chatml(messages: list[dict[str, str]]) -> str:
