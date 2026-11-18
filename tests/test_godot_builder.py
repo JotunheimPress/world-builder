@@ -889,6 +889,61 @@ class TestResolveOverlaps(unittest.TestCase):
         self.assertEqual(warns_w, [])
 
 
+    def test_door_push_survives_containment_clamp(self) -> None:
+        """Amendment 4: shell-aware push axis. Regression for the live
+        154622 build — a wall-mounted door pushed a table along z OUTSIDE
+        the shell, and the containment clamp then shoved it straight back
+        INTO the door. The push must choose the axis that stays inside."""
+        door = self._obj(
+            "main_door", "Main Door Frame", 0, 1.4, 5.25, 1.4, 2.8, 1.5,
+            mount={"anchor": "wall_south", "relation": "adjacent",
+                   "offset_along": 0.0, "height": 0.0},
+        )
+        table = self._obj(
+            "table_3", "Round Table 3", 0, 0.4, 5.1, 1.8, 0.8, 1.8,
+            mount={"anchor": "floor", "relation": "on",
+                   "offset_along": 0.0, "height": 0.75},
+        )
+        d = self._run([door, table], room=(24.0, 5.0, 12.0))
+        tx, ty, tz = d["table_3"][0]
+        # Both push candidates are inside this wide room, so least
+        # penetration wins (z, 1.60 < 1.70) and the table is pushed
+        # inward to az - sep = 5.25 - 1.75 = 3.5 — inside the shell,
+        # so the clamp must NOT drag it back into the door.
+        self.assertAlmostEqual(tz, 3.5, places=6)
+        # genuinely clear of the door footprint + clearances (z axis)
+        self.assertGreaterEqual(abs(tz - 5.25), 0.75 + 0.9 + 0.1 - 1e-6)
+        # door itself never moved (wall mounts push but never move)
+        self.assertEqual(d["main_door"][0], (0.0, 1.4, 5.25))
+
+    def test_door_push_prefers_axis_inside_shell(self) -> None:
+        """Amendment 4 core case: narrow room makes the least-penetration
+        (z) push candidate land OUTSIDE the shell — the resolver must
+        switch to the x axis instead of push-then-clamp-undo."""
+        door = self._obj(
+            "main_door", "Main Door Frame", 0, 1.4, 0.75, 1.4, 2.8, 1.5,
+            mount={"anchor": "wall_south", "relation": "adjacent",
+                   "offset_along": 0.0, "height": 0.0},
+        )
+        table = self._obj(
+            "table_3", "Round Table 3", 0, 0.4, 0.6, 1.8, 0.8, 1.8,
+            mount={"anchor": "floor", "relation": "on",
+                   "offset_along": 0.0, "height": 0.75},
+        )
+        d = self._run([door, table], room=(24.0, 5.0, 3.0))
+        tx, ty, tz = d["table_3"][0]
+        # z candidate: az - sep = 0.75 - 1.70 = -0.95? no — sep_z =
+        # (0.75+0.05)+(0.9+0.05) = 1.75 -> az - 1.75 = -1.0 ->
+        # |z|+0.95 = 1.95 exceeds the 1.5 half-depth — infeasible. x wins:
+        self.assertAlmostEqual(tx, 1.70, places=6)
+        self.assertAlmostEqual(tz, 0.6, places=6)  # 0.6+0.9 = 1.5 fits exactly
+        # and the final position is inside the shell (clamp only trims z)
+        self.assertLessEqual(abs(tx) + 0.9, 12.0)
+        self.assertLessEqual(abs(tz) + 0.9, 1.5)
+        # no 2D overlap with the door remains
+        self.assertGreaterEqual(abs(tx), 0.7 + 0.05 + 0.9 + 0.05 - 1e-6)
+
+
 class TestAssociationCaps(unittest.TestCase):
     """WB-023 pass 2: associated children stay within reach of their parent.
 

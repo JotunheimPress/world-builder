@@ -526,15 +526,23 @@ def _resolve_overlaps(
             pz = (haz + hbz) - abs(dz)
             if px <= 0.0 or pz <= 0.0:
                 continue  # separated on at least one axis — no 2D overlap
-            if px <= pz:
-                nbx = ax + (hax + hbx) if dx >= 0 else ax - (hax + hbx)
+            nbx = ax + (hax + hbx) if dx >= 0 else ax - (hax + hbx)
+            nbz = az + (haz + hbz) if dz >= 0 else az - (haz + hbz)
+            # Amendment 4: shell-aware axis choice — prefer a push that
+            # lands INSIDE the room; fall back to least-penetration only
+            # when neither (or both) axes are feasible. Without this the
+            # containment clamp below undoes the push (door/table case:
+            # pushed along z to z=7.0 -> clamped back into the door).
+            x_in = abs(nbx) + hbx <= sx / 2.0 + 1e-9
+            z_in = abs(nbz) + hbz <= sz / 2.0 + 1e-9
+            use_x = (x_in and not z_in) or (x_in == z_in and px <= pz)
+            if use_x:
                 b_warns.append(
                     f"pushed out of {cause.id} along x (dx {dx:.2f} -> "
                     f"{nbx - ax:.2f})"
                 )
                 derived[mover.id] = ((nbx, by, bz), b_eul, b_warns)
             else:
-                nbz = az + (haz + hbz) if dz >= 0 else az - (haz + hbz)
                 b_warns.append(
                     f"pushed out of {cause.id} along z (dz {dz:.2f} -> "
                     f"{nbz - az:.2f})"
