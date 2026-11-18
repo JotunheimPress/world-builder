@@ -906,13 +906,13 @@ class TestResolveOverlaps(unittest.TestCase):
         )
         d = self._run([door, table], room=(24.0, 5.0, 12.0))
         tx, ty, tz = d["table_3"][0]
-        # Both push candidates are inside this wide room, so least
-        # penetration wins (z, 1.60 < 1.70) and the table is pushed
-        # inward to az - sep = 5.25 - 1.75 = 3.5 — inside the shell,
-        # so the clamp must NOT drag it back into the door.
-        self.assertAlmostEqual(tz, 3.5, places=6)
-        # genuinely clear of the door footprint + clearances (z axis)
-        self.assertGreaterEqual(abs(tz - 5.25), 0.75 + 0.9 + 0.1 - 1e-6)
+        # Apron (amendment 4): the door reaches the floor, so its pads
+        # grow by DOOR_APRON — least penetration still z (2.60 < 2.70),
+        # and the applied separation is haz+hbz = 2.75, landing the
+        # table at 5.25 - 2.75 = 2.50. The user's rule holds: no
+        # furniture within 2 m of the door.
+        self.assertAlmostEqual(tz, 2.50, places=6)
+        self.assertGreaterEqual(abs(tz - 5.25), 2.0 - 1e-6)
         # door itself never moved (wall mounts push but never move)
         self.assertEqual(d["main_door"][0], (0.0, 1.4, 5.25))
 
@@ -932,16 +932,16 @@ class TestResolveOverlaps(unittest.TestCase):
         )
         d = self._run([door, table], room=(24.0, 5.0, 3.0))
         tx, ty, tz = d["table_3"][0]
-        # z candidate: az - sep = 0.75 - 1.70 = -0.95? no — sep_z =
-        # (0.75+0.05)+(0.9+0.05) = 1.75 -> az - 1.75 = -1.0 ->
-        # |z|+0.95 = 1.95 exceeds the 1.5 half-depth — infeasible. x wins:
-        self.assertAlmostEqual(tx, 1.70, places=6)
+        # z candidate: with the apron, sep_z = (0.75+1.05)+0.95 = 2.75 ->
+        # az - 2.75 = -2.0 -> |z|+0.95 = 2.95 exceeds the 1.5 half-depth
+        # — infeasible. x wins (2.70): tx = 0 + (0.7+1.05) + 0.95.
+        self.assertAlmostEqual(tx, 2.70, places=6)
         self.assertAlmostEqual(tz, 0.6, places=6)  # 0.6+0.9 = 1.5 fits exactly
         # and the final position is inside the shell (clamp only trims z)
         self.assertLessEqual(abs(tx) + 0.9, 12.0)
         self.assertLessEqual(abs(tz) + 0.9, 1.5)
-        # no 2D overlap with the door remains
-        self.assertGreaterEqual(abs(tx), 0.7 + 0.05 + 0.9 + 0.05 - 1e-6)
+        # no 2D overlap with the door remains (apron-padded separation)
+        self.assertGreaterEqual(abs(tx), 0.7 + 1.0 + 0.05 + 0.95 - 1e-6)
 
 
 class TestAssociationCaps(unittest.TestCase):

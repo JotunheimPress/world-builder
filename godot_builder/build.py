@@ -65,6 +65,10 @@ FILL_LIGHT_ENERGY = 0.2  # wb_fill_light, dim by design (R-8)
 # WB-022 amendment 2: wall mounts with a sill at or below this height are
 # treated as floor-reaching (doors/archways) and snapped to y=0.
 WALL_MOUNT_FLOOR_SNAP = 0.25
+# Amendment 4: automatic clearance pad for wall mounts that reach the
+# floor (doors, hearths) — furniture is kept ~2 m away ("no tables next
+# to the door"), the user's rule from the 154622 walkthrough.
+DOOR_APRON = 1.0
 # WB-023: default parent-child distance caps per association kind (R-5);
 # a child's explicit max_distance overrides its kind default.
 ASSOCIATION_DEFAULT_CAPS = {"furniture_set": 1.5, "decor_group": 2.5}
@@ -515,10 +519,21 @@ def _resolve_overlaps(
             (bx, by, bz), b_eul, b_warns = derived[mover.id]
             # Amendment 2: each solid's clearance pads its own footprint —
             # "I cannot have objects inside of me" (defaults to 0.05 m).
+            # Amendment 4: wall mounts that reach the floor (doors,
+            # hearths) additionally claim a DOOR_APRON so furniture is
+            # kept well clear of openings.
+            cause_clr = cause.clearance
+            if (
+                cause.mount is not None
+                and cause.mount.anchor not in ("floor", "ceiling")
+                and derived[cause.id][0][1] - cause.scale.y / 2.0
+                <= WALL_MOUNT_FLOOR_SNAP
+            ):
+                cause_clr += DOOR_APRON
             hax, haz = _yaw_half_extents((cause.scale.x, cause.scale.y, cause.scale.z), a_eul[1])
             hbx, hbz = _yaw_half_extents((mover.scale.x, mover.scale.y, mover.scale.z), b_eul[1])
-            hax += cause.clearance
-            haz += cause.clearance
+            hax += cause_clr
+            haz += cause_clr
             hbx += mover.clearance
             hbz += mover.clearance
             dx, dz = bx - ax, bz - az
