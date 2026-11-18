@@ -97,12 +97,23 @@ class TestKeyBinding(unittest.TestCase):
     def test_mount_is_optional_group_on_both_alternatives(self) -> None:
         line = _rule("sceneObject")
         # primitive and custom_model alternatives both end in the optional
-        # mount + clearance groups (WB-022: custom models can be wall-mounted
-        # and solid furniture can declare clearance too)
-        tail = '( "," q "mount" q ":" mount )? ( "," q "clearance" q ":" number )? "}"'
+        # mount + clearance + type groups (WB-022: custom models can be
+        # wall-mounted and solid furniture can declare clearance too;
+        # WB-025: both can carry the catalog `type` tag, last)
+        tail = ('( "," q "mount" q ":" mount )? ( "," q "clearance" q ":" number )?'
+                ' ( "," q "type" q ":" id )? "}"')
         self.assertEqual(line.count('q "mount" q'), 2)
         self.assertEqual(line.count('q "clearance" q'), 2)
+        self.assertEqual(line.count('q "type" q'), 2)
         self.assertEqual(line.count(tail), 2)
+
+    def test_scene_object_type_optional_and_ungenerated(self) -> None:
+        """WB-025 R-3: `type` is an optional group on both alternatives and
+        deliberately NOT an enum — unknown types must reach the catalog
+        layer to exercise the fallback path."""
+        line = _rule("sceneObject")
+        self.assertEqual(line.count('( "," q "type" q ":" id )?'), 2)
+        self.assertNotIn("typeKind", SCENE_GBNF)
 
     def test_mount_rule_keys(self) -> None:
         line = _rule("mount")

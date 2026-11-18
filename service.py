@@ -31,8 +31,11 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(APPCODE))
 
 from pytincture import PytinctureConfig, create_app  # noqa: E402
+from engine.catalog import apply_catalog, catalog_api  # noqa: E402
 from engine.llm import DEFAULT_BASE_URL as KOBOLD_URL  # noqa: E402
 from engine.scene_pipeline import SceneGenError, generate_scene  # noqa: E402
+from models.schema import SceneDescription  # noqa: E402
+from pydantic import ValidationError  # noqa: E402
 
 APPLICATION = "wb"
 HOST = os.environ.get("WB_HOST", "127.0.0.1")
@@ -94,11 +97,16 @@ def build_app():
         except SceneGenError as e:
             return {"ok": False, "error": str(e)}
         scene = result.scene.model_dump()
+        # WB-025 D-3: catalog applies at generation too, so the UI edits
+        # from already-filled values; idempotent re-application happens on
+        # review/to-builder.
+        scene, catalog_notes = apply_catalog(scene)
         _LAST = {
             "prompt": prompt,
             "scene": scene,
             "repaired": result.repaired,
             "generations": [_generation_meta(g) for g in result.generations],
+            "catalog_notes": catalog_notes,
         }
         return {"ok": True, **_LAST}
 
@@ -106,16 +114,84 @@ def build_app():
     def last_scene():
         return {"ok": _LAST is not None, **(_LAST or {})}
 
+    @application.get("/api/catalog")
+    def catalog():
+        """WB-025 R-4: type vocabulary + per-type defaults for the UI's
+        manifest editor (add-object prefill, edit hints)."""
+        return {"ok": True, "types": catalog_api()}
+
+    @application.post("/api/scene/review")
+    def review(body: dict):
+        """WB-025 R-4: validate + catalog-apply an edited scene (the UI's
+        manifest-edit loop calls this after every change).
+
+        Precedence is user > catalog > LLM: the edited JSON is validated
+        through the schema, then `apply_catalog` fills only-absent optional
+        fields and corrects invariant violations; the result re-validates
+        before returning. `issues` carries schema errors, `notes` carries
+        catalog fills/corrections — both surface in the UI's live
+        "will build" state.
+        """
+        scene = (body or {}).get("scene")
+        if not isinstance(scene, dict):
+            return {"ok": False, "error": "missing scene payload"}
+        try:
+            SceneDescription.model_validate(scene)
+        except ValidationError as e:
+            return {
+                "ok": False,
+                "error": "schema validation failed",
+                "issues": _pydantic_issues(e),
+            }
+        applied, notes = apply_catalog(scene)
+        try:
+            SceneDescription.model_validate(applied)
+        except ValidationError as e:  # defensive: catalog never breaks a valid scene
+            return {
+                "ok": False,
+                "error": "post-catalog validation failed",
+                "issues": _pydantic_issues(e),
+            }
+        return {"ok": True, "scene": applied, "notes": notes, "issues": []}
+
     @application.post("/api/scene/to-builder")
-    def to_builder():
+    def to_builder(body: dict | None = None):
         """WB-009 Step C / WB-010 handoff (the first BFF file write).
 
-        Writes the last generated scene's JSON (bare SceneDescription dump —
-        exactly what the builder validates) into the builder inbox, where
-        ``godot_builder.watch`` picks it up and emits the .tscn. Same-origin
-        JSON enforced by pytincture (WB-005). Collision-safe: an existing
-        inbox file for the same scene name gets a UTC stamp suffix.
+        WB-025 R-4: an optional ``{"scene": {...}}`` body carries the USER-
+        EDITED scene from the manifest editor — validated, catalog-applied,
+        re-validated, written to the inbox, and adopted as _LAST so outbox
+        naming/polling stays consistent. An empty body keeps the legacy
+        behavior (write the last generated scene unchanged).
         """
+        global _LAST
+        if body and isinstance(body.get("scene"), dict):
+            try:
+                SceneDescription.model_validate(body["scene"])
+            except ValidationError as e:
+                return {
+                    "ok": False,
+                    "error": "schema validation failed",
+                    "issues": _pydantic_issues(e),
+                }
+            applied, _notes = apply_catalog(body["scene"])
+            try:
+                SceneDescription.model_validate(applied)
+            except ValidationError as e:
+                return {
+                    "ok": False,
+                    "error": "post-catalog validation failed",
+                    "issues": _pydantic_issues(e),
+                }
+            if _LAST is not None:
+                _LAST["scene"] = applied
+            else:
+                _LAST = {
+                    "prompt": "",
+                    "scene": applied,
+                    "repaired": False,
+                    "generations": [],
+                }
         if _LAST is None:
             return {"ok": False, "error": "no generated scene to hand off"}
         inbox = _inbox_dir()
@@ -170,6 +246,14 @@ def _outbox_dir() -> Path:
 def _scene_slug(name: str) -> str:
     """``<name-slug>`` matching godot_builder.build.make_scene_id's slug rule."""
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "scene"
+
+
+def _pydantic_issues(exc: ValidationError) -> list[str]:
+    """Compact per-error strings for the UI (WB-025 review/to-builder)."""
+    return [
+        f"{'.'.join(str(loc) for loc in err['loc'])}: {err['msg']}"
+        for err in exc.errors()
+    ]
 
 
 app = build_app()

@@ -34,6 +34,11 @@ _FIELD_NOTES: list[str] = [
     " scale as {x, y, z} (meters and degrees; y up, origin at room floor center)",
     "  object.collision: box | cylinder | sphere | mesh | none"
     " (use none for cosmetic-only things like fire or window glass)",
+    "  object.type: door | window | sconce | torch | painting | mirror |"
+    " chandelier | fireplace | table | round_table | chair | bench | shelf |"
+    " rug | barrel | crate | plant — tag EVERY object with its closest type;"
+    " the builder then applies type-correct sizing/mounting defaults (omit"
+    " the field only when no type fits at all)",
     "  windows: a thin CubeMesh (near-flat scale on one axis); fire: cosmetic"
     " primitives (e.g. CylinderMesh logs + SphereMesh flames) with collision=none",
     "  wall-mounted objects (windows, doors, paintings, sconces, mirrors,"
@@ -120,8 +125,9 @@ _SYSTEM_TEMPLATE = (
 )
 
 
-_PROMPT_VERSION = "wb023-assoc-9"  # v9: fixture lights mount like their
-# fixtures; chandelier drop guidance (amendment 5); supersedes v8
+_PROMPT_VERSION = "wb025-catalog-10"  # v10: catalog type vocabulary line
+# (WB-025 R-3) — objects carry `type` so engine/catalog.py can own sizing/
+# mounting defaults; supersedes v9
 
 
 def _to_chatml(messages: list[dict[str, str]]) -> str:

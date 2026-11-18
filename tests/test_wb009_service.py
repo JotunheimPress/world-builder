@@ -182,6 +182,78 @@ class WB009ServiceTest(unittest.TestCase):
             self.assertNotEqual(first["file"], second["file"])
             self.assertEqual(len(list(Path(tmp).glob("*.json"))), 2)
 
+    # --- /api/catalog + /api/scene/review (WB-025 R-4) --------------------
+
+    def test_catalog_endpoint(self):
+        data = self.client.get("/api/catalog").json()
+        self.assertTrue(data["ok"])
+        self.assertIn("door", data["types"])
+        self.assertEqual(
+            data["types"]["window"]["default_scale"], [1.8, 1.5, 0.15]
+        )
+        self.assertEqual(
+            data["types"]["window"]["default_mount"],
+            ["wall_north", "embedded", 1.0],
+        )
+
+    def test_review_valid_scene_applies_catalog(self):
+        scene = self.scene.model_dump()
+        obj = scene["rooms"][0]["objects"][0]
+        obj["type"] = "table"  # tag the first fixture object
+        obj.pop("mount", None)
+        obj.pop("clearance", None)
+        data = self.client.post("/api/scene/review", json={"scene": scene}).json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["issues"], [])
+        out = data["scene"]["rooms"][0]["objects"][0]
+        self.assertEqual(out["mount"]["anchor"], "floor")
+        self.assertEqual(out["clearance"], 0.1)
+        self.assertTrue(any("mount filled" in n for n in data["notes"]))
+
+    def test_review_invalid_scene_reports_issues(self):
+        scene = self.scene.model_dump()
+        scene["rooms"][0]["objects"][0]["scale"] = {
+            "x": 999.0, "y": 0.0, "z": 0.0  # out of Vec3 bounds
+        }
+        data = self.client.post("/api/scene/review", json={"scene": scene}).json()
+        self.assertFalse(data["ok"])
+        self.assertTrue(data["issues"])
+
+    def test_review_missing_scene_payload(self):
+        data = self.client.post("/api/scene/review", json={}).json()
+        self.assertFalse(data["ok"])
+        self.assertIn("missing scene", data["error"])
+
+    def test_to_builder_with_body_uses_edited_scene(self):
+        scene = self.scene.model_dump()
+        scene["name"] = "Edited Study"
+        scene["rooms"][0]["objects"][0]["type"] = "table"
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            "os.environ", {"SCENE_INBOX": tmp}
+        ):
+            data = self.client.post(
+                "/api/scene/to-builder", json={"scene": scene}
+            ).json()
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["file"], "edited-study.json")
+            written = json.loads((Path(tmp) / data["file"]).read_text())
+        SceneDescription.model_validate(written)
+        # _LAST adopted the edited scene (outbox naming stays consistent)
+        self.assertEqual(service._LAST["scene"]["name"], "Edited Study")
+
+    def test_to_builder_invalid_body_scene_rejected(self):
+        scene = self.scene.model_dump()
+        scene["rooms"][0]["objects"][0]["scale"] = {"x": 999.0, "y": 0.0, "z": 0.0}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            "os.environ", {"SCENE_INBOX": tmp}
+        ):
+            data = self.client.post(
+                "/api/scene/to-builder", json={"scene": scene}
+            ).json()
+        self.assertFalse(data["ok"])
+        self.assertTrue(data["issues"])
+        self.assertEqual(list(Path(tmp).glob("*.json")), [])  # nothing written
+
     # --- /api/scene/outbox (sent->built poll) -----------------------------
 
     def test_outbox_empty(self):

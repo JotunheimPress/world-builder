@@ -178,6 +178,17 @@ class SceneObject(BaseModel):
             "push-out). Ignored for collision='none' decor."
         ),
     )
+    type: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=32,
+        pattern=r"^[a-z0-9_]+$",
+        description=(
+            "WB-025: catalog type tag (engine/catalog.py). Optional — the "
+            "catalog fills omitted fields for known types; unknown or "
+            "omitted types fall back to raw LLM output."
+        ),
+    )
     parent_id: str | None = Field(
         default=None,
         min_length=1,
