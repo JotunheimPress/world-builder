@@ -123,6 +123,11 @@ class TestKeyBinding(unittest.TestCase):
         )
 
     def test_cardinality_caps(self) -> None:
+        # objects: at least ONE required (empty scene = degenerate
+        # generation, repair-round trigger — schema Room validator agrees)
+        self.assertIn('"[" sceneObject ("," sceneObject){0,23} "]"',
+                      _rule("objectsArray"))
+        self.assertNotIn('objectsArray ::= "[" (', _rule("objectsArray"))
         self.assertIn(f"{{0,{MAX_OBJECTS - 1}}}", _rule("objectsArray"))
         self.assertIn(f"{{0,{MAX_LIGHTS - 1}}}", _rule("lightsArray"))
 

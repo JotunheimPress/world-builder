@@ -247,6 +247,11 @@ class Room(BaseModel):
         for axis in (self.size.x, self.size.y, self.size.z):
             if not (1.0 <= axis <= 50.0):
                 raise ValueError("room size axes must be within 1.0-50.0 meters")
+        if not self.objects:
+            raise ValueError(
+                "room must contain at least one object — an empty scene is a "
+                "degenerate generation and triggers a repair round"
+            )
         ids = [obj.id for obj in self.objects]
         if len(ids) != len(set(ids)):
             raise ValueError("object ids must be unique within the room")

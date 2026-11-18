@@ -45,6 +45,7 @@ from godot_builder.build import (  # noqa: E402
     _placement_passes,  # noqa: E402  (WB-023 amend-3 orchestrator)
     _resolve_overlaps,  # noqa: E402  (WB-022 §4.1 overlap pass)
 )
+from pydantic import ValidationError  # noqa: E402
 from godot_builder.__main__ import main as cli_main  # noqa: E402
 from godot_builder.scene_check import (  # noqa: E402
     sync_outbox,
@@ -103,6 +104,18 @@ def _diff_node_blocks(
 
 def _sub_resource_types(text: str) -> list[str]:
     return re.findall(r"^\[sub_resource type=\"(\w+)\"", text, re.M)
+
+
+def _min_object(oid: str = "rug", name: str = "Rug") -> SceneObject:
+    """Minimal collision-none object (for light-focused test scenes)."""
+    return SceneObject.model_validate({
+        "id": oid, "name": name, "kind": "primitive",
+        "primitive": "CubeMesh",
+        "position": {"x": -3.0, "y": 0.05, "z": 2.0},
+        "rotation_deg": {"x": 0.0, "y": 0.0, "z": 0.0},
+        "scale": {"x": 1.0, "y": 0.1, "z": 1.0},
+        "collision": "none",
+    })
 
 
 def _min_scene(objects, room_size=(12.0, 5.0, 12.0), lights=()):
@@ -414,6 +427,16 @@ class TestBuildJsonLayout(unittest.TestCase):
     def test_scene_id_format(self) -> None:
         arrival = datetime(2026, 11, 13, 1, 2, 3, tzinfo=timezone.utc)
         self.assertEqual(make_scene_id("Wizard's Study", arrival), "wizard-s-study-20261113-010203")
+
+    def test_empty_room_rejected(self) -> None:
+        """Degenerate-generation guard: a scene with zero objects must
+        fail validation (repair-round trigger), never build an empty
+        room. Live defect 2026-11-18: the model emitted a schema-valid
+        empty scene in 4.3 s and the UI showed 'generated'."""
+        scene = json.loads(Path(FIXTURE_JSON).read_text(encoding="utf-8"))
+        scene["rooms"][0]["objects"] = []
+        with self.assertRaises(ValidationError):
+            SceneDescription.model_validate(scene)
 
     def test_build_json_layout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1069,7 +1092,7 @@ class TestLightEmission(unittest.TestCase):
              {"x": -2.5, "y": 2.0, "z": 5.7}, "energy": 1.2,
              "color": "#ffddaa"},
         ]
-        text = build_scene_text(_min_scene([], lights=lights))
+        text = build_scene_text(_min_scene([_min_object()], lights=lights))
         self.assertIn("omni_range = 12", text)
         self.assertIn("spot_range = 12", text)
 
@@ -1081,7 +1104,7 @@ class TestLightEmission(unittest.TestCase):
              {"x": -2.5, "y": 2.0, "z": 5.7}, "energy": 1.2,
              "color": "#ffddaa"},
         ]
-        text = build_scene_text(_min_scene([], lights=lights))
+        text = build_scene_text(_min_scene([_min_object()], lights=lights))
         # direction to (0, 2.5, 0): d = (2.5, 0.5, -5.7), |d| = 6.243
         d = (2.5, 0.5, -5.7)
         n = math.sqrt(sum(c * c for c in d))
