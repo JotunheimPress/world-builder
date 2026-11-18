@@ -433,7 +433,7 @@ class TestBuildJsonLayout(unittest.TestCase):
         fail validation (repair-round trigger), never build an empty
         room. Live defect 2026-11-18: the model emitted a schema-valid
         empty scene in 4.3 s and the UI showed 'generated'."""
-        scene = json.loads(Path(FIXTURE_JSON).read_text(encoding="utf-8"))
+        scene = json.loads(FIXTURE_JSON)
         scene["rooms"][0]["objects"] = []
         with self.assertRaises(ValidationError):
             SceneDescription.model_validate(scene)
