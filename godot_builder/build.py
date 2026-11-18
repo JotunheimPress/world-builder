@@ -570,6 +570,15 @@ def _resolve_overlaps(
         causes.append(obj)
         if obj.mount is None or obj.mount.anchor == "floor":
             movers.append(obj)
+    # Amendment 6: ceiling-hanging solids are clamped XZ-only — they are
+    # never push-out movers (wall/ceiling placement is mount-math-owned)
+    # but the 194849 chandelier hung half outside the shell.
+    contain = list(movers)
+    for obj in causes:
+        if obj not in contain and (
+            obj.mount is not None and obj.mount.anchor == "ceiling"
+        ):
+            contain.append(obj)
 
     def y_span(obj: SceneObject) -> tuple[float, float]:
         y = derived[obj.id][0][1]
@@ -584,97 +593,112 @@ def _resolve_overlaps(
     # Pairwise push-out: when a mover overlaps a cause, the mover moves
     # along the axis of least penetration; between two movers the
     # LATER-listed one yields (earlier = placement priority).
-    for i, cause in enumerate(causes):
-        for mover in causes[i + 1:]:
-            if mover not in movers:
-                continue
-            ca_lo, ca_hi = y_span(cause)
-            mo_lo, mo_hi = y_span(mover)
-            if ca_lo >= mo_hi or mo_lo >= ca_hi:
-                continue  # separated vertically — no interaction
-            (ax, _, az), a_eul, _ = derived[cause.id]
-            (bx, by, bz), b_eul, b_warns = derived[mover.id]
-            # Amendment 2: each solid's clearance pads its own footprint —
-            # "I cannot have objects inside of me" (defaults to 0.05 m).
-            # Amendment 4: wall mounts that reach the floor (doors,
-            # hearths) additionally claim a DOOR_APRON so furniture is
-            # kept well clear of openings.
-            cause_clr = cause.clearance
-            if (
-                cause.mount is not None
-                and cause.mount.anchor not in ("floor", "ceiling")
-                and derived[cause.id][0][1] - cause.scale.y / 2.0
-                <= WALL_MOUNT_FLOOR_SNAP
-            ):
-                cause_clr += DOOR_APRON
-            # Amendment 5: pads derive from effective scale (thin-axis
-            # reorder + embedded thickness clamp + hanging drop clamp),
-            # not the raw schema scale.
-            c_my = (
-                sy - HANGING_MIN_BOTTOM
-                if cause.mount is not None and cause.mount.anchor == "ceiling"
-                else None
-            )
-            m_my = (
-                sy - HANGING_MIN_BOTTOM
-                if mover.mount is not None and mover.mount.anchor == "ceiling"
-                else None
-            )
-            c_eff = _effective_scale(cause, max_y=c_my)
-            m_eff = _effective_scale(mover, max_y=m_my)
-            hax, haz = _yaw_half_extents((c_eff.x, c_eff.y, c_eff.z), a_eul[1])
-            hbx, hbz = _yaw_half_extents((m_eff.x, m_eff.y, m_eff.z), b_eul[1])
-            hax += cause_clr
-            haz += cause_clr
-            hbx += mover.clearance
-            hbz += mover.clearance
-            dx, dz = bx - ax, bz - az
-            px = (hax + hbx) - abs(dx)
-            pz = (haz + hbz) - abs(dz)
-            if px <= 0.0 or pz <= 0.0:
-                continue  # separated on at least one axis — no 2D overlap
-            nbx = ax + (hax + hbx) if dx >= 0 else ax - (hax + hbx)
-            nbz = az + (haz + hbz) if dz >= 0 else az - (haz + hbz)
-            # Amendment 4: shell-aware axis choice — prefer a push that
-            # lands INSIDE the room; fall back to least-penetration only
-            # when neither (or both) axes are feasible. Without this the
-            # containment clamp below undoes the push (door/table case:
-            # pushed along z to z=7.0 -> clamped back into the door).
-            x_in = abs(nbx) + hbx <= sx / 2.0 + 1e-9
-            z_in = abs(nbz) + hbz <= sz / 2.0 + 1e-9
-            use_x = (x_in and not z_in) or (x_in == z_in and px <= pz)
-            if use_x:
-                b_warns.append(
-                    f"pushed out of {cause.id} along x (dx {dx:.2f} -> "
-                    f"{nbx - ax:.2f})"
+    def _push_pairs() -> None:
+        for i, cause in enumerate(causes):
+            for mover in causes[i + 1:]:
+                if mover not in movers:
+                    continue
+                ca_lo, ca_hi = y_span(cause)
+                mo_lo, mo_hi = y_span(mover)
+                if ca_lo >= mo_hi or mo_lo >= ca_hi:
+                    continue  # separated vertically — no interaction
+                (ax, _, az), a_eul, _ = derived[cause.id]
+                (bx, by, bz), b_eul, b_warns = derived[mover.id]
+                # Amendment 2: each solid's clearance pads its own footprint —
+                # "I cannot have objects inside of me" (defaults to 0.05 m).
+                # Amendment 4: wall mounts that reach the floor (doors,
+                # hearths) additionally claim a DOOR_APRON so furniture is
+                # kept well clear of openings.
+                cause_clr = cause.clearance
+                if (
+                    cause.mount is not None
+                    and cause.mount.anchor not in ("floor", "ceiling")
+                    and derived[cause.id][0][1] - cause.scale.y / 2.0
+                    <= WALL_MOUNT_FLOOR_SNAP
+                ):
+                    cause_clr += DOOR_APRON
+                # Amendment 5: pads derive from effective scale (thin-axis
+                # reorder + embedded thickness clamp + hanging drop clamp),
+                # not the raw schema scale.
+                c_my = (
+                    sy - HANGING_MIN_BOTTOM
+                    if cause.mount is not None and cause.mount.anchor == "ceiling"
+                    else None
                 )
-                derived[mover.id] = ((nbx, by, bz), b_eul, b_warns)
-            else:
-                b_warns.append(
-                    f"pushed out of {cause.id} along z (dz {dz:.2f} -> "
-                    f"{nbz - az:.2f})"
+                m_my = (
+                    sy - HANGING_MIN_BOTTOM
+                    if mover.mount is not None and mover.mount.anchor == "ceiling"
+                    else None
                 )
-                derived[mover.id] = ((bx, by, nbz), b_eul, b_warns)
+                c_eff = _effective_scale(cause, max_y=c_my)
+                m_eff = _effective_scale(mover, max_y=m_my)
+                hax, haz = _yaw_half_extents((c_eff.x, c_eff.y, c_eff.z), a_eul[1])
+                hbx, hbz = _yaw_half_extents((m_eff.x, m_eff.y, m_eff.z), b_eul[1])
+                hax += cause_clr
+                haz += cause_clr
+                hbx += mover.clearance
+                hbz += mover.clearance
+                dx, dz = bx - ax, bz - az
+                px = (hax + hbx) - abs(dx)
+                pz = (haz + hbz) - abs(dz)
+                if px <= 0.0 or pz <= 0.0:
+                    continue  # separated on at least one axis — no 2D overlap
+                nbx = ax + (hax + hbx) if dx >= 0 else ax - (hax + hbx)
+                nbz = az + (haz + hbz) if dz >= 0 else az - (haz + hbz)
+                # Amendment 4: shell-aware axis choice — prefer a push that
+                # lands INSIDE the room; fall back to least-penetration only
+                # when neither (or both) axes are feasible. Without this the
+                # containment clamp below undoes the push (door/table case:
+                # pushed along z to z=7.0 -> clamped back into the door).
+                x_in = abs(nbx) + hbx <= sx / 2.0 + 1e-9
+                z_in = abs(nbz) + hbz <= sz / 2.0 + 1e-9
+                use_x = (x_in and not z_in) or (x_in == z_in and px <= pz)
+                if use_x:
+                    b_warns.append(
+                        f"pushed out of {cause.id} along x (dx {dx:.2f} -> "
+                        f"{nbx - ax:.2f})"
+                    )
+                    derived[mover.id] = ((nbx, by, bz), b_eul, b_warns)
+                else:
+                    b_warns.append(
+                        f"pushed out of {cause.id} along z (dz {dz:.2f} -> "
+                        f"{nbz - az:.2f})"
+                    )
+                    derived[mover.id] = ((bx, by, nbz), b_eul, b_warns)
 
     # Room containment: floor-standing movers stay inside the inner shell
     # faces (R-9 wall planes) — closes the WB-010 through-wall carry-forward.
-    for obj in movers:
-        origin, euler, warns = derived[obj.id]
-        my = (
-            sy - HANGING_MIN_BOTTOM
-            if obj.mount is not None and obj.mount.anchor == "ceiling"
-            else None
-        )
-        _eff = _effective_scale(obj, max_y=my)
-        hx, hz = _yaw_half_extents((_eff.x, _eff.y, _eff.z), euler[1])
-        x, y, z = origin
-        nx = min(max(x, -sx / 2.0 + hx), sx / 2.0 - hx)
-        nz = min(max(z, -sz / 2.0 + hz), sz / 2.0 - hz)
-        if (nx, nz) != (x, z):
-            warns.append(
-                f"clamped into room bounds (x {x:.2f}->{nx:.2f}, z {z:.2f}->{nz:.2f})"
+    # Amendment 6: ceiling-hanging mounts are included — the 194849
+    # chandelier hung half-embedded in the south wall plane because
+    # ceiling mounts were never clamped (Y stays owned by mount math).
+    def _clamp_shell() -> None:
+        for obj in contain:
+            origin, euler, warns = derived[obj.id]
+            my = (
+                sy - HANGING_MIN_BOTTOM
+                if obj.mount is not None and obj.mount.anchor == "ceiling"
+                else None
             )
-            derived[obj.id] = ((nx, y, nz), euler, warns)
+            _eff = _effective_scale(obj, max_y=my)
+            hx, hz = _yaw_half_extents((_eff.x, _eff.y, _eff.z), euler[1])
+            x, y, z = origin
+            nx = min(max(x, -sx / 2.0 + hx), sx / 2.0 - hx)
+            nz = min(max(z, -sz / 2.0 + hz), sz / 2.0 - hz)
+            if (nx, nz) != (x, z):
+                warns.append(
+                    f"clamped into room bounds (x {x:.2f}->{nx:.2f}, z {z:.2f}->{nz:.2f})"
+                )
+                derived[obj.id] = ((nx, y, nz), euler, warns)
+
+    # Amendment 6: two bounded sweeps. Sweep 1 = pushes then clamps; the
+    # clamp can drag an object INTO a solid (the 194849 chair: LLM placed
+    # it outside the shell, the clamp pulled it straight into a table) —
+    # sweep 2 pushes those back out and re-clamps. Deterministic: the
+    # shell-aware axis choice makes sweep 2 a no-op unless sweep 1's
+    # clamp created a new overlap.
+    for _sweep in (1, 2):
+        _push_pairs()
+        _clamp_shell()
 
 
 def _object_nodes(
@@ -1027,8 +1051,15 @@ def _placement_passes(
     }
     per_wall: dict[str, list[SceneObject]] = {}
     for obj in objects:
-        if obj.mount is not None and obj.mount.anchor in wall_limit:
-            per_wall.setdefault(obj.mount.anchor, []).append(obj)
+        if obj.mount is None or obj.mount.anchor not in wall_limit:
+            continue
+        if obj.collision == "none":
+            # Amendment 6: collision-none decor never occupies wall slots
+            # and never gets shifted — the 194849 "Sconce Light" objects
+            # (meant to sit exactly ON their sconces) were nudged 0.3 m
+            # by slot competition.
+            continue
+        per_wall.setdefault(obj.mount.anchor, []).append(obj)
     for anchor, group in per_wall.items():
         axis = 0 if anchor in ("wall_north", "wall_south") else 2
         occupied: list[tuple[float, float]] = []

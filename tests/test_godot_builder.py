@@ -1003,6 +1003,68 @@ class TestResolveOverlaps(unittest.TestCase):
         text = build_scene_text(scene)
         self.assertIn("Vector3(0.9, 1, 0.4)", text)
 
+    def test_clamp_does_not_introduce_overlap(self) -> None:
+        """Amendment 6: the containment clamp ran LAST and could drag an
+        object straight into a solid (194849: chair placed at z=4.5,
+        outside the shell, clamped to 2.75 into Table 1). The bounded
+        second sweep must push clamp-introduced overlaps back out."""
+        table = self._obj(
+            "table_1", "Round Table 1", -4, 0.375, 2.2, 1.6, 0.75, 1.6,
+            mount={"anchor": "floor", "relation": "on",
+                   "offset_along": 0.0, "height": 0.75},
+        )
+        chair = self._obj(
+            "chair_1b", "Chair 1B", -4, 0.45, 4.5, 0.5, 0.9, 0.5,
+            mount={"anchor": "floor", "relation": "on",
+                   "offset_along": 0.0, "height": 0.9},
+        )
+        d = self._run([table, chair], room=(12.0, 5.0, 6.0))
+        cx, cy, cz = d["chair_1b"][0]
+        # chair was clamped inside the shell...
+        self.assertLessEqual(abs(cz) + 0.25, 3.0 + 1e-6)
+        # ...but does NOT end up inside the table: XZ AABBs (with
+        # clearances) must not intersect
+        dx = abs(cx - d["table_1"][0][0])
+        dz = abs(cz - d["table_1"][0][2])
+        self.assertFalse(
+            dx < 0.8 + 0.25 + 0.1 and dz < 0.8 + 0.25 + 0.1,
+            f"chair clamped into the table: chair=({cx}, {cz})",
+        )
+
+    def test_ceiling_mount_contained_in_shell(self) -> None:
+        """Amendment 6: ceiling-hanging solids are clamped XZ into the
+        shell (194849: the chandelier hung at z=3.0, the south wall
+        plane). Y stays owned by the mount math."""
+        chandelier = self._obj(
+            "chand", "Main Chandelier", 0, 3.75, 3.0, 0.5, 0.5, 0.5,
+            mount={"anchor": "ceiling", "relation": "hanging",
+                   "offset_along": 0.0, "height": 0.0},
+        )
+        d = self._run([chandelier], room=(12.0, 4.0, 6.0))
+        x, y, z = d["chand"][0]
+        self.assertAlmostEqual(y, 3.75, places=6)  # mount math untouched
+        self.assertLessEqual(abs(z) + 0.25, 3.0 + 1e-6)
+        self.assertAlmostEqual(z, 2.75, places=6)  # clamped inward
+
+    def test_decor_exempt_from_wall_slots(self) -> None:
+        """Amendment 6: collision-none wall decor (sconce-light objects)
+        neither occupies wall slots nor gets shifted off its fixture."""
+        sconce = self._obj(
+            "sconce", "Sconce", -2, 2.2, 2.95, 0.3, 0.6, 0.1,
+            mount={"anchor": "wall_south", "relation": "adjacent",
+                   "offset_along": -2.0, "height": 1.9},
+        )
+        light = self._obj(
+            "sconce_light", "Sconce Light", -2, 2.2, 2.95, 0.3, 0.3, 0.3,
+            collision="none",
+            mount={"anchor": "wall_south", "relation": "adjacent",
+                   "offset_along": -2.0, "height": 1.9},
+        )
+        d = self._run([sconce, light], room=(12.0, 5.0, 6.0))
+        # both keep the declared offset — no slot competition
+        self.assertAlmostEqual(d["sconce_light"][0][0], -2.0, places=6)
+        self.assertAlmostEqual(d["sconce"][0][0], -2.0, places=6)
+
     def test_wall_mount_near_floor_snaps_down(self) -> None:
         room = (8.5, 3.5, 7.0)
         door = self._obj("door", "Main Door", 0, 1.0, 0, 1.2, 2.1, 0.15,
