@@ -33,6 +33,18 @@ from godot_builder.emit_tscn import (
     vec3,
 )
 from models.schema import Light, Room, SceneDescription, SceneObject
+from godot_builder.placement import (
+    ASSOCIATION_DEFAULT_CAPS,
+    LIGHT_EMITTER_OFFSET,
+    Blocker,
+    clamp_light_position,
+    clear_spawn,
+    emitter_offset,
+    rotated_half_extents,
+    tangent_push_out,
+    wall_tangent_place,
+    zone_place_child,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -177,9 +189,15 @@ def _room_nodes(
     room: Room,
     parent: str,
     materials: dict[str, str],
+    derived: dict[
+        str, tuple[tuple[float, float, float], tuple[float, float, float], list[str]]
+    ],
 ) -> None:
     """Emit the room node, floor PlaneMesh + four wall BoxMeshes (§4),
-    then every scene_object and light beneath it."""
+    then every scene_object and light beneath it.
+
+    Placement already happened: ``derived`` comes from ``_placement_passes``
+    in :func:`build_scene_text` (WB-023 A3) — this function only renders."""
     pool = _NamePool()
     room_node = pool.unique(room.id)
     builder.add_node(room_node, "Node3D", parent)
@@ -253,18 +271,16 @@ def _room_nodes(
             {"shape": wall_shape},
         )
 
-    # WB-022 §4.1: derive all transforms first, then the deterministic
-    # overlap pass adjusts solids before anything is emitted.
-    derived = _derive_object_transforms(room.objects, (sx, sy, sz))
-    _enforce_association_caps(room.objects, derived)
-    _resolve_overlaps(room.objects, derived, (sx, sy, sz))
+    # WB-022 §4.1 / WB-023 A3: all placement passes ran in build_scene_text
+    # (before globals emission, so the spawn can be relocated); this loop
+    # renders the derived state verbatim.
     for obj in room.objects:
         origin, euler, warns = derived[obj.id]
         for w in warns:
             logger.warning("placement: %s", w)
         _object_nodes(builder, obj, room_path, pool, materials, (origin, euler))
     for light in room.lights:
-        _light_nodes(builder, light, room_path, pool, (sx, sy, sz))
+        _light_nodes(builder, light, room_path, pool, (sx, sy, sz), derived)
 
 
 # WB-022 §4 mount math -----------------------------------------------------------
@@ -619,12 +635,20 @@ def _light_nodes(
     room_path: str,
     pool: _NamePool,
     room_size: tuple[float, float, float],
+    derived: dict[
+        str, tuple[tuple[float, float, float], tuple[float, float, float], list[str]]
+    ],
 ) -> None:
     """Emit one light (§4): omni and LLM directional keep identity rotation
     (the schema has no direction field — the builder invents none); spots
-    aim at the room center (D-3). Energy and color come from the schema."""
+    aim at the room center (D-3). Energy and color come from the schema.
+
+    WB-023 R-A3: the emitted position honors ``parent_id`` (fixture
+    following) and ``mount`` (surface math + inward emitter nudge); free
+    lights are clamped inside the room shell — a light can never be
+    emitted outside the room."""
     props = {
-        "transform": _light_transform(light, room_size),
+        "transform": _light_transform(light, room_size, derived),
         "light_energy": fmt_float(light.energy),
         "light_color": color_from_hex(light.color),
     }
@@ -636,9 +660,65 @@ def _light_nodes(
     builder.add_node(pool.unique(light.id), node_type, room_path, props)
 
 
-def _light_transform(light: Light, room_size: tuple[float, float, float]) -> str:
+LIGHT_EMITTER_RISE = 0.2  # emitter sits this far above a wall-mount's bottom edge
+
+
+def _light_position(
+    light: Light,
+    room_size: tuple[float, float, float],
+    derived: dict[
+        str, tuple[tuple[float, float, float], tuple[float, float, float], list[str]]
+    ],
+) -> tuple[float, float, float]:
+    """R-A3 emitter placement. Priority: ``parent_id`` (follow the fixture
+    object's derived origin) > ``mount`` (surface math + inward emitter
+    nudge) > free position clamped into the shell (a light can never be
+    emitted outside the room)."""
+    if light.parent_id is not None and light.parent_id in derived:
+        return derived[light.parent_id][0]
+    m = light.mount
+    if m is not None:
+        sx, sy, sz = room_size
+        if m.anchor == "ceiling":
+            raw = (
+                light.position.x,
+                max(0.3, sy - m.height - LIGHT_EMITTER_RISE),
+                light.position.z,
+            )
+        else:
+            plane = {
+                "wall_north": -sz / 2,
+                "wall_south": sz / 2,
+                "wall_east": sx / 2,
+                "wall_west": -sx / 2,
+            }[m.anchor]
+            y = m.height + LIGHT_EMITTER_RISE
+            if m.anchor in ("wall_north", "wall_south"):
+                raw = (m.offset_along, y, plane)
+            else:
+                raw = (plane, y, m.offset_along)
+            raw = emitter_offset(raw, 0.0, m.anchor)[0]
+        pos, moved = clamp_light_position(raw, room_size)
+        if moved:
+            logger.warning("light %s clamped into room shell", light.id)
+        return pos
+    pos, moved = clamp_light_position(
+        (light.position.x, light.position.y, light.position.z), room_size
+    )
+    if moved:
+        logger.warning("light %s clamped into room shell", light.id)
+    return pos
+
+
+def _light_transform(
+    light: Light,
+    room_size: tuple[float, float, float],
+    derived: dict[
+        str, tuple[tuple[float, float, float], tuple[float, float, float], list[str]]
+    ],
+) -> str:
     sy = room_size[1]
-    pos = (light.position.x, light.position.y, light.position.z)
+    pos = _light_position(light, room_size, derived)
     if light.kind != "spot":
         return transform3d(pos)
     # Spot -Z axis must point at the room center (D-3). The room is centered
@@ -655,11 +735,21 @@ def _light_transform(light: Light, room_size: tuple[float, float, float]) -> str
     return transform3d(pos, (pitch, yaw, 0.0))
 
 
-def _globals_nodes(builder: TscnBuilder, scene: SceneDescription) -> None:
+def _globals_nodes(
+    builder: TscnBuilder,
+    scene: SceneDescription,
+    spawn_override: tuple[tuple[float, float], bool] | None = None,
+) -> None:
     """R-8 globals, all builder constants: preview Camera3D at the spawn
     (+EYE_HEIGHT, yaw = -facing_deg), WorldEnvironment with a procedural
-    sky and modest ambient, and a dim builder-marked ``wb_fill_light``."""
+    sky and modest ambient, and a dim builder-marked ``wb_fill_light``.
+
+    ``spawn_override`` (WB-023 R-A4): (x, z) the spawn was relocated to by
+    the clearance pass — the emitted Marker3D/Camera3D use it verbatim."""
     spawn = scene.player_spawn
+    sx, sz = spawn.position.x, spawn.position.z
+    if spawn_override is not None:
+        sx, sz = spawn_override[0]
     yaw = -math.radians(spawn.facing_deg)
     builder.add_node(
         "PlayerSpawn",
@@ -667,7 +757,7 @@ def _globals_nodes(builder: TscnBuilder, scene: SceneDescription) -> None:
         ".",
         {
             "transform": transform3d(
-                (spawn.position.x, spawn.position.y, spawn.position.z), (0.0, yaw, 0.0)
+                (sx, spawn.position.y, sz), (0.0, yaw, 0.0)
             )
         },
     )
@@ -677,7 +767,7 @@ def _globals_nodes(builder: TscnBuilder, scene: SceneDescription) -> None:
         ".",
         {
             "transform": transform3d(
-                (spawn.position.x, spawn.position.y + EYE_HEIGHT, spawn.position.z),
+                (sx, spawn.position.y + EYE_HEIGHT, sz),
                 (0.0, yaw, 0.0),
             )
         },
@@ -754,6 +844,148 @@ def make_scene_id(name: str, arrival: datetime) -> str:
     return f"{slug}-{stamp}"
 
 
+def _placement_passes(
+    scene: SceneDescription,
+) -> tuple[
+    dict[str, tuple[tuple[float, float, float], tuple[float, float, float], list[str]]],
+    tuple[tuple[float, float], bool] | None,
+]:
+    """WB-023 Amendment 3 orchestrator (R-A1..R-A4).
+
+    Order: derive (§4 mount math) -> R-A2 same-wall tangent separation ->
+    R-A1 association-zone child placement -> association caps (pass 2) ->
+    overlap resolution (pass 3) -> R-A4 spawn clearance.
+
+    Returns ``(derived, spawn_override)``; the emission functions only
+    render what this function decided.
+    """
+    room = scene.rooms[0]
+    room_size = (room.size.x, room.size.y, room.size.z)
+    objects = room.objects
+    derived = _derive_object_transforms(objects, room_size)
+
+    def half_xz(obj: SceneObject) -> tuple[float, float]:
+        yaw = derived[obj.id][1][1]
+        return rotated_half_extents(
+            (obj.scale.x / 2.0, obj.scale.y / 2.0, obj.scale.z / 2.0), yaw
+        )
+
+    def blocker_of(obj: SceneObject) -> Blocker:
+        hx, hz = half_xz(obj)
+        c = obj.clearance
+        return (
+            (derived[obj.id][0][0], derived[obj.id][0][2]),
+            hx + c,
+            hz + c,
+        )
+
+    # R-A2: wall-mounted objects never share a slot on the same wall.
+    wall_limit = {
+        "wall_north": room_size[0],
+        "wall_south": room_size[0],
+        "wall_east": room_size[2],
+        "wall_west": room_size[2],
+    }
+    per_wall: dict[str, list[SceneObject]] = {}
+    for obj in objects:
+        if obj.mount is not None and obj.mount.anchor in wall_limit:
+            per_wall.setdefault(obj.mount.anchor, []).append(obj)
+    for anchor, group in per_wall.items():
+        axis = 0 if anchor in ("wall_north", "wall_south") else 2
+        occupied: list[tuple[float, float]] = []
+        for obj in group:
+            origin = list(derived[obj.id][0])
+            along = origin[axis]
+            half_along = half_xz(obj)[0 if axis == 0 else 1]
+            placed = wall_tangent_place(
+                along, half_along, wall_limit[anchor], occupied
+            )
+            if placed is None:
+                logger.warning(
+                    "wall-tangent: no free slot for %s on %s — left in place",
+                    obj.name,
+                    anchor,
+                )
+                occupied.append((along, half_along))
+                continue
+            center, shift = placed
+            occupied.append((center, half_along))
+            if shift:
+                origin[axis] = center
+                derived[obj.id] = (
+                    tuple(origin),
+                    derived[obj.id][1],
+                    derived[obj.id][2],
+                )
+                logger.warning(
+                    "wall-tangent: %s shifted %.2f m on %s",
+                    obj.name, shift, anchor,
+                )
+
+    # R-A1: associated children land inside their parent's feasibility
+    # donut (never inside a solid, the parent, or the spawn footprint).
+    by_id = {obj.id: obj for obj in objects}
+    solids = [o for o in objects if o.collision != "none"]
+    claimed: list[Blocker] = []
+    for obj in objects:
+        if obj.parent_id is None:
+            continue
+        if obj.mount is not None and obj.mount.anchor != "floor":
+            continue  # wall/ceiling mounts win — mount math owns them
+        parent = by_id[obj.parent_id]
+        blockers = [
+            blocker_of(o) for o in solids if o.id not in (obj.id, parent.id)
+        ]
+        cap = (
+            obj.max_distance
+            if obj.max_distance is not None
+            else ASSOCIATION_DEFAULT_CAPS[obj.association]
+        )
+        spot = zone_place_child(
+            (derived[obj.id][0][0], derived[obj.id][0][2]),
+            (derived[parent.id][0][0], derived[parent.id][0][2]),
+            half_xz(parent),
+            half_xz(obj),
+            parent.clearance,
+            cap,
+            room_size,
+            blockers,
+            claimed,
+            (scene.player_spawn.position.x, scene.player_spawn.position.z),
+        )
+        if spot is None:
+            logger.warning(
+                "association zone: no feasible spot for %s near %s — "
+                "falling back to cap/resolve passes",
+                obj.name, parent.name,
+            )
+            continue
+        origin = list(derived[obj.id][0])
+        origin[0], origin[2] = spot
+        derived[obj.id] = (
+            tuple(origin),
+            derived[obj.id][1],
+            derived[obj.id][2],
+        )
+        claimed.append((spot, *half_xz(obj)))
+
+    _enforce_association_caps(objects, derived)
+    _resolve_overlaps(objects, derived, room_size)
+
+    # R-A4: the player never materializes inside a solid.
+    spawn_pt, moved = clear_spawn(
+        (scene.player_spawn.position.x, scene.player_spawn.position.z),
+        room_size,
+        [blocker_of(o) for o in solids],
+    )
+    if moved:
+        logger.warning(
+            "spawn relocated to (%.2f, %.2f) — original overlapped a solid",
+            spawn_pt[0], spawn_pt[1],
+        )
+    return derived, (spawn_pt, moved)
+
+
 def build_scene_text(scene: SceneDescription) -> str:
     """Emit the full format-3 scene text for a validated schema-v1 scene.
 
@@ -778,8 +1010,10 @@ def build_scene_text(scene: SceneDescription) -> str:
         },
     )
 
-    _globals_nodes(builder, scene)
-    _room_nodes(builder, scene.rooms[0], ".", materials)
+    derived, spawn_override = _placement_passes(scene)
+
+    _globals_nodes(builder, scene, spawn_override)
+    _room_nodes(builder, scene.rooms[0], ".", materials, derived)
     return builder.render()
 
 

@@ -42,6 +42,7 @@ from godot_builder.build import (  # noqa: E402
     _enforce_association_caps,  # noqa: E402  (WB-023 cap pass)
     ASSOCIATION_DEFAULT_CAPS,  # noqa: E402
     _mount_transform,  # noqa: E402  (WB-022 §4 math)
+    _placement_passes,  # noqa: E402  (WB-023 amend-3 orchestrator)
     _resolve_overlaps,  # noqa: E402  (WB-022 §4.1 overlap pass)
 )
 from godot_builder.__main__ import main as cli_main  # noqa: E402
@@ -363,14 +364,23 @@ class TestBuildFixture(unittest.TestCase):
     def test_r8_globals(self) -> None:
         spawn = self.scene.player_spawn
         self.assertIn('[node name="PlayerSpawn" type="Marker3D"', self.text)
+        # R-A4: the spawn footprint is cleared out of solids before
+        # emission — the emitted transform must match the pass decision.
+        _, spawn_override = _placement_passes(self.scene)
+        spawn_pt, _moved = spawn_override
+        ex, ez = spawn_pt
         spawn_tf = transform3d(
-            (spawn.position.x, spawn.position.y, spawn.position.z),
+            (ex, spawn.position.y, ez),
             (0.0, math.radians(-spawn.facing_deg), 0.0), (1, 1, 1),
         )
         self.assertIn(f"transform = {spawn_tf}", self._node_block("PlayerSpawn"))
         camera = self._node_block("Camera3D")
         self.assertIn('type="Camera3D"', camera)
-        self.assertIn(f", {fmt_float(spawn.position.y + 1.6)}, {fmt_float(spawn.position.z)}", camera)
+        cam_tf = transform3d(
+            (ex, spawn.position.y + 1.6, ez),
+            (0.0, math.radians(-spawn.facing_deg), 0.0), (1, 1, 1),
+        )
+        self.assertIn(f"transform = {cam_tf}", camera)
         self.assertIn('type="WorldEnvironment"', self.text)
         self.assertIn("ProceduralSkyMaterial", self.text)
         self.assertIn(f"ambient_light_energy = {fmt_float(AMBIENT_ENERGY)}", self.text)
@@ -733,6 +743,12 @@ class TestMountMath(unittest.TestCase):
             "Heavy Wooden Desk",   # z 2.5 -> clamped inside south shell
             "Custom Carved Chair",  # z -3.5 -> clamped inside north shell
             "Giant Bookshelf",     # x 3.8 -> clamped inside east shell
+            # R-A4: bookshelf (clamped to x 2.25, half 2.0 + clearance)
+            # overlaps the 0.4 m spawn capsule at origin, so the spawn
+            # relocates one ring step to (-0.25, 0) — and the R-8 camera
+            # rides the spawn marker.
+            "PlayerSpawn",
+            "Camera3D",
         }
         changed = {
             name
