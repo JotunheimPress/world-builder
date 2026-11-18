@@ -66,6 +66,20 @@ _FIELD_NOTES: list[str] = [
     " furniture_set stays within 1.5 m of its parent, decor_group within"
     " 2.5 m; set \"max_distance\": <meters> to force a tighter radius",
     "    association fields are OPTIONAL — lone furniture omits them",
+    "  multi-part fixtures are associated: a fireplace's hearth slab, logs"
+    " and fire are parent_id children of the fireplace (furniture_set);"
+    " a chandelier's rod/chain is a child of the chandelier fixture",
+    "  hanging rods and chains: mount.height = 0 (attach AT the ceiling);"
+    " the drop length lives ONLY in scale.y — never set both, the builder"
+    " treats height as the distance from the ceiling to the object top",
+    "  honor wall assignments exactly: \"the main door is on the OPPOSITE"
+    " wall\" means a different wall anchor than the fireplace's wall; do"
+    " not stack independent fixtures on one wall when the request spreads"
+    " them across walls",
+    "  respect stated room proportions: \"twice as long as wide\" means"
+    " size.x = 2 x size.z (x is the long axis)",
+    "  leave >= 0.5 m of tangent spacing between fixtures mounted on the"
+    " same wall (the builder also enforces this)",
     "  objects with mount keep position/rotation_deg but the builder"
     " overrides them from the mount — put the free-placement values you"
     " would use, they are only a fallback",
@@ -96,9 +110,8 @@ _SYSTEM_TEMPLATE = (
 )
 
 
-_PROMPT_VERSION = "wb023-assoc-6"  # v6: parent_id/association/max_distance
-# vocabulary, parent-before-child ordering, per-type distance caps
-# (WB-023 step 2; supersedes wb022-mount-5)
+_PROMPT_VERSION = "wb023-assoc-7"  # v7: R-A5 — hearth parenting, rod drop,
+# opposite-wall honoring, aspect ratios, wall-slot spacing (amendment 3)
 
 
 def _to_chatml(messages: list[dict[str, str]]) -> str:
