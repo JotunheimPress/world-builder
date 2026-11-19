@@ -278,7 +278,7 @@ class WorldBuilder(MainWindow):
         ) else "light")
 
         self.toolbar = self.add_toolbar("header", ToolbarConfig(label="World Builder", items=[
-            ToolbarText(id="brand", text="World Builder"),
+            ToolbarText(id="brand", text="World Builder v026.2"),
             ToolbarSeparator(),
             ToolbarButton(id="ping", label="Ping server", icon="mdi-lan-connect",
                           tooltip="GET /api/health — backend + KoboldCPP reachability"),
@@ -1063,28 +1063,33 @@ class WorldBuilder(MainWindow):
         if self.plan is None or not self._scene:
             box.style.display = "none"
             return
-        box.style.display = ""
-        room = self._scene["rooms"][0]
-        size = room.get("size") or {}
-        room_size = (
-            size.get("x", 10.0), size.get("y", 4.0), size.get("z", 10.0)
-        )
-        lights = [
-            {
-                "x": (lt.get("position") or {}).get("x", 0.0),
-                "z": (lt.get("position") or {}).get("z", 0.0),
-                "color": lt.get("color") or "#ffddaa",
+        try:
+            box.style.display = ""
+            room = self._scene["rooms"][0]
+            size = room.get("size") or {}
+            room_size = (
+                size.get("x", 10.0), size.get("y", 4.0), size.get("z", 10.0)
+            )
+            lights = [
+                {
+                    "x": (lt.get("position") or {}).get("x", 0.0),
+                    "z": (lt.get("position") or {}).get("z", 0.0),
+                    "color": lt.get("color") or "#ffddaa",
+                }
+                for lt in room.get("lights") or []
+            ]
+            sp_all = self._scene.get("player_spawn") or {}
+            sp = sp_all.get("position") or {}
+            spawn = {
+                "x": sp.get("x", 0.0),
+                "z": sp.get("z", 0.0),
+                "facing": sp_all.get("facing_deg", 0.0),
             }
-            for lt in room.get("lights") or []
-        ]
-        sp_all = self._scene.get("player_spawn") or {}
-        sp = sp_all.get("position") or {}
-        spawn = {
-            "x": sp.get("x", 0.0),
-            "z": sp.get("z", 0.0),
-            "facing": sp_all.get("facing_deg", 0.0),
-        }
-        self.plan.render(room_size, self._plan_entries(), lights, spawn)
+            self.plan.render(room_size, self._plan_entries(), lights, spawn)
+        except Exception as e:  # noqa: BLE001 — plan failures must be VISIBLE
+            js.console.error(f"plan render: {e!r}")
+            box.style.display = "none"
+            self._flash(f"plan view error: {e!r}", ok=False)
 
     def _canvas_pos(self, event) -> tuple[float, float]:
         canvas = js.document.getElementById("wb-plan-canvas")
