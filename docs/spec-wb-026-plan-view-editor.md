@@ -20,11 +20,13 @@ scope (design note).
   rotate writes `rotation_deg.y` in 15° steps.
 - **D-3 — Plain HTML5 canvas, zero dependencies.** Yaw-aware rectangles
   (true rotated corners), lights as circles, spawn marker, scale-to-fit.
-- **D-4 — The `wb.py` split (WB-024) rides along.** Plan code lives in
-  `appcode/wb_plan.py`; `wb.py` imports it guarded (`try/except
-  ImportError` → plan view absent, rest of UI unaffected). Verified:
-  pytincture discovers sibling imports transitively and imports the app as
-  `appcode.wb`, so `from appcode.wb_plan import PlanView` resolves.
+- **D-4 — Single-file UI (revised after live test 2026-11-18).** The plan
+  code was initially split into `appcode/wb_plan.py`; the archive contained
+  the module, but pytincture's browser runtime does not resolve sibling
+  imports (`appcode.wb_plan` / `wb_plan` both failed) — plan view never
+  appeared. Reverted: `PlanView` is **inlined into `wb.py`** (which
+  demonstrably loads). Any future `wb.py` module split needs pytincture-side
+  import support verified first — do not assume sibling imports work.
 
 ## Requirements
 
