@@ -26,6 +26,12 @@ stubbed-transport tests. The requirements below extend that baseline.
   concurrently, record `nvidia-smi` headroom; record the result in this
   spec. If q4 + KoboldCPP do not fit, mitigation is a smaller KoboldCPP
   quant — never serialization.
+- **V-1 RECORDED 2026-11-19 (4070, 12 GB):** KoboldCPP Qwen3.5-9B Q4_K_M
+  (5864 MiB) + Fortuna jevk5-4b-q4 llama-server (3348 MiB) loaded
+  concurrently — `nvidia-smi`: 11110/12288 MiB used, ~1.2 GiB headroom
+  with the desktop session also on the card. Live second-opinion round
+  trip through WB: **0.282 s** (health + ask, 2 questions). Both models
+  coexist comfortably; no serialization needed.
 
 ## R-2 — Advisory verdicts with an actionable threshold (D1, D2)
 
@@ -83,6 +89,11 @@ stubbed-transport tests. The requirements below extend that baseline.
 
 - Suites green including the new concurrency/threshold/auto tests.
 - V-1 recorded in this file (VRAM numbers, both models loaded).
-- Live check: auto post-generate verdicts appear in the notes area on a
-  stack with Fortuna up; the button still works; Fortuna down ⇒ one quiet
-  line and everything else unaffected.
+- Live check (2026-11-19, Fortuna up at 127.0.0.1:8009 via the recreated
+  router — it *was* stale, recreated from the current template):
+  second-opinion endpoint returned rendered verdicts —
+  `plausibility: plausible p=0.886 actionable=True`, `no_windows: true
+  p=0.519 informational` (below threshold) — in **0.282 s** round trip.
+  Auto post-generate + toolbar button: live page check pending on Bill's
+  next session (the gating is browser-side, covered by the reload
+  workflow).

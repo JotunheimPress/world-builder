@@ -232,18 +232,40 @@ def review_scene(scene: dict, client=None) -> dict:
     for qid, q in questions.items():
         a = answers.get(qid) or {}
         detail = {k: v for k, v in a.items() if k != "answer"}
-        p = _probability(detail)
+        answer, p = _answer_and_p(a, q)
         opinions.append({
             "id": qid,
             "question": (q.get("instructions") or "").split(". ")[0],
-            "answer": a.get("answer"),
+            "answer": answer,
             "p": p,
-            "actionable": bool(
-                p is not None and p >= threshold and a.get("answer") is not None
-            ),
+            "actionable": bool(p is not None and p >= threshold and answer is not None),
             "detail": detail,
         })
     return {"ok": True, "available": True, "opinions": opinions}
+
+
+def _answer_and_p(a: dict, q: dict) -> tuple[Optional[str], Optional[float]]:
+    """Answer + probability per the live /v1/systemone shape (2026-11-19):
+    noul answers carry the true-probability under the question-type key
+    ("noul": 0.52); score/choice carry a probabilities map keyed by option."""
+    qtype = (a.get("type") or q.get("type") or "").lower()
+    if qtype == "noul" and isinstance(a.get("noul"), (int, float)):
+        p_true = float(a["noul"])
+        return ("true" if p_true >= 0.5 else "false"), p_true
+    probs = a.get("probabilities") or a.get("probs")
+    if isinstance(probs, dict) and probs:
+        best = max(probs.items(), key=lambda kv: kv[1] if isinstance(kv[1], (int, float)) else -1)
+        if isinstance(best[1], (int, float)):
+            label = str(best[0])
+            criteria = q.get("criteria")
+            if isinstance(criteria, list) and label.isdigit() and int(label) < len(criteria):
+                label = str(criteria[int(label)])  # "1" -> "plausible"
+            return label, float(best[1])
+    if isinstance(a.get("answer"), str):
+        conf = a.get("confidence")
+        return a["answer"], (float(conf) if isinstance(conf, (int, float))
+                             else _probability(a))
+    return None, _probability(a)
 
 
 def _probability(detail: dict) -> Optional[float]:

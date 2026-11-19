@@ -162,6 +162,30 @@ class ThresholdTest(unittest.TestCase):
                 os.environ["FORTUNA_ACTION_THRESHOLD"] = old
 
 
+class LiveShapeTest(unittest.TestCase):
+    """R-2: extraction per the REAL /v1/systemone shape (live 2026-11-19):
+    noul carries {"noul": p_true}; score carries probabilities keyed by
+    criteria INDEX ("0"/"1")."""
+
+    def _run(self, answers):
+        return {o["id"]: o for o in
+                review_scene(_scene(), client=_StubClient(True, answers))["opinions"]}
+
+    def test_noul_keyed_answer(self):
+        ops = self._run({"fireplace_door_same_wall": {
+            "type": "noul", "confidence": 0.93, "noul": 0.93}})
+        self.assertEqual(ops["fireplace_door_same_wall"]["answer"], "true")
+        self.assertEqual(ops["fireplace_door_same_wall"]["p"], 0.93)
+        self.assertTrue(ops["fireplace_door_same_wall"]["actionable"])
+
+    def test_score_index_maps_to_criteria_label(self):
+        ops = self._run({"plausibility": {
+            "type": "score", "confidence": 0.886, "score": 0.886,
+            "probabilities": {"0": 0.114, "1": 0.886}}})
+        self.assertEqual(ops["plausibility"]["answer"], "plausible")
+        self.assertEqual(ops["plausibility"]["p"], 0.886)
+
+
 class TransportTest(unittest.TestCase):
     def test_unreachable_fortuna_returns_none_and_false(self):
         client = FortunaClient(base_url="http://127.0.0.1:1", ask_timeout=0.5,
