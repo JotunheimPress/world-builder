@@ -1,6 +1,8 @@
 # WB-027 — Placement Memory: per-item rules, and short / medium / long-term memory
 
-**Status:** design note (proposed) — for review by Bill and Manticore; spec to follow
+**Status:** design note (approved 2026-11-19, issue #12); Phase 1 spec'd in
+`docs/spec-wb-027-placement-memory.md` (issue #13). Decision positions
+D-1..D-4 recorded in the #12 thread.
 **Origin:** 2026-11-19 discussion. Placement rules are being written by hand as prompt
 prose, and the prompt is running out of room for them.
 **Coordinates with:** WB-016 (Brian's superset schema — rules and intents must fold in
