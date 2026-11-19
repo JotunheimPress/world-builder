@@ -347,3 +347,20 @@ with Rhapsode and The Spire VR runtime.
 - **Acceptance:** A design note defines the patch/delta JSON shape, the
   grammar strategy (separate vs. mode), the validation rules for applying a
   patch, and an example prompt→patch→updated-scene round-trip.
+
+
+### WB-029 — Ecosystem alignment (frontend.json, container stack, wapyt structure, streamed progress, Fortuna spike)
+- **Priority:** P1
+- **Added:** 2026-11-19 (submodule-sync review); **Status: SHIPPED** — slices 1-5, commits `795be2a`, `9f50701`, `9362ac1`, `babb89e`, `fea5618`, `4c88275`, `e8e0176`.
+- **Description:** Align World Builder with Brian's ai-stack changes: `frontend.json` discovery (port 7866; npc_maker took 7865), World Builder container stack (the old Containerfile/compose/run-podman.sh/main.py were a broken Rhapsode fork), wb.py split into `appcode/ui/` modules + Whimsy themes (re-revised spec-wb-026 D-4: pytincture 1.0.0 supports sibling imports — verified in source; stack-ui runs the same pattern), `@bff_stream` generation progress (spec R-14..R-17), and the Fortuna second-opinion SPIKE (slice 5) whose baseline carries into WB-030.
+- **Cross-references:** Issue #16 (discussion, includes the sync findings). Spec: `spec-wb-029-ecosystem-alignment.md`.
+- **Acceptance:** All met — WB discoverable by `stack frontends`; container builds World Builder (first real `podman build` still pending as a follow-up); suites green; live browser checks passed per slice.
+- **Follow-ups:** wapyt 0.2.0 -> 0.3.1 upgrade (deliberate); legacy `templates/godot_project` stays (WB-010/WB-020).
+
+
+### WB-030 — Fortuna second reviewer (typed-decision semantic review layer)
+- **Priority:** P2
+- **Added:** 2026-11-19 (Bill: the scene LLM and Fortuna must run at the same time).
+- **Description:** Promote the WB-029 slice-5 spike into the feature: ai-stack's Fortuna (JevK5 4B on llama.cpp, `/v1/systemone`) answers hand-written, subject-gated yes/no + score questions about compact scene facts in ~0.4 s — a semantic review layer the deterministic catalog (WB-025) cannot provide. Concurrent operation is first-class: KoboldCPP and Fortuna run simultaneously (ai-stack already defaults fortuna-q4 2.7 GB on the 4070 sharing VRAM with KoboldCPP); WB never serializes them. Advisory verdicts with an actionable threshold (D2, p >= 0.75, env-tunable); on-demand button + non-blocking auto post-generate; no calls on review edits.
+- **Cross-references:** Design: `design-wb-030-fortuna-reviewer.md` (decisions D1-D4). Spec: `spec-wb-030-fortuna-reviewer.md` (R-1 concurrency incl. V-1 VRAM verification, R-2 thresholds, R-3 question-set discipline, R-4 pipeline position, R-5 config, R-6 tests). Baseline: WB-029 slice 5 (`engine/fortuna_review.py`). GitHub: type:requirement issue.
+- **Acceptance:** Suites green incl. concurrency/threshold/auto tests; V-1 VRAM numbers recorded; live check on a stack with Fortuna up (auto verdicts in the notes area; Fortuna down = one quiet line).
