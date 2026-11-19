@@ -41,6 +41,8 @@ from pydantic import ValidationError  # noqa: E402
 APPLICATION = "wb"
 HOST = os.environ.get("WB_HOST", "127.0.0.1")
 PORT = int(os.environ.get("WB_PORT", "5015"))
+# WB-027 Phase 2 (spec D-1/R-6): two-stage intent+solve path, off by default
+INTENT_MODE = os.environ.get("WB_INTENT_MODE", "") == "1"
 
 # The most recent successfully generated scene (WB-009 beta convenience:
 # lets the UI re-fetch after a reload instead of regenerating). Not persisted.
@@ -94,7 +96,7 @@ def build_app():
         if not prompt:
             return {"ok": False, "error": "empty prompt"}
         try:
-            result = generate_scene(prompt, seed=seed)
+            result = generate_scene(prompt, seed=seed, intent_mode=INTENT_MODE)
         except SceneGenError as e:
             return {"ok": False, "error": str(e)}
         scene = result.scene.model_dump()

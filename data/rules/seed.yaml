@@ -118,7 +118,7 @@ records:
     clearance: 0.1
     provenance: {source: catalog, version: 2}
     relations:
-      - count_per: {target: round_table, by_diameter: {1.2: 3, 1.8: 4, 2.4: 6}}
+      - spaced: {target: round_table, min_edge_gap: 1.2}
       - avoid: {target: fireplace, zone: clear}
   - type: chair
     aliases: [stool, seat]
@@ -128,6 +128,8 @@ records:
     provenance: {source: catalog, version: 2}
     relations:
       - near: {target: [table, round_table], edge_gap: [0.3, 0.5], faces: target}
+      - count_per: {target: round_table, by_diameter: {1.2: 3, 1.8: 4, 2.4: 6}}
+      - count_per: {target: table, per_metre_of_long_side: 1, both_sides: true}
   - type: bench
     aliases: []
     size: {w: 1.6, h: 0.5, d: 0.5}

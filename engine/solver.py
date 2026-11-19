@@ -1,0 +1,423 @@
+"""WB-027 Phase 2, stage 3 — the solver (spec R-5).
+
+Turns an intent (inventory + rough placement, no coordinates) into a full
+scene draft: wall slots, floor grid, `count_per` spawning with code-owned
+associations, clear-zone avoidance, deterministic naming. The placement
+passes remain the enforcement layer (D-6): everything the solver proposes
+is re-checked by `apply_catalog` + `_placement_passes` downstream.
+
+Slice 1 scope (spec): wall slots with tangent spacing, centred doors,
+flank pairs, floor grid with table spacing, chair rings via `count_per`,
+door-apron and fireplace clear zones, fixture lights, over-count warnings.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+from models.intent import IntentOutput, IntentItem
+from engine.catalog import CATALOG
+from engine.rules import get_rules
+
+DEFAULT_ROOM = (12.0, 4.0, 9.0)
+WALL_MARGIN = 0.6          # keep fixture edges this far off wall corners
+TANGENT_GAP = 0.5          # min edge gap between wall fixtures (prompt rule)
+FLOOR_MARGIN = 1.0         # furniture keeps this far off the walls
+TABLE_MIN_SEPARATION = 1.2 # min edge gap between tables (chair clearance)
+CHAIR_GAP = 0.35           # chair edge to table edge
+APRON_DEPTH = 1.0          # door apron (build.DOOR_APRON's rule value)
+FIRE_CLEAR = 1.2           # fireplace clear zone (record relation)
+
+_WALL_NORMAL = {  # unit vector pointing INTO the room from the wall
+    "wall_north": (0.0, 1.0), "wall_south": (0.0, -1.0),
+    "wall_east": (-1.0, 0.0), "wall_west": (1.0, 0.0),
+}
+
+
+class SolverError(RuntimeError):
+    """The intent could not be solved at all (e.g. no usable items)."""
+
+
+@dataclass
+class SolverResult:
+    scene_dict: dict
+    warnings: list[str] = field(default_factory=list)
+
+
+def _resolve_type(type_name: str, records: dict) -> str | None:
+    """Exact type, else alias -> canonical type, else None."""
+    if type_name in records:
+        return type_name
+    for t, rec in records.items():
+        if type_name in rec.aliases:
+            return t
+    return None
+
+
+def _count_per_for(records: dict, t: str) -> dict | None:
+    """The type's count_per relation info, or None."""
+    rec = records.get(t)
+    if rec is None:
+        return None
+    for rel in rec.relations:
+        if "count_per" in rel:
+            return rel["count_per"]
+    return None
+
+
+def _wall_axis(place: str, size) -> tuple[float, float, float, float]:
+    """(fixed_coord, tangent_axis, wall_len, yaw) for a wall place."""
+    sx, _, sz = size
+    if place == "wall_north":
+        return -sz / 2.0, "x", sx, 0.0
+    if place == "wall_south":
+        return sz / 2.0, "x", sx, 0.0
+    if place == "wall_east":
+        return sx / 2.0, "z", sz, -90.0
+    return -sx / 2.0, "z", sz, 90.0
+
+
+def _in_clear_zones(x: float, z: float, zones: list[tuple]) -> bool:
+    """True if (x, z) falls inside any exclusion rect (x0, x1, z0, z1)."""
+    return any(lo_x <= x <= hi_x and lo_z <= z <= hi_z
+               for (lo_x, hi_x, lo_z, hi_z) in zones)
+
+
+def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult:
+    """Stage-3 proposal: intent -> scene dict (spec R-5). Never raises on
+    content; unsatisfiable requests become warnings."""
+    rules = get_rules()
+    records = rules.records
+    warnings: list[str] = []
+
+    # --- room ------------------------------------------------------------
+    if intent.room is not None:
+        sx = max(3.0, min(50.0, intent.room.x))
+        sy = max(2.0, min(50.0, intent.room.y))
+        sz = max(3.0, min(50.0, intent.room.z))
+    else:
+        sx, sy, sz = DEFAULT_ROOM
+    size = (sx, sy, sz)
+
+    objects: list[dict] = []
+    lights: list[dict] = []
+    zones: list[tuple[float, float, float, float]] = []  # exclusion rects (x0,x1,z0,z1)
+    counters: dict[str, int] = {}
+
+    def _new(otype: str) -> tuple[dict, str]:
+        n = counters.get(otype, 0) + 1
+        counters[otype] = n
+        oid = f"{otype}_{n:02d}"
+        entry = CATALOG.get(otype)
+        w, h, d = entry.default_scale if entry else (0.5, 0.5, 0.5)
+        obj = {
+            "id": oid, "name": f"{otype.replace('_', ' ').title()} {n}",
+            "type": otype, "kind": "primitive",
+            "primitive": "CylinderMesh" if (entry and entry.collision == "cylinder") else "CubeMesh",
+            "position": {"x": 0.0, "y": 0.0, "z": 0.0},
+            "rotation_deg": {"x": 0, "y": 0, "z": 0},
+            "scale": {"x": w, "y": h, "z": d},
+            "collision": entry.collision if entry else "box",
+        }
+        return obj, oid
+
+    def _add_light(parent_id: str, pos, energy: float, color: str, kind="omni"):
+        lights.append({
+            "id": f"light_{parent_id}", "kind": kind,
+            "position": {"x": round(pos[0], 3), "y": round(pos[1], 3), "z": round(pos[2], 3)},
+            "energy": energy, "color": color, "parent_id": parent_id,
+        })
+
+    # --- resolve items ------------------------------------------------------
+    wall_items: dict[str, list[IntentItem]] = {}
+    ceiling_items: list[IntentItem] = []
+    floor_items: list[IntentItem] = []
+    for it in intent.items:
+        t = _resolve_type(it.type, records)
+        if t is None or t not in CATALOG:
+            warnings.append(f"no rule record for requested type '{it.type}'; skipped")
+            continue
+        it.type = t
+        place = it.place
+        rec_mount = records[t].mount
+        anchor = rec_mount.anchor if rec_mount else "floor"
+        if place is None:
+            place = anchor if anchor in _WALL_NORMAL or anchor in ("floor", "ceiling") else "floor"
+        if place.startswith("wall"):
+            if rec_mount is not None and rec_mount.anchor == "floor":
+                floor_items.append(it)  # wall-backed floor piece (fireplace)
+            else:
+                wall_items.setdefault(place, []).append(it)
+        elif place == "ceiling":
+            ceiling_items.append(it)
+        else:
+            floor_items.append(it)
+
+    # --- wall fixtures ------------------------------------------------------
+    door_pos: list[tuple[float, float, str]] = []  # (centre, width, wall) per door
+
+    def _door_apron_rect(off: float, width: float, place: str):
+        if place == "wall_north":
+            return (off - width / 2 - 0.3, off + width / 2 + 0.3,
+                    -sz / 2, -sz / 2 + APRON_DEPTH)
+        if place == "wall_south":
+            return (off - width / 2 - 0.3, off + width / 2 + 0.3,
+                    sz / 2 - APRON_DEPTH, sz / 2)
+        if place == "wall_west":
+            return (-sx / 2, -sx / 2 + APRON_DEPTH,
+                    off - width / 2 - 0.3, off + width / 2 + 0.3)
+        return (sx / 2 - APRON_DEPTH, sx / 2,
+                off - width / 2 - 0.3, off + width / 2 + 0.3)
+
+    for place, items in wall_items.items():
+        fixed, tangent, wall_len, yaw = _wall_axis(place, size)
+        items.sort(key=lambda it: 0 if it.type == "door" else 1)
+        for it in items:
+            entry = CATALOG[it.type]
+            width = entry.default_scale[0]
+            fit = max(1, int((wall_len - 2 * WALL_MARGIN) // (width + TANGENT_GAP)))
+            n = min(it.count, fit)
+            if n < it.count:
+                warnings.append(
+                    f"{it.count} {it.type} don't fit on {place} "
+                    f"(room {wall_len:.0f} m): placed {n}"
+                )
+            if n == 0:
+                continue
+            if it.type == "door":
+                offs = [((i - (n - 1) / 2.0) * (width + 1.0)) for i in range(n)]
+            elif (it.type in {p.a for p in intent.pairs if p.kind == "flank"}
+                  and any(d[2] == place for d in door_pos)):
+                dz = next(d for d in door_pos if d[2] == place)
+                side = 1.0 if door_pos.index(dz) % 2 == 0 else -1.0
+                offs = [dz[0] + side * (dz[1] / 2 + width / 2 + TANGENT_GAP)]
+                n = 1
+            else:
+                usable = wall_len - 2 * WALL_MARGIN
+                offs = [(-usable / 2 + usable * (i + 0.5) / n) for i in range(n)]
+            for off in offs:
+                obj, oid = _new(it.type)
+                obj["rotation_deg"]["y"] = yaw
+                pos = ({"x": off, "y": 0.0, "z": -fixed} if tangent == "x"
+                       else {"x": fixed, "y": 0.0, "z": off})
+                obj["position"] = pos
+                rec = records[it.type]
+                if rec.mount is not None:
+                    obj["mount"] = {
+                        "anchor": place, "relation": rec.mount.relation,
+                        "offset_along": round(off, 3),
+                        "height": rec.mount.height,
+                    }
+                objects.append(obj)
+                if it.type == "door":
+                    zones.append(_door_apron_rect(off, width, place))
+                    door_pos.append((off, width, place))
+                if it.type in ("sconce", "torch"):
+                    nx, nz = _WALL_NORMAL[place]
+                    mh = rec.mount.height if rec.mount else 1.9
+                    _add_light(oid, (pos["x"] + nx * 0.3, mh + 0.1, pos["z"] + nz * 0.3),
+                               1.5, "#ffcc88", "spot")
+    # --- fireplaces (floor-mounted, wall-backed) + their clear zones --------
+    fire_centers: list[tuple[float, float, str]] = []
+    for it in list(floor_items):
+        if it.type != "fireplace":
+            continue
+        floor_items.remove(it)
+        place = it.place if it.place and it.place.startswith("wall") else "wall_north"
+        fixed, tangent, wall_len, yaw = _wall_axis(place, size)
+        entry = CATALOG["fireplace"]
+        depth = entry.default_scale[2]
+        nx, nz = _WALL_NORMAL[place]
+        n = min(it.count, max(1, int(wall_len // (entry.default_scale[0] + 1.0))))
+        if n < it.count:
+            warnings.append(f"{it.count} fireplaces don't fit on {place}: placed {n}")
+        usable = wall_len - 2 * WALL_MARGIN
+        offs = [(-usable / 2 + usable * (i + 0.5) / n) for i in range(n)]
+        for off in offs:
+            obj, oid = _new("fireplace")
+            obj["rotation_deg"]["y"] = yaw
+            if tangent == "x":
+                obj["position"] = {"x": off, "y": 0.0, "z": -fixed + nz * (depth / 2 + 0.05)}
+            else:
+                obj["position"] = {"x": fixed + nx * (depth / 2 + 0.05), "y": 0.0, "z": off}
+            cx, cz = obj["position"]["x"], obj["position"]["z"]
+            objects.append(obj)
+            fire_centers.append((cx, cz, place))
+            w, _, _ = entry.default_scale
+            if tangent == "x":
+                zones.append((off - w / 2 - 0.3, off + w / 2 + 0.3,
+                              cz - FIRE_CLEAR, cz + FIRE_CLEAR))
+            else:
+                zones.append((cx - FIRE_CLEAR, cx + FIRE_CLEAR,
+                              off - w / 2 - 0.3, off + w / 2 + 0.3))
+            _add_light(oid, (cx + nx * 0.5, 1.0, cz + nz * 0.5), 2.5, "#ff9944")
+
+    # --- ceiling fixtures ----------------------------------------------------
+    for it in ceiling_items:
+        obj, oid = _new(it.type)
+        obj["position"] = {"x": 0.0, "y": sy, "z": 0.0}
+        obj["mount"] = {"anchor": "ceiling", "relation": "hanging",
+                        "offset_along": 0.0, "height": 0.0}
+        objects.append(obj)
+        _add_light(oid, (0.0, sy - 0.5, 0.0), 3.0, "#ffddaa")
+
+    # --- floor furniture: tables first, then everything else on a grid ------
+    table_types = [t for t in ("table", "round_table")]
+    grid_pts: list[tuple[float, float]] = []
+    table_pts: list[tuple[str, tuple[float, float], float]] = []
+
+    def _free_floor_point(want_clear: float) -> tuple[float, float] | None:
+        """Coarse grid over the free floor, spiral-out from the centre;
+        skip clear zones and points closer than `want_clear` to taken ones."""
+        x0, x1 = -sx / 2 + FLOOR_MARGIN, sx / 2 - FLOOR_MARGIN
+        z0, z1 = -sz / 2 + FLOOR_MARGIN, sz / 2 - FLOOR_MARGIN
+        step = 0.5
+        cands = sorted(
+            ((x0 + i * step, z0 + j * step)
+             for i in range(int((x1 - x0) / step) + 1)
+             for j in range(int((z1 - z0) / step) + 1)),
+            key=lambda p: p[0] ** 2 + p[1] ** 2,
+        )
+        for (x, z) in cands:
+            if _in_clear_zones(x, z, zones):
+                continue
+            if any(math.hypot(x - px, z - pz) < want_clear for (px, pz) in grid_pts):
+                continue
+            return (x, z)
+        return None
+
+    seat_items: list[IntentItem] = []
+    for it in floor_items:
+        entry = CATALOG[it.type]
+        cp = _count_per_for(records, it.type)
+        if cp is not None and table_types:
+            seat_items.append(it)  # seats ring around tables (below)
+            continue
+        if it.type in table_types:
+            half_w = entry.default_scale[0] / 2
+            want = half_w * 2 + TABLE_MIN_SEPARATION
+            placed = 0
+            for _ in range(it.count):
+                pt = _free_floor_point(want)
+                if pt is None:
+                    warnings.append(
+                        f"only {placed} of {it.count} {it.type} fit with "
+                        f"{TABLE_MIN_SEPARATION} m spacing in {sx:.0f} x {sz:.0f} m"
+                    )
+                    break
+                grid_pts.append(pt)
+                obj, oid = _new(it.type)
+                obj["position"] = {"x": pt[0], "y": 0.0, "z": pt[1]}
+                obj["mount"] = {"anchor": "floor", "relation": "on",
+                                "offset_along": 0.0, "height": 0.0}
+                objects.append(obj)
+                table_pts.append((oid, pt, entry.default_scale[0], it.type))
+                placed += 1
+        else:
+            want = max(entry.default_scale[0], entry.default_scale[2]) + 0.6
+            placed = 0
+            for _ in range(it.count):
+                pt = _free_floor_point(want)
+                if pt is None:
+                    warnings.append(f"only {placed} of {it.count} {it.type} fit on the floor")
+                    break
+                grid_pts.append(pt)
+                obj, oid = _new(it.type)
+                obj["position"] = {"x": pt[0], "y": 0.0, "z": pt[1]}
+                rec = records[it.type]
+                if rec.mount is not None and rec.mount.anchor == "floor":
+                    obj["mount"] = {"anchor": "floor", "relation": "on",
+                                    "offset_along": 0.0, "height": 0.0}
+                objects.append(obj)
+                placed += 1
+
+    # --- count_per: seat rings around their tables (D-3: code-owned) --------
+    for it in seat_items:
+        cp = _count_per_for(records, it.type) or {}
+        per_map = cp.get("by_diameter") or {}
+        entry = CATALOG[it.type]
+        half = max(entry.default_scale[0], entry.default_scale[2]) / 2
+        if not table_pts:
+            # no tables requested: seats fall back to floor-grid placement
+            want = max(entry.default_scale[0], entry.default_scale[2]) + 0.6
+            placed = 0
+            for _ in range(it.count):
+                pt = _free_floor_point(want)
+                if pt is None:
+                    break
+                grid_pts.append(pt)
+                obj, oid = _new(it.type)
+                obj["position"] = {"x": pt[0], "y": 0.0, "z": pt[1]}
+                obj["mount"] = {"anchor": "floor", "relation": "on",
+                                "offset_along": 0.0, "height": 0.0}
+                objects.append(obj)
+                placed += 1
+            if placed < it.count:
+                warnings.append(f"only {placed} of {it.count} {it.type} fit on the floor")
+            continue
+        placed_total = 0
+        target = cp.get("target")
+        # YAML keys may arrive as floats ({1.2: 3}) — normalize once
+        pmap = {float(k): int(v) for k, v in per_map.items()}
+        for (tid, tpt, tw, ttype) in table_pts:
+            if target is not None and ttype != target:
+                continue  # this count_per relation is for another table type
+            per = 4
+            if pmap:
+                dkeys = sorted(pmap)
+                chosen = dkeys[-1]
+                for k in dkeys:
+                    if tw <= k + 0.01:
+                        chosen = k
+                        break
+                per = pmap[chosen]
+            for i in range(per):
+                if placed_total >= it.count:
+                    break
+                ang = 2 * math.pi * i / max(per, 1)
+                r = tw / 2 + half + CHAIR_GAP
+                x = tpt[0] + r * math.cos(ang)
+                z = tpt[1] + r * math.sin(ang)
+                if _in_clear_zones(x, z, zones):
+                    continue
+                obj, oid = _new(it.type)
+                obj["position"] = {"x": round(x, 3), "y": 0.0, "z": round(z, 3)}
+                obj["rotation_deg"]["y"] = round((math.degrees(ang) + 180.0) % 360.0, 1)
+                obj["mount"] = {"anchor": "floor", "relation": "on",
+                                "offset_along": 0.0, "height": 0.0}
+                obj["parent_id"] = tid
+                obj["association"] = "furniture_set"
+                objects.append(obj)
+                placed_total += 1
+            if placed_total >= it.count:
+                break
+        if placed_total < it.count:
+            warnings.append(
+                f"placed {placed_total} of {it.count} {it.type}: "
+                f"count_per capacity around {len(table_pts)} table(s)"
+            )
+
+    # --- assemble -------------------------------------------------------------
+    archetype = intent.archetype or "room"
+    name = archetype.replace("_", " ").title()[:80]
+    description = (", ".join(intent.style) if intent.style else user_prompt)[:500]
+    scene = {
+        "schema_version": "1",
+        "name": name or "Generated Scene",
+        "description": description or name,
+        "rooms": [{
+            "id": archetype if archetype.isidentifier() else "generated_room",
+            "name": name or "Generated Room",
+            "size": {"x": sx, "y": sy, "z": sz},
+            "objects": objects,
+            "lights": lights,
+            "navmesh_hint": {"floor_y": 0.0, "walkable_area": "full_floor"},
+        }],
+        "player_spawn": {
+            "position": {"x": 0.0, "y": 0.0, "z": sz / 2 - 1.2},
+            "facing_deg": 0.0,
+        },
+    }
+    return SolverResult(scene_dict=scene, warnings=warnings)
+

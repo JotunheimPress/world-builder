@@ -1,0 +1,216 @@
+"""WB-027 Phase 2 slice-1 tests (spec R-2/R-5/R-7).
+
+Covers: the intent grammar's KoboldCPP traps + binding to the intent
+model, the solver's offline behaviour (associations, spacing, clear
+zones, warnings), and the pipeline contract (v1 default untouched).
+No LLM is contacted in this suite.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import sys
+import unittest
+from pathlib import Path
+
+REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+from engine import scene_pipeline  # noqa: E402
+from engine.catalog import apply_catalog  # noqa: E402
+from engine.intent import build_intent_prompt  # noqa: E402
+from engine.intent_grammar import get_intent_grammar  # noqa: E402
+from engine.rules import get_rules  # noqa: E402
+from engine.solver import solve_intent  # noqa: E402
+from models.intent import IntentOutput  # noqa: E402
+from models.schema import SceneDescription  # noqa: E402
+
+
+def _tavern_intent(**overrides) -> IntentOutput:
+    """The design note's medieval-tavern walkthrough intent (A-1)."""
+    doc = {
+        "archetype": "tavern_common_room",
+        "room": {"x": 14.0, "y": 4.5, "z": 10.0},
+        "items": [
+            {"type": "fireplace", "count": 1, "place": "wall_north",
+             "note": "stone, big"},
+            {"type": "door", "count": 1, "place": "wall_south", "note": None},
+            {"type": "window", "count": 2, "place": "wall_south", "note": None},
+            {"type": "round_table", "count": 4, "place": "floor", "note": None},
+            {"type": "chair", "count": 8, "place": "floor", "note": None},
+            {"type": "sconce", "count": 4, "place": "wall_east", "note": None},
+            {"type": "chandelier", "count": 1, "place": "ceiling", "note": None},
+        ],
+        "pairs": [{"kind": "flank", "a": "window", "b": "door"}],
+        "style": ["low beamed ceiling", "dark oak", "stone"],
+    }
+    doc.update(overrides)
+    return IntentOutput.model_validate(doc)
+
+
+class IntentGrammarTests(unittest.TestCase):
+    """R-2: the KoboldCPP traps + mechanical binding to IntentOutput."""
+
+    def test_prove_passes(self):
+        get_intent_grammar()  # raises AssertionError on any trap
+
+    def test_no_underscores_in_rule_names(self):
+        for line in get_intent_grammar().splitlines():
+            if "::=" in line:
+                name = line.split("::=", 1)[0].strip()
+                self.assertRegex(name, r"^[a-z][A-Za-z0-9]*$")
+
+    def test_keys_match_intent_model(self):
+        """Every quoted JSON key (followed by ':') is a field of the model."""
+        model_keys = {"archetype", "room", "items", "pairs", "style",
+                      "type", "count", "place", "note", "kind", "a", "b",
+                      "x", "y", "z"}
+        grammar_keys = set(re.findall(r'q "([a-z_]+)" q ":"', get_intent_grammar()))
+        self.assertTrue(grammar_keys <= model_keys,
+                        f"grammar keys not in model: {grammar_keys - model_keys}")
+
+    def test_model_roundtrip(self):
+        intent = _tavern_intent()
+        again = IntentOutput.model_validate_json(intent.model_dump_json())
+        self.assertEqual(again.types(), intent.types())
+
+    def test_vocab_in_prompt(self):
+        prompt, version = build_intent_prompt(
+            "a tavern", get_rules().type_vocabulary())
+        self.assertIn("fireplace", prompt)
+        self.assertIn("round_table", prompt)
+        self.assertEqual(version, "wb027-intent-1")
+        self.assertNotIn("0.5 m", prompt)  # rules stay out of the intent prompt
+
+class SolverTests(unittest.TestCase):
+    """R-5: offline intent -> scene behaviour."""
+
+    @classmethod
+    def setUpClass(cls):
+        result = solve_intent(_tavern_intent(), user_prompt="tavern")
+        cls.result = result
+        cls.scene = SceneDescription.model_validate_json(json.dumps(result.scene_dict))
+        cls.objects = {o.id: o for o in cls.scene.rooms[0].objects}
+
+    def test_scene_validates_and_counts(self):
+        applied, _ = apply_catalog(self.result.scene_dict)
+        SceneDescription.model_validate_json(json.dumps(applied))  # full pipeline valid
+        self.assertGreaterEqual(len(self.objects), 15)
+
+    def test_chairs_parented_by_code(self):
+        """D-3: associations exist because the solver creates them."""
+        chairs = [o for o in self.objects.values() if o.type == "chair"]
+        self.assertGreater(len(chairs), 0)
+        for c in chairs:
+            self.assertIsNotNone(c.parent_id)
+            self.assertEqual(c.association, "furniture_set")
+            self.assertIn(c.parent_id, self.objects)
+            parent = self.objects[c.parent_id]
+            self.assertEqual(parent.type, "round_table")
+
+    def test_tables_meet_min_separation(self):
+        tables = [o for o in self.objects.values() if o.type == "round_table"]
+        self.assertGreaterEqual(len(tables), 3)
+        for i, a in enumerate(tables):
+            for b in tables[i + 1:]:
+                d = math.hypot(a.position.x - b.position.x,
+                               a.position.z - b.position.z)
+                self.assertGreaterEqual(
+                    d, 1.8 + 1.2 - 0.01,
+                    f"{a.id} <-> {b.id} only {d:.2f} m centre-to-centre")
+
+    def test_door_centred_on_its_wall(self):
+        door = next(o for o in self.objects.values() if o.type == "door")
+        self.assertAlmostEqual(door.mount.offset_along, 0.0, places=3)
+        self.assertEqual(door.mount.height, 0.0)
+        self.assertEqual(door.mount.anchor, "wall_south")
+
+    def test_flank_windows_beside_door(self):
+        windows = [o for o in self.objects.values() if o.type == "window"]
+        self.assertEqual(len(windows), 1)  # flank pair places one beside the door
+        door = next(o for o in self.objects.values() if o.type == "door")
+        self.assertAlmostEqual(abs(windows[0].mount.offset_along - door.mount.offset_along),
+                               1.2 / 2 + 1.8 / 2 + 0.5, places=2)
+
+    def test_no_overlaps_in_free_floor(self):
+        """Resolved positions of solid floor objects must not overlap."""
+        from godot_builder.build import _placement_passes
+        derived, _ = _placement_passes(self.scene)
+        solid = [o for o in self.scene.rooms[0].objects
+                 if o.type not in ("rug",) and o.mount is None
+                 or (o.mount is not None and o.mount.anchor == "floor")]
+        seen = set()
+        for a in solid:
+            for b in solid:
+                if a.id >= b.id:
+                    continue
+                pa, pb = derived[a.id][0], derived[b.id][0]
+                d = math.hypot(pa[0] - pb[0], pa[2] - pb[2])
+                min_d = (max(a.scale.x, a.scale.z) + max(b.scale.x, b.scale.z)) / 2
+                if d < min_d:
+                    seen.add((a.id, b.id))
+        self.assertEqual(seen, set(), f"overlapping floor objects: {seen}")
+
+    def test_chairs_out_of_door_apron(self):
+        for c in (o for o in self.objects.values() if o.type == "chair"):
+            sz = self.scene.rooms[0].size.z
+            self.assertLess(c.position.z, sz / 2 - 1.0,
+                            f"{c.id} inside the door apron")
+
+    def test_fixture_lights_parented(self):
+        lights = self.scene.rooms[0].lights
+        self.assertTrue(lights)
+        for lt in lights:
+            self.assertIsNotNone(lt.parent_id)
+            self.assertIn(lt.parent_id, self.objects)
+
+    def test_overcount_downgrades_to_warning(self):
+        intent = _tavern_intent(
+            room={"x": 8.0, "y": 4.0, "z": 6.0},
+            items=[
+                {"type": "round_table", "count": 12, "place": "floor"},
+                {"type": "door", "count": 1, "place": "wall_south"},
+            ])
+        result = solve_intent(intent)
+        self.assertTrue(any("round_table" in w for w in result.warnings))
+        SceneDescription.model_validate_json(json.dumps(result.scene_dict))
+
+    def test_unknown_type_warned_and_skipped(self):
+        intent = _tavern_intent(items=[
+            {"type": "wizard_hat", "count": 3, "place": "floor"},
+            {"type": "table", "count": 1, "place": "floor"},
+        ])
+        result = solve_intent(intent)
+        self.assertTrue(any("wizard_hat" in w for w in result.warnings))
+        types = {o["type"] for o in result.scene_dict["rooms"][0]["objects"]}
+        self.assertNotIn("wizard_hat", types)
+
+    def test_alias_resolution(self):
+        intent = _tavern_intent(items=[
+            {"type": "stool", "count": 2, "place": "floor"},
+        ])
+        result = solve_intent(intent)
+        types = {o["type"] for o in result.scene_dict["rooms"][0]["objects"]}
+        self.assertIn("chair", types)  # stool -> chair via the record alias
+
+
+class PipelineContractTests(unittest.TestCase):
+    """R-6/R-7: the v1 path is untouched; the result carries the new fields."""
+
+    def test_default_intent_mode_off(self):
+        import inspect
+        sig = inspect.signature(scene_pipeline.generate_scene)
+        self.assertEqual(sig.parameters["intent_mode"].default, False)
+
+    def test_result_fields_default(self):
+        r = scene_pipeline.SceneResult(scene=None)
+        self.assertIsNone(r.intent)
+        self.assertEqual(r.solver_warnings, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
