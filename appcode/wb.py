@@ -611,9 +611,16 @@ class WorldBuilder(MainWindow):
         try:
             self._render_scene(data)
             notes = data.get("catalog_notes") or []
+            # notes carry their own pass prefix ("catalog: ", "rules: ") —
+            # strip them here so the flash doesn't read "catalog: catalog: ..."
+            cleaned = [
+                (n[9:] if n.startswith("catalog: ")
+                 else n[7:] if n.startswith("rules: ") else n)
+                for n in notes[:3]
+            ]
             self._flash(
                 "Scene generation complete"
-                + (" · catalog: " + "; ".join(notes[:3]) if notes else ""),
+                + (" · notes: " + "; ".join(cleaned) if cleaned else ""),
                 ok=True,
             )
         except Exception as e:  # noqa: BLE001 — post-processing must be visible
