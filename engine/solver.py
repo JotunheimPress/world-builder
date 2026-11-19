@@ -28,6 +28,11 @@ TABLE_MIN_SEPARATION = 1.2 # min edge gap between tables (chair clearance)
 CHAIR_GAP = 0.35           # chair edge to table edge
 APRON_DEPTH = 1.0          # door apron (build.DOOR_APRON's rule value)
 FIRE_CLEAR = 1.2           # fireplace clear zone (record relation)
+# The enforcement passes push furniture CENTERs ~2 m off doors/hearths
+# (apron + door half + object half). The solver excludes centres from a
+# matching rect so its draft never needs post-hoc pushes that break rings.
+SOLVER_APRON = APRON_DEPTH + 1.2
+SOLVER_FIRE_CLEAR = FIRE_CLEAR + 1.0
 
 _WALL_NORMAL = {  # unit vector pointing INTO the room from the wall
     "wall_north": (0.0, 1.0), "wall_south": (0.0, -1.0),
@@ -92,10 +97,35 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
     warnings: list[str] = []
 
     # --- room ------------------------------------------------------------
+    # D-4: the model echoes explicit dimensions; a tiny room for a big
+    # inventory is rejected and expanded (the 2026-11-19 20:12 live run
+    # emitted 3 x 2 x 3 m for a full tavern — nothing could fit).
     if intent.room is not None:
         sx = max(3.0, min(50.0, intent.room.x))
         sy = max(2.0, min(50.0, intent.room.y))
         sz = max(3.0, min(50.0, intent.room.z))
+        floor_need = 0.0
+        wall_need = 0.0
+        for it in intent.items:
+            t = _resolve_type(it.type, records)
+            entry = CATALOG.get(t) if t else None
+            if entry is None:
+                continue
+            w, _, d = entry.default_scale
+            if entry.default_mount is None or entry.default_mount[0] in ("floor", "ceiling"):
+                floor_need += it.count * (max(w, d) + 1.4) ** 2
+            else:
+                wall_need += it.count * (w + TANGENT_GAP)
+        min_side = max(5.0, math.sqrt(floor_need) * 1.2, wall_need / 2)
+        if sx < min_side or sz < min_side or sy < 2.6 or (sx * sz) < floor_need * 1.3:
+            warnings.append(
+                f"model room {sx:.1f} x {sz:.1f} m too small for the requested "
+                f"inventory (~{floor_need:.0f} m2 of furniture); expanded to "
+                f"{max(sx, min_side):.1f} x {max(sz, min_side):.1f} m"
+            )
+            sx = max(sx, min_side)
+            sz = max(sz, min_side)
+            sy = max(sy, 2.6)
     else:
         sx, sy, sz = DEFAULT_ROOM
     size = (sx, sy, sz)
@@ -160,14 +190,14 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
     def _door_apron_rect(off: float, width: float, place: str):
         if place == "wall_north":
             return (off - width / 2 - 0.3, off + width / 2 + 0.3,
-                    -sz / 2, -sz / 2 + APRON_DEPTH)
+                    -sz / 2, -sz / 2 + SOLVER_APRON)
         if place == "wall_south":
             return (off - width / 2 - 0.3, off + width / 2 + 0.3,
-                    sz / 2 - APRON_DEPTH, sz / 2)
+                    sz / 2 - SOLVER_APRON, sz / 2)
         if place == "wall_west":
-            return (-sx / 2, -sx / 2 + APRON_DEPTH,
+            return (-sx / 2, -sx / 2 + SOLVER_APRON,
                     off - width / 2 - 0.3, off + width / 2 + 0.3)
-        return (sx / 2 - APRON_DEPTH, sx / 2,
+        return (sx / 2 - SOLVER_APRON, sx / 2,
                 off - width / 2 - 0.3, off + width / 2 + 0.3)
 
     for place, items in wall_items.items():
@@ -199,7 +229,7 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
             for off in offs:
                 obj, oid = _new(it.type)
                 obj["rotation_deg"]["y"] = yaw
-                pos = ({"x": off, "y": 0.0, "z": -fixed} if tangent == "x"
+                pos = ({"x": off, "y": 0.0, "z": fixed} if tangent == "x"
                        else {"x": fixed, "y": 0.0, "z": off})
                 obj["position"] = pos
                 rec = records[it.type]
@@ -247,9 +277,9 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
             w, _, _ = entry.default_scale
             if tangent == "x":
                 zones.append((off - w / 2 - 0.3, off + w / 2 + 0.3,
-                              cz - FIRE_CLEAR, cz + FIRE_CLEAR))
+                              cz - SOLVER_FIRE_CLEAR, cz + SOLVER_FIRE_CLEAR))
             else:
-                zones.append((cx - FIRE_CLEAR, cx + FIRE_CLEAR,
+                zones.append((cx - SOLVER_FIRE_CLEAR, cx + SOLVER_FIRE_CLEAR,
                               off - w / 2 - 0.3, off + w / 2 + 0.3))
             _add_light(oid, (cx + nx * 0.5, 1.0, cz + nz * 0.5), 2.5, "#ff9944")
 
@@ -360,9 +390,14 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
         target = cp.get("target")
         # YAML keys may arrive as floats ({1.2: 3}) — normalize once
         pmap = {float(k): int(v) for k, v in per_map.items()}
-        for (tid, tpt, tw, ttype) in table_pts:
-            if target is not None and ttype != target:
-                continue  # this count_per relation is for another table type
+        usable = [(tid, tpt, tw) for (tid, tpt, tw, ttype) in table_pts
+                  if target is None or ttype == target]
+        if not usable:
+            warnings.append(f"{it.type} requested but no {target or 'table'} in the scene")
+            continue
+        # round-robin: every table gets its share before any gets a second
+        caps = []
+        for (tid, tpt, tw) in usable:
             per = 4
             if pmap:
                 dkeys = sorted(pmap)
@@ -372,15 +407,26 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
                         chosen = k
                         break
                 per = pmap[chosen]
-            for i in range(per):
-                if placed_total >= it.count:
-                    break
+            caps.append((tid, tpt, tw, per))
+        ring_i = [0] * len(caps)
+        while placed_total < it.count:
+            progressed = False
+            for gi, (tid, tpt, tw, per) in enumerate(caps):
+                if placed_total >= it.count or ring_i[gi] >= per:
+                    continue
+                i = ring_i[gi]
                 ang = 2 * math.pi * i / max(per, 1)
                 r = tw / 2 + half + CHAIR_GAP
                 x = tpt[0] + r * math.cos(ang)
                 z = tpt[1] + r * math.sin(ang)
                 if _in_clear_zones(x, z, zones):
+                    ring_i[gi] += 1  # this ring slot is blocked; try the next
                     continue
+                if any(math.hypot(x - opx, z - opz) < otw / 2 + half + 0.05
+                       for (oid2, (opx, opz), otw, _t2) in table_pts if oid2 != tid):
+                    ring_i[gi] += 1  # slot lands inside another table's footprint
+                    continue
+                ring_i[gi] += 1
                 obj, oid = _new(it.type)
                 obj["position"] = {"x": round(x, 3), "y": 0.0, "z": round(z, 3)}
                 obj["rotation_deg"]["y"] = round((math.degrees(ang) + 180.0) % 360.0, 1)
@@ -390,8 +436,14 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
                 obj["association"] = "furniture_set"
                 objects.append(obj)
                 placed_total += 1
-            if placed_total >= it.count:
+                progressed = True
+            if not progressed:
                 break
+        if placed_total < it.count:
+            warnings.append(
+                f"placed {placed_total} of {it.count} {it.type}: "
+                f"count_per capacity around {len(usable)} table(s)"
+            )
         if placed_total < it.count:
             warnings.append(
                 f"placed {placed_total} of {it.count} {it.type}: "

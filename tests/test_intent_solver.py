@@ -167,7 +167,9 @@ class SolverTests(unittest.TestCase):
             self.assertIsNotNone(lt.parent_id)
             self.assertIn(lt.parent_id, self.objects)
 
-    def test_overcount_downgrades_to_warning(self):
+    def test_big_inventory_expands_the_room(self):
+        """12 tables in an 8 x 6 m room: the solver expands the room instead
+        of cramming (the 20:12 live-run failure class, inverted)."""
         intent = _tavern_intent(
             room={"x": 8.0, "y": 4.0, "z": 6.0},
             items=[
@@ -175,7 +177,12 @@ class SolverTests(unittest.TestCase):
                 {"type": "door", "count": 1, "place": "wall_south"},
             ])
         result = solve_intent(intent)
-        self.assertTrue(any("round_table" in w for w in result.warnings))
+        self.assertTrue(any("too small" in w for w in result.warnings))
+        size = result.scene_dict["rooms"][0]["size"]
+        self.assertGreaterEqual(size["x"], 12.0)
+        tables = [o for o in result.scene_dict["rooms"][0]["objects"]
+                  if o["type"] == "round_table"]
+        self.assertEqual(len(tables), 12)  # everything fits after expansion
         SceneDescription.model_validate_json(json.dumps(result.scene_dict))
 
     def test_unknown_type_warned_and_skipped(self):
@@ -187,6 +194,29 @@ class SolverTests(unittest.TestCase):
         self.assertTrue(any("wizard_hat" in w for w in result.warnings))
         types = {o["type"] for o in result.scene_dict["rooms"][0]["objects"]}
         self.assertNotIn("wizard_hat", types)
+
+    def test_tiny_model_room_rejected_and_expanded(self):
+        """The 20:12 live run: the model emitted 3 x 2 x 3 m for a full tavern."""
+        intent = _tavern_intent(room={"x": 3.0, "y": 2.0, "z": 3.0})
+        result = solve_intent(intent)
+        self.assertTrue(any("too small" in w for w in result.warnings))
+        size = result.scene_dict["rooms"][0]["size"]
+        self.assertGreaterEqual(size["x"], 8.0)
+        self.assertGreaterEqual(size["z"], 8.0)
+        self.assertGreaterEqual(size["y"], 2.6)  # chandelier needs headroom
+        SceneDescription.model_validate_json(json.dumps(result.scene_dict))
+
+    def test_chairs_balanced_across_tables(self):
+        """8 chairs over 4 tables -> 2 each, not 4 on table 1 and none on 3-4."""
+        counts = {}
+        for o in self.objects.values():
+            if o.type == "chair" and o.parent_id:
+                counts[o.parent_id] = counts.get(o.parent_id, 0) + 1
+        self.assertTrue(counts)
+        # every table seated; spread <= 2 (ring slots blocked by clear zones
+        # are legitimately skipped — the fireplace zone blocks north slots)
+        self.assertGreaterEqual(min(counts.values()), 1)
+        self.assertLessEqual(max(counts.values()) - min(counts.values()), 2)
 
     def test_alias_resolution(self):
         intent = _tavern_intent(items=[

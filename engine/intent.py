@@ -51,6 +51,8 @@ def build_intent_prompt(user_prompt: str, vocabulary: list[str]) -> tuple[str, s
         f"types MUST be from: {vocab}\n"
         "place: wall_north | wall_south | wall_east | wall_west | floor | ceiling"
         " or null (null = you don't care).\n"
+        "room: include ONLY if the request states explicit dimensions in meters;"
+        " a typical common room is 10-14 m across — omit it otherwise.\n"
         "pair kinds: near | faces | flank | avoid (a and b are types).\n"
         "rules: valid JSON only; no markdown; no comments; NO coordinates and NO"
         " sizes — the builder places and sizes everything; count is how many;"
