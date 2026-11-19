@@ -1,7 +1,8 @@
 # WB-026 — Scene Review Pipeline, Phase 2: 2D Floor-Plan Editor
 
-**Status:** design note (proposed) — depends on WB-025 (catalog + manifest
-editing) landing first
+**Status:** implemented (2026-11-18) — see
+`docs/spec-wb-026-plan-view-editor.md` and issue #10 for the completion
+record. Depends on WB-025 (catalog + manifest editing), which landed first.
 **Origin:** 2026-11-18 session discussion. The user wants graphical tools
 to steer scenes toward intent; placement defects spotted visually
 (door-through-table, window slivers, chairs inside tables) were all
