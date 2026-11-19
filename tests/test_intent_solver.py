@@ -234,6 +234,18 @@ class SolverTests(unittest.TestCase):
         self.assertLessEqual(n, 24)
         SceneDescription.model_validate_json(json.dumps(result.scene_dict))
 
+    def test_archetype_id_sanitized(self):
+        """The 20:36 fallback: archetype 'Tavern' leaked into rooms.0.id and
+        failed the ^[a-z0-9_]+$ rule (isidentifier accepts uppercase)."""
+        for arch, want in (("Tavern", "tavern"),
+                           ("Medieval Tavern!", "medieval_tavern"),
+                           ("2nd Floor Bar", "room_2nd_floor_bar")):
+            intent = _tavern_intent(archetype=arch)
+            result = solve_intent(intent)
+            rid = result.scene_dict["rooms"][0]["id"]
+            self.assertEqual(rid, want, f"archetype {arch!r}")
+            self.assertRegex(rid, r"^[a-z0-9_]+$")
+
     def test_alias_resolution(self):
         intent = _tavern_intent(items=[
             {"type": "stool", "count": 2, "place": "floor"},

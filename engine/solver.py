@@ -14,6 +14,7 @@ door-apron and fireplace clear zones, fixture lights, over-count warnings.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 
 from models.intent import IntentOutput, IntentItem
@@ -95,6 +96,22 @@ def _in_clear_zones(x: float, z: float, zones: list[tuple]) -> bool:
     """True if (x, z) falls inside any exclusion rect (x0, x1, z0, z1)."""
     return any(lo_x <= x <= hi_x and lo_z <= z <= hi_z
                for (lo_x, hi_x, lo_z, hi_z) in zones)
+
+
+def _safe_id(text: str, fallback: str) -> str:
+    """Sanitize to the schema id rule ^[a-z0-9_]+$ (1-64).
+
+    ``isidentifier()`` is NOT enough — it accepts uppercase and Unicode
+    letters, and the 20:36 live fallback fired on archetype "Tavern"
+    leaking into rooms.0.id.
+    """
+    t = re.sub(r"[^a-z0-9_]+", "_", (text or "").lower())
+    t = re.sub(r"_+", "_", t).strip("_")
+    if not t:
+        return fallback
+    if not t[0].isalpha() or not all(c in "abcdefghijklmnopqrstuvwxyz0123456789_" for c in t):
+        t = "room_" + t
+    return t[:64] or fallback
 
 
 def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult:
@@ -470,13 +487,14 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
     # --- assemble -------------------------------------------------------------
     archetype = intent.archetype or "room"
     name = archetype.replace("_", " ").title()[:80]
+    room_id = _safe_id(archetype, "generated_room")
     description = (", ".join(intent.style) if intent.style else user_prompt)[:500]
     scene = {
         "schema_version": "1",
         "name": name or "Generated Scene",
         "description": description or name,
         "rooms": [{
-            "id": archetype if archetype.isidentifier() else "generated_room",
+            "id": room_id,
             "name": name or "Generated Room",
             "size": {"x": sx, "y": sy, "z": sz},
             "objects": objects,

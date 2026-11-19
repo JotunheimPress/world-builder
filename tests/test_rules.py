@@ -347,6 +347,22 @@ class Phase11InvariantTests(unittest.TestCase):
         self.assertEqual(door["scale"], {"x": 1.2, "y": 2.4, "z": 0.15})
         self.assertEqual(door["mount"]["height"], 0.0)
 
+    def test_offset_along_clamped_to_wall_bounds(self):
+        """The 20:36 v1 run: window at offset 4.0 on a 7.5 m wall — 1.25 m
+        outside the boundary. apply_catalog now clamps into the wall."""
+        scene = {"rooms": [{
+            "size": {"x": 15.0, "y": 4.5, "z": 7.5},
+            "objects": [self._obj("window_north_right", "window",
+                                  {"x": 2.0, "y": 0.8, "z": 0.1}, height=1.2)],
+        }]}
+        scene["rooms"][0]["objects"][0]["mount"]["anchor"] = "wall_west"
+        scene["rooms"][0]["objects"][0]["mount"]["offset_along"] = 4.0
+        out, notes = apply_catalog(scene)
+        obj = out["rooms"][0]["objects"][0]
+        # west wall is 7.5 m: limit = 3.75 - 1.0 - 0.05 = 2.7
+        self.assertEqual(obj["mount"]["offset_along"], 2.7)
+        self.assertTrue(any("offset_along clamped" in n for n in notes))
+
     def test_clamps_are_idempotent(self):
         obj, _ = self._run(self._obj(
             "door_main_001", "door",

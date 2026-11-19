@@ -27,6 +27,7 @@ build.py mirror drift (tests/test_catalog.py asserts equality).
 from __future__ import annotations
 
 import logging
+import math
 from copy import deepcopy
 from dataclasses import dataclass
 
@@ -236,7 +237,40 @@ def _enforce_mount_height(obj: dict, entry: CatalogEntry, label: str,
     notes.append(f"rules: {label} mount height clamped {h} -> {clamped}")
 
 
-def _apply_to_object(obj: dict, notes: list[str]) -> None:
+def _clamp_offset_along(obj: dict, label: str, notes: list[str],
+                        room_size: tuple[float, float, float] | None) -> None:
+    """WB-027 Phase 1.1 extension: keep wall mounts fully INSIDE their wall.
+
+    The 20:36 live run had a window at offset 4.0 on a 7.5 m wall — 1.25 m
+    of window outside the boundary, because no pass clamped offset_along.
+    Clamp: |offset| <= wall_len/2 - width/2 - 0.05 (post-reorder width).
+    The plan editor can still drag to the wall ends; it just cannot push
+    an object past them. Idempotent.
+    """
+    mount = obj.get("mount")
+    if not isinstance(mount, dict) or room_size is None:
+        return
+    anchor = mount.get("anchor")
+    if anchor not in ("wall_north", "wall_south", "wall_east", "wall_west"):
+        return
+    wall_len = room_size[0] if anchor in ("wall_north", "wall_south") else room_size[2]
+    scale = obj.get("scale")
+    width = scale.get("x") if isinstance(scale, dict) else None
+    half = width / 2.0 if isinstance(width, (int, float)) else 0.3
+    limit = max(0.05, wall_len / 2.0 - half - 0.05)
+    off = mount.get("offset_along")
+    if not isinstance(off, (int, float)) or abs(off) <= limit:
+        return
+    clamped = round(math.copysign(limit, off), 3)
+    mount["offset_along"] = clamped
+    notes.append(
+        f"catalog: {label} offset_along clamped {off:.2f} -> {clamped:.2f} "
+        f"(wall {wall_len:.1f} m)"
+    )
+
+
+def _apply_to_object(obj: dict, notes: list[str],
+                     room_size: tuple[float, float, float] | None = None) -> None:
     """Catalog pass for one object dict (spec R-2). Mutates ``obj``."""
     if not isinstance(obj, dict):
         return
@@ -272,6 +306,8 @@ def _apply_to_object(obj: dict, notes: list[str]) -> None:
     relation = _wall_relation(obj, entry)
     _enforce_mount_height(obj, entry, label, notes, relation)
     _canonicalize_scale(obj, entry, label, notes, relation)
+    # after _canonicalize_scale: scale.x is the canonical width
+    _clamp_offset_along(obj, label, notes, room_size)
 
 
 def apply_catalog(scene: dict) -> tuple[dict, list[str]]:
@@ -289,8 +325,12 @@ def apply_catalog(scene: dict) -> tuple[dict, list[str]]:
     for room in out.get("rooms") or []:
         if not isinstance(room, dict):
             continue
+        size = room.get("size") or {}
+        room_size = None
+        if isinstance(size, dict) and {"x", "y", "z"} <= set(size):
+            room_size = (size["x"], size["y"], size["z"])
         for obj in room.get("objects") or []:
-            _apply_to_object(obj, notes)
+            _apply_to_object(obj, notes, room_size)
     return out, notes
 
 
