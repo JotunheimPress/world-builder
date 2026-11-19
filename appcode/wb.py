@@ -185,8 +185,8 @@ class WorldBuilder(MainWindow):
         """R-A1 idle state: Ready (local LLM, 30-60s)."""
         self._set_gen("Ready (local LLM, 30-60s)")
 
-    def _schedule_ready(self, secs: int = 60) -> None:
-        """R-A1: return to Ready 60 s after completion/failure."""
+    def _schedule_ready(self, secs: int = 30) -> None:
+        """R-A1: return to Ready 30 s after completion/failure (user-tuned)."""
         if self._ready_timer is not None:
             js.clearTimeout(self._ready_timer)
         self._ready_timer = js.setTimeout(create_proxy(self._ready), secs * 1000)
@@ -618,21 +618,27 @@ class WorldBuilder(MainWindow):
 
     def _render_json_pane(self) -> None:
         """Show the editable JSON pane only when Advanced is ON and an
-        object is selected (spec R-A5)."""
+        object is selected (spec R-A5). The edit pane REPLACES the read-only
+        detail pane — same screen footprint, no extra panel."""
         box = js.document.getElementById("wb-json-editor")
+        detail = js.document.getElementById("wb-detail")
         if box is None:
             return
         obj = self._current_obj()
         if not (self._advanced and obj is not None and self._scene):
             box.style.display = "none"
             box.innerHTML = ""
+            if detail is not None:
+                detail.style.display = ""
             return
+        if detail is not None:
+            detail.style.display = "none"
         self._json_backup = json.dumps(obj, indent=2)
         box.style.display = ""
         box.innerHTML = (
-            "<div style='font-size:12px;opacity:0.7;margin-top:6px'>Advanced "
-            "toolset — edit this object's JSON directly (validated on Apply;"
-            " invalid JSON never reaches the build):</div>"
+            "<div style='font-size:12px;opacity:0.7;margin-bottom:4px'>Advanced "
+            "toolset — the detail pane is now an edit pane for this object's "
+            "JSON (validated on Apply; invalid JSON never reaches the build):</div>"
             "<textarea id='wb-json-text' rows='14' style='width:100%;"
             "box-sizing:border-box;font-family:monospace;font-size:12px'>"
             + self._json_backup + "</textarea>"

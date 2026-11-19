@@ -137,7 +137,7 @@ Toolbar `genstatus` carries the generation lifecycle:
 - generating: `Generating... (local LLM, 30-60s)` upgraded after 1 s by an
   elapsed ticker to `Generating... (<n>s, local LLM)`
 - scene landed: `Scene generation complete`
-- 60 s after completion (or failure): back to `Ready (local LLM, 30-60s)`
+- 30 s after completion (or failure): back to `Ready (local LLM, 30-60s)`
 
 ### R-A2 — Progressive table reveal (presentational)
 On scene arrival the object table populates row-by-row (~100 ms stagger).
@@ -159,9 +159,10 @@ round trip; send/built verdicts from the to-builder flow appear there too.
 
 ### R-A5 — Advanced Toolset (raw JSON editing, gated)
 Toolbar toggle `Advanced: OFF/ON` (default OFF). When ON and an object is
-selected, an editable JSON textarea with **Apply JSON / Revert** appears
-below the read-only detail pane. Apply parses client-side (malformed JSON →
-red banner, never adopted), then routes through `POST /api/scene/review` —
+selected, the read-only detail pane **becomes** the edit pane (same screen
+footprint — no extra panel): an editable JSON textarea with **Apply JSON /
+Revert**. Apply parses client-side (malformed JSON → red banner, never
+adopted), then routes through `POST /api/scene/review` —
 schema violations render `WILL NOT BUILD` with the specific issues and are
 never adopted; valid JSON replaces the object in the staging scene. Revert
 restores the pre-edit textarea content. Direct JSON edits therefore can
