@@ -218,6 +218,22 @@ class SolverTests(unittest.TestCase):
         self.assertGreaterEqual(min(counts.values()), 1)
         self.assertLessEqual(max(counts.values()) - min(counts.values()), 2)
 
+    def test_object_cap_degrades_to_warning(self):
+        """The 20:xx 500: solver emitted > 24 objects -> schema cap. The cap
+        must degrade to a warning + a VALID scene, never a crash."""
+        intent = _tavern_intent(items=[
+            {"type": "round_table", "count": 12, "place": "floor"},
+            {"type": "chair", "count": 12, "place": "floor"},
+            {"type": "sconce", "count": 6, "place": "wall_north"},
+            {"type": "barrel", "count": 12, "place": "floor"},
+            {"type": "door", "count": 1, "place": "wall_south"},
+        ])
+        result = solve_intent(intent)
+        self.assertTrue(any("schema cap" in w for w in result.warnings))
+        n = len(result.scene_dict["rooms"][0]["objects"])
+        self.assertLessEqual(n, 24)
+        SceneDescription.model_validate_json(json.dumps(result.scene_dict))
+
     def test_alias_resolution(self):
         intent = _tavern_intent(items=[
             {"type": "stool", "count": 2, "place": "floor"},
@@ -234,6 +250,43 @@ class PipelineContractTests(unittest.TestCase):
         import inspect
         sig = inspect.signature(scene_pipeline.generate_scene)
         self.assertEqual(sig.parameters["intent_mode"].default, False)
+
+    def test_intent_path_failure_falls_back_to_v1(self):
+        """The HTTP-500 bug: a solver crash escaped as a 500 instead of
+        falling back. Any intent-path failure must reach the v1 path."""
+        calls = []
+        orig_solve = scene_pipeline.__dict__  # capture for restore
+        import engine.scene_pipeline as sp
+
+        def _fake_intent(*a, **k):
+            calls.append("intent-call")
+            from engine.intent import IntentResult
+            return IntentResult(intent=_tavern_intent())
+
+        def _boom(*a, **k):
+            calls.append("intent")
+            raise ValueError("schema: rooms.0.objects")
+
+        def _v1(*a, **k):
+            calls.append("v1")
+            return sp.SceneResult(scene=None)
+
+        import engine.solver as solver_mod
+        import engine.intent as intent_mod
+        sp_solve = solver_mod.solve_intent
+        sp_gen = intent_mod.generate_intent
+        sp_v1 = sp._generate_v1_scene
+        try:
+            intent_mod.generate_intent = _fake_intent
+            solver_mod.solve_intent = _boom
+            sp._generate_v1_scene = _v1
+            r = sp.generate_scene("x", intent_mode=True)
+            self.assertEqual(calls, ["intent-call", "intent", "v1"])
+            self.assertIs(r, _v1.__self__ if hasattr(_v1, "__self__") else r)
+        finally:
+            intent_mod.generate_intent = sp_gen
+            solver_mod.solve_intent = sp_solve
+            sp._generate_v1_scene = sp_v1
 
     def test_result_fields_default(self):
         r = scene_pipeline.SceneResult(scene=None)

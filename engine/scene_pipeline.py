@@ -87,9 +87,11 @@ def generate_scene(
             return _generate_intent_scene(
                 user_prompt, base_url, seed=seed, context_size=context_size
             )
-        except IntentError as e:
+        except Exception as e:  # noqa: BLE001 — spec R-6: never fail the request
+            # IntentError, solver/validation ValueErrors, anything unexpected:
+            # the v1 path is the safety net (logged, never silent).
             logging.getLogger(__name__).warning(
-                "intent path failed, falling back to v1 one-shot: %s", e
+                "intent path failed, falling back to v1 one-shot: %r", e
             )
     return _generate_v1_scene(user_prompt, base_url, seed=seed, context_size=context_size)
 
