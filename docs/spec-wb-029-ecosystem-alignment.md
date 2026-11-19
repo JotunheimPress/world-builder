@@ -59,7 +59,33 @@ path cannot have worked since the fork; WB is only ever run as
   **`templates/godot_project/` is kept** — it is the Godot player-rig
   template referenced by spec-wb-010/wb-020.
 
+## Slice 3 — wb.py split + ui/common + themes (R-10…R-13)
+
+- **R-10** Shared helpers live in `appcode/ui/common.py` (`spawn`, `get_el`);
+  wb.py imports them by *name* (`from ui.common import spawn, get_el`) —
+  the stack-ui convention. No `__init__.py` (stack-ui's `ui/` is a namespace
+  package; pyodide resolves it).
+- **R-11** `PlanView` moves verbatim to `appcode/ui/plan_view.py`. This
+  **re-vises spec-wb-026 D-4**: the 2026-11-18 revert ("sibling imports fail
+  in the browser") is contradicted by pytincture 1.0.0's mechanics, verified
+  in source on 2026-11-19: the archive builder follows absolute imports from
+  the entry module (`_analyze_local_python_module`), writes entries flat
+  relative to `appcode/`, and the browser runtime does
+  `sys.path.insert(0, '/')` before `import <entrypoint>` — the exact pattern
+  stack-ui runs in production (`appcode/ui/*`, no `__init__.py`). The earlier
+  failure was most likely a stale archive cache. Gate: the split ships only
+  after the served `appcode.pyt` is inspected (sibling modules present) AND
+  a live browser check passes; a failure reverts D-4 again.
+- **R-12** Colour themes arrive as `appcode/ui/themes.py` +
+  `appcode/static/wb.css` (Whimsy-named palettes, `data-sutheme` on `<html>`,
+  swatch picker), mirroring stack-ui. Existing inline styles keep precedence;
+  the theme restyles the document base only. Service mounts
+  `appcode/static` with the no-cache revalidation middleware.
+- **R-13** No behavior change beyond the theme picker: same layout, same
+  flows, all suites green.
+
 ## Acceptance
+
 
 - `python -m py_compile` on touched Python; service imports and boots
   (`WB_PORT=<scratch>` + `curl /api/health`).

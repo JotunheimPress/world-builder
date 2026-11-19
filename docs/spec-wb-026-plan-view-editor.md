@@ -20,13 +20,27 @@ scope (design note).
   rotate writes `rotation_deg.y` in 15° steps.
 - **D-3 — Plain HTML5 canvas, zero dependencies.** Yaw-aware rectangles
   (true rotated corners), lights as circles, spawn marker, scale-to-fit.
-- **D-4 — Single-file UI (revised after live test 2026-11-18).** The plan
+- **D-4 — Single-file UI (revised after live test 2026-11-18; re-revised 2026-11-19, see below).** The plan
   code was initially split into `appcode/wb_plan.py`; the archive contained
   the module, but pytincture's browser runtime does not resolve sibling
   imports (`appcode.wb_plan` / `wb_plan` both failed) — plan view never
   appeared. Reverted: `PlanView` is **inlined into `wb.py`** (which
   demonstrably loads). Any future `wb.py` module split needs pytincture-side
   import support verified first — do not assume sibling imports work.
+
+  **Re-revised 2026-11-19 (WB-029 R-11).** pytincture 1.0.0 (installed 11-11,
+  three days before the revert) *does* support the split — verified in source,
+  not assumed: the archive builder follows absolute imports from the entry
+  module (`_analyze_local_python_module` in `backend/browser_packages.py`),
+  writes entries flat relative to `appcode/`, and the browser runtime runs
+  `sys.path.insert(0, '/')` before importing the entrypoint (`pytincture.esm.js`,
+  module-import phase) — the identical pattern stack-ui runs in production
+  (`appcode/ui/*`, namespace package, no `__init__.py`). The 11-18 failure was
+  most plausibly a stale appcode archive cache. PlanView re-split into
+  `appcode/ui/plan_view.py` with helpers in `ui/common.py`; the served archive
+  was inspected (all four files present, imports intact) and the page must
+  pass a live browser check before D-4 settles. A browser failure reverts this
+  revision.
 
 ## Requirements
 

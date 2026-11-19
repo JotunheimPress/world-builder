@@ -1,0 +1,54 @@
+/* World Builder — theme variables + the parts wapyt does not draw (WB-029 slice 3, R-12).
+   Same Whimsy-named palettes as stack-ui's stackui.css, so the apps read as one family.
+   World Builder's own inline styles keep precedence; this sheet styles the document base
+   and anything that opts into the variables. */
+
+:root, [data-sutheme="harbor"] {
+  --bg:#0b0f14; --bg2:#10161d; --card:#141b24; --card2:#1a232e; --line:rgba(180,210,235,.10);
+  --txt:#ecf2f8; --mut:#93a3b5; --acc:#7fb4d8; --grad:linear-gradient(135deg,#8cc4e6,#5a8fd0);
+  --ink:#0e1a24; --accSoft:rgba(127,180,216,.13); --accLine:rgba(127,180,216,.45); --accText:#c4e0f2;
+}
+[data-sutheme="bone"] {
+  --bg:#0e0e12; --bg2:#141419; --card:#17171e; --card2:#1e1e27; --line:rgba(245,241,232,.09);
+  --txt:#f5f1e8; --mut:#a39c8f; --acc:#f5f1e8; --grad:#f5f1e8; --ink:#141419;
+  --accSoft:rgba(245,241,232,.12); --accLine:rgba(245,241,232,.45); --accText:#f3ddae;
+}
+[data-sutheme="ember"] {
+  --bg:#100d0b; --bg2:#161110; --card:#1a1412; --card2:#211917; --line:rgba(240,200,160,.10);
+  --txt:#f5efe4; --mut:#a89a86; --acc:#e8a33d; --grad:linear-gradient(135deg,#f0b64c,#cf4f2e);
+  --ink:#241505; --accSoft:rgba(232,163,61,.12); --accLine:rgba(232,163,61,.45); --accText:#f3ddae;
+}
+[data-sutheme="moss"] {
+  --bg:#0c120e; --bg2:#111814; --card:#151d17; --card2:#1b241d; --line:rgba(200,230,190,.09);
+  --txt:#eef3e6; --mut:#97a48f; --acc:#9ec978; --grad:#9ec978; --ink:#101a10;
+  --accSoft:rgba(158,201,120,.12); --accLine:rgba(158,201,120,.45); --accText:#cfe8bd;
+}
+[data-sutheme="dusk"] {
+  --bg:#100e16; --bg2:#151221; --card:#1a1626; --card2:#211c30; --line:rgba(210,190,245,.10);
+  --txt:#f1ecf9; --mut:#a298b8; --acc:#b79df0; --grad:linear-gradient(135deg,#c5aef5,#e08bb8);
+  --ink:#1c1530; --accSoft:rgba(183,157,240,.13); --accLine:rgba(183,157,240,.45); --accText:#dccdfb;
+}
+[data-sutheme="daylight"] {
+  --bg:#f4f6f9; --bg2:#ffffff; --card:#ffffff; --card2:#f8fafc; --line:#e2e8f0;
+  --txt:#0f172a; --mut:#64748b; --acc:#2563eb; --grad:linear-gradient(135deg,#3b82f6,#6366f1);
+  --ink:#ffffff; --accSoft:rgba(37,99,235,.09); --accLine:rgba(37,99,235,.40); --accText:#1e40af;
+}
+
+/* Document base — inline styles in wb.py win where they exist, so only the
+   page chrome (body, banner strip) follows the theme until the panes opt in. */
+body {
+  background: var(--bg);
+  color: var(--txt);
+}
+
+/* Theme picker (lives in the header strip next to the health banner). */
+.wb-themes { display: flex; align-items: center; gap: 8px; font-size: 12px;
+  color: var(--mut); }
+.wb-themes b { color: var(--txt); font-weight: 800; min-width: 52px; }
+.wb-swatches { display: inline-flex; gap: 5px; }
+.wb-swatch { width: 26px; height: 20px; padding: 0; cursor: pointer;
+  border-radius: 999px; border: 1px solid var(--line); background: transparent;
+  display: inline-flex; align-items: center; justify-content: center; }
+.wb-swatch i { width: 14px; height: 5px; border-radius: 999px; display: block; }
+.wb-swatch:hover { border-color: var(--accLine); }
+.wb-swatch.on { border-color: var(--txt); box-shadow: 0 0 0 1px var(--txt) inset; }

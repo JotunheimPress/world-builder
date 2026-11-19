@@ -30,6 +30,7 @@ APPCODE = HERE / "appcode"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(APPCODE))
 
+from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pytincture import PytinctureConfig, create_app  # noqa: E402
 from engine.catalog import apply_catalog, catalog_api  # noqa: E402
 from engine.llm import DEFAULT_BASE_URL as KOBOLD_URL  # noqa: E402
@@ -69,6 +70,19 @@ def build_app():
             cookie_namespace="wb",
         )
     )
+
+    # Same-origin stylesheet for the theme variables (WB-029 R-12); pytincture's
+    # CSP allows styles from 'self'. No-cache revalidation so a rebuild's CSS
+    # shows up on the next load (stack-ui's middleware pattern).
+    application.mount("/static", StaticFiles(directory=str(APPCODE / "static")),
+                      name="static")
+
+    @application.middleware("http")
+    async def revalidate_static(request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     @application.get("/api/health")
     def health():
