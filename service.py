@@ -34,6 +34,7 @@ from pytincture import PytinctureConfig, create_app  # noqa: E402
 from engine.catalog import apply_catalog, catalog_api  # noqa: E402
 from engine.llm import DEFAULT_BASE_URL as KOBOLD_URL  # noqa: E402
 from engine.scene_pipeline import SceneGenError, generate_scene  # noqa: E402
+from godot_builder.build import _placement_passes  # noqa: E402
 from models.schema import SceneDescription  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
@@ -101,12 +102,17 @@ def build_app():
         # from already-filled values; idempotent re-application happens on
         # review/to-builder.
         scene, catalog_notes = apply_catalog(scene)
+        try:
+            resolved = _resolved_map(SceneDescription.model_validate(scene))
+        except Exception:  # noqa: BLE001 — plan view degrades gracefully
+            resolved = {}
         _LAST = {
             "prompt": prompt,
             "scene": scene,
             "repaired": result.repaired,
             "generations": [_generation_meta(g) for g in result.generations],
             "catalog_notes": catalog_notes,
+            "resolved": resolved,
         }
         return {"ok": True, **_LAST}
 
@@ -145,14 +151,20 @@ def build_app():
             }
         applied, notes = apply_catalog(scene)
         try:
-            SceneDescription.model_validate(applied)
+            applied_model = SceneDescription.model_validate(applied)
         except ValidationError as e:  # defensive: catalog never breaks a valid scene
             return {
                 "ok": False,
                 "error": "post-catalog validation failed",
                 "issues": _pydantic_issues(e),
             }
-        return {"ok": True, "scene": applied, "notes": notes, "issues": []}
+        return {
+            "ok": True,
+            "scene": applied,
+            "notes": notes,
+            "issues": [],
+            "resolved": _resolved_map(applied_model),
+        }
 
     @application.post("/api/scene/to-builder")
     def to_builder(body: dict | None = None):
@@ -254,6 +266,25 @@ def _pydantic_issues(exc: ValidationError) -> list[str]:
         f"{'.'.join(str(loc) for loc in err['loc'])}: {err['msg']}"
         for err in exc.errors()
     ]
+
+
+def _resolved_map(scene: SceneDescription) -> dict:
+    """WB-026 R-1: resolved transforms via the builder's own placement
+    pipeline (single source of truth for the plan view — D-1). Degrades to
+    an empty map on resolver errors: the plan view falls back to manifest
+    transforms and the build path is unaffected."""
+    try:
+        derived, _spawn = _placement_passes(scene)
+    except Exception:  # noqa: BLE001 — plan view degrades, never the request
+        return {}
+    return {
+        oid: {
+            "position": {"x": t[0][0], "y": t[0][1], "z": t[0][2]},
+            "yaw": t[1][1],
+            "warnings": list(t[2]),
+        }
+        for oid, t in derived.items()
+    }
 
 
 app = build_app()

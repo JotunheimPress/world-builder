@@ -254,6 +254,44 @@ class WB009ServiceTest(unittest.TestCase):
         self.assertTrue(data["issues"])
         self.assertEqual(list(Path(tmp).glob("*.json")), [])  # nothing written
 
+    def test_review_resolved_map_matches_placement_passes(self):
+        """WB-026 R-6: the plan view's resolved transforms are computed by
+        the SAME pipeline the builder runs — equality here is the contract."""
+        from godot_builder.build import _placement_passes
+
+        scene = self.scene.model_dump()
+        data = self.client.post("/api/scene/review", json={"scene": scene}).json()
+        self.assertTrue(data["ok"])
+        resolved = data["resolved"]
+        derived, _spawn = _placement_passes(
+            SceneDescription.model_validate(data["scene"])
+        )
+        self.assertEqual(set(resolved), set(derived))
+        for oid, (origin, euler, _warns) in derived.items():
+            self.assertAlmostEqual(
+                resolved[oid]["position"]["x"], origin[0], places=3
+            )
+            self.assertAlmostEqual(
+                resolved[oid]["position"]["z"], origin[2], places=3
+            )
+            self.assertAlmostEqual(resolved[oid]["yaw"], euler[1], places=5)
+            self.assertIsInstance(resolved[oid]["warnings"], list)
+
+    def test_review_resolved_survives_catalog_corrections(self):
+        """An unmounted catalog object gets a mount fill; the resolved map
+        must reflect the mount math (e.g. a table rests on the floor)."""
+        scene = self.scene.model_dump()
+        obj = scene["rooms"][0]["objects"][0]
+        obj["type"] = "table"
+        obj.pop("mount", None)
+        data = self.client.post("/api/scene/review", json={"scene": scene}).json()
+        self.assertTrue(data["ok"])
+        out = data["resolved"][obj["id"]]
+        # floor mount math rests the table's bottom at floor level
+        self.assertAlmostEqual(
+            out["position"]["y"], (obj["scale"]["y"] / 2.0), places=3
+        )
+
     # --- /api/scene/outbox (sent->built poll) -----------------------------
 
     def test_outbox_empty(self):

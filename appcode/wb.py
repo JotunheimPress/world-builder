@@ -17,12 +17,23 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import time
 
 import js
 
 from pyodide.ffi import create_proxy
+
+# WB-026 D-4: plan view module (guarded — if sibling imports fail in the
+# browser, the rest of the UI works and the plan section stays hidden).
+try:
+    from appcode.wb_plan import PlanView
+except ImportError:
+    try:
+        from wb_plan import PlanView
+    except ImportError:
+        PlanView = None
 
 from wapyt import (
     CellConfig,
@@ -86,6 +97,11 @@ class WorldBuilder(MainWindow):
         self._gen_started: float | None = None
         self._ticker_id = None
         self._ready_timer = None
+        # WB-026 plan view state: resolved transforms (spec R-1), drag state
+        self._resolved: dict = {}
+        self._drag: dict | None = None
+        self._ghost: dict | None = None
+        self.plan = PlanView() if PlanView is not None else None
 
     def load_ui(self):
         js.document.title = "World Builder"
@@ -131,6 +147,17 @@ class WorldBuilder(MainWindow):
             "<div id='wb-banner'></div>"
             "<div id='wb-status'></div>"
             "<div id='wb-summary'></div>"
+            "<div id='wb-plan-box' style='display:none'>"
+            "<div style='font-size:13px;display:flex;gap:8px;align-items:center;"
+            "margin-top:6px'><b>Plan view</b>"
+            "<span style='opacity:0.6'>drag to move (wall-mounted drag along "
+            "their wall) · rotate acts on the selected object</span>"
+            "<span style='flex:1'></span>"
+            "<button id='wb-rot-l' title='rotate selected −15°'>⟲ 15°</button>"
+            "<button id='wb-rot-r' title='rotate selected +15°'>⟳ 15°</button></div>"
+            "<canvas id='wb-plan-canvas' width='720' height='420' "
+            "style='width:100%;border:1px solid rgba(127,127,127,0.3);"
+            "border-radius:6px'></canvas></div>"
             "<div style='opacity:0.65;font-size:12px'>Click on a row to see "
             "its JSON in the details pane below.</div>"
             "<div id='wb-objects' style='min-height:180px'></div>"
@@ -168,6 +195,26 @@ class WorldBuilder(MainWindow):
         if advanced_cb is not None:
             self._proxies.append(create_proxy(self._on_advanced_toggle))
             advanced_cb.addEventListener("change", self._proxies[-1])
+
+        # WB-026: plan canvas events + rotate buttons (when module loaded)
+        if self.plan is not None:
+            canvas = js.document.getElementById("wb-plan-canvas")
+            for ev, fn in (
+                ("mousedown", self._plan_mousedown),
+                ("mousemove", self._plan_mousemove),
+                ("mouseup", self._plan_mouseup),
+                ("mouseleave", self._plan_mouseup),
+            ):
+                self._proxies.append(create_proxy(fn))
+                canvas.addEventListener(ev, self._proxies[-1])
+            for bid, step in (("wb-rot-l", -15), ("wb-rot-r", 15)):
+                proxy = create_proxy(
+                    lambda *_, s=step: self._rotate_selected(s)
+                )
+                self._proxies.append(proxy)
+                js.document.getElementById(bid).addEventListener(
+                    "click", proxy
+                )
 
         # A-3: continuous health poll — first check immediately, then 5 s.
         spawn(self._health_loop(), "health")
@@ -346,6 +393,7 @@ class WorldBuilder(MainWindow):
 
         self._stop_ticker()
         self._busy = False  # R-A3: unlock selection once the scene lands
+        self._resolved = data.get("resolved") or {}  # WB-026 R-1
         self._set_gen("Scene generation complete")
         self._schedule_ready()
         self._render_scene(data)
@@ -470,6 +518,7 @@ class WorldBuilder(MainWindow):
         if not self._catalog:
             spawn(self._fetch_catalog(), "catalog")
         self._render_editor()
+        self._render_plan()  # WB-026: plan mirrors the staging state
 
     @staticmethod
     def _build_rows(objects: list[dict]) -> list[dict]:
@@ -790,8 +839,186 @@ class WorldBuilder(MainWindow):
             )
             return
         self._scene = data["scene"]  # adopt the catalog-applied scene
+        self._resolved = data.get("resolved") or {}  # WB-026 R-1
         self._render_scene({"scene": self._scene})
         notes = data.get("notes") or []
         summary = "will build ✓" + (f" · {'; '.join(notes[:3])}" if notes else "")
         self._set_status(summary)
         self._flash(summary, ok=True)
+
+    # ---- WB-026 plan view (spec R-2..R-5) ---------------------------------
+
+    def _plan_entries(self) -> list[dict]:
+        """Plan entries from the staging scene, preferring resolved
+        transforms (spec R-2) and applying the in-flight drag ghost."""
+        if not self._scene:
+            return []
+        room = self._scene["rooms"][0]
+        entries = []
+        for o in room.get("objects") or []:
+            res = self._resolved.get(o.get("id")) or {}
+            pos = res.get("position") or o.get("position") or {}
+            yaw = res.get("yaw")
+            if yaw is None:
+                yaw = math.radians(
+                    (o.get("rotation_deg") or {}).get("y", 0.0)
+                )
+            scale = o.get("scale") or {}
+            entries.append({
+                "id": o.get("id", ""),
+                "x": pos.get("x", 0.0),
+                "z": pos.get("z", 0.0),
+                "yaw": yaw,
+                # canonical convention: scale.x = width, scale.z = thickness
+                "hw": max((scale.get("x") or 1.0) / 2.0, 0.15),
+                "hd": max((scale.get("z") or 1.0) / 2.0, 0.15),
+                "warnings": res.get("warnings") or [],
+                "collision_none": o.get("collision") == "none",
+                "selected": o.get("id") == self._selected,
+                "ghost": self._drag is not None
+                and self._drag.get("id") == o.get("id"),
+                "mount": o.get("mount") or {},
+            })
+        if self._ghost:
+            for entry in entries:
+                if entry["id"] != self._ghost.get("id"):
+                    continue
+                anchor = entry["mount"].get("anchor", "")
+                if anchor in ("wall_north", "wall_south"):
+                    entry["x"] = self._ghost.get("offset_along", entry["x"])
+                elif anchor in ("wall_east", "wall_west"):
+                    entry["z"] = self._ghost.get("offset_along", entry["z"])
+                else:
+                    entry["x"] = self._ghost.get("x", entry["x"])
+                    entry["z"] = self._ghost.get("z", entry["z"])
+        return entries
+
+    def _render_plan(self) -> None:
+        box = js.document.getElementById("wb-plan-box")
+        if box is None:
+            return
+        if self.plan is None or not self._scene:
+            box.style.display = "none"
+            return
+        box.style.display = ""
+        room = self._scene["rooms"][0]
+        size = room.get("size") or {}
+        room_size = (
+            size.get("x", 10.0), size.get("y", 4.0), size.get("z", 10.0)
+        )
+        lights = [
+            {
+                "x": (lt.get("position") or {}).get("x", 0.0),
+                "z": (lt.get("position") or {}).get("z", 0.0),
+                "color": lt.get("color") or "#ffddaa",
+            }
+            for lt in room.get("lights") or []
+        ]
+        sp_all = self._scene.get("player_spawn") or {}
+        sp = sp_all.get("position") or {}
+        spawn = {
+            "x": sp.get("x", 0.0),
+            "z": sp.get("z", 0.0),
+            "facing": sp_all.get("facing_deg", 0.0),
+        }
+        self.plan.render(room_size, self._plan_entries(), lights, spawn)
+
+    def _canvas_pos(self, event) -> tuple[float, float]:
+        canvas = js.document.getElementById("wb-plan-canvas")
+        rect = canvas.getBoundingClientRect()
+        kx = canvas.width / rect.width
+        ky = canvas.height / rect.height
+        return (
+            (event.clientX - rect.left) * kx,
+            (event.clientY - rect.top) * ky,
+        )
+
+    def _plan_mousedown(self, event) -> None:
+        if self.plan is None or not self._scene or self._busy:
+            return
+        px, py = self._canvas_pos(event)
+        entries = self._plan_entries()
+        hit = self.plan.hit_test(entries, px, py)
+        if not hit:
+            return
+        if hit != self._selected:  # R-5: plan click selects everywhere
+            self._selected = hit
+            self._render_editor()
+            self._render_json_pane()
+            self._render_plan()
+        entry = next(e for e in entries if e["id"] == hit)
+        wx, wz = self.plan.to_world(px, py)
+        self._drag = {
+            "id": hit,
+            "dx": entry["x"] - wx,
+            "dz": entry["z"] - wz,
+        }
+        self._ghost = {"id": hit}
+        event.preventDefault()
+
+    def _plan_mousemove(self, event) -> None:
+        if not self._drag or self.plan is None or not self._scene:
+            return
+        wx, wz = self.plan.to_world(*self._canvas_pos(event))
+        size = self._scene["rooms"][0].get("size") or {}
+        sx, sz = size.get("x", 10.0), size.get("z", 10.0)
+        obj = self._current_obj()
+        anchor = ((obj or {}).get("mount") or {}).get("anchor", "")
+        if anchor.startswith("wall"):
+            along_x = anchor in ("wall_north", "wall_south")
+            half = (sx if along_x else sz) / 2.0
+            val = wx if along_x else wz
+            self._ghost = {
+                "id": self._drag["id"],
+                "offset_along": round(max(-half, min(half, val)), 2),
+            }
+        else:
+            nx = max(-sx / 2, min(sx / 2, wx + self._drag["dx"]))
+            nz = max(-sz / 2, min(sz / 2, wz + self._drag["dz"]))
+            self._ghost = {
+                "id": self._drag["id"],
+                "x": round(nx, 2),
+                "z": round(nz, 2),
+            }
+        self._render_plan()
+        event.preventDefault()
+
+    def _plan_mouseup(self, *_event) -> None:
+        """D-2: write the drag result through per mount class, then review
+        (the plan re-renders from fresh resolved truth)."""
+        if not self._drag:
+            return
+        obj = self._current_obj()
+        ghost = self._ghost
+        self._drag = None
+        self._ghost = None
+        if obj is None or ghost is None or not self._scene:
+            self._render_plan()
+            return
+        mount = obj.get("mount")
+        anchor = (mount or {}).get("anchor", "")
+        if mount is not None and anchor.startswith("wall"):
+            mount["offset_along"] = ghost.get(
+                "offset_along", mount.get("offset_along", 0.0)
+            )
+        else:
+            obj["position"]["x"] = ghost.get(
+                "x", obj["position"].get("x", 0.0)
+            )
+            obj["position"]["z"] = ghost.get(
+                "z", obj["position"].get("z", 0.0)
+            )
+        self._flash("applying…", ok=None)
+        spawn(self._review(), "review")
+
+    def _rotate_selected(self, step: int) -> None:
+        """D-2: yaw in fixed steps on the selected object."""
+        obj = self._current_obj()
+        if obj is None:
+            return
+        rd = obj.setdefault(
+            "rotation_deg", {"x": 0.0, "y": 0.0, "z": 0.0}
+        )
+        rd["y"] = (rd.get("y", 0.0) + step) % 360.0
+        self._flash("applying…", ok=None)
+        spawn(self._review(), "review")
