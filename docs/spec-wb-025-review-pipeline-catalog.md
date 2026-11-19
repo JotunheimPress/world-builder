@@ -124,3 +124,53 @@ Pure function; idempotent; precedence **user > catalog > LLM**:
   object, nudge a position, send to builder; the built `.tscn` reflects
   every edit. Verified once against the live Kobold backend.
 
+## Amendment A — UI feedback + Advanced Toolset (2026-11-18, approved)
+
+UI-only (`appcode/wb.py`); no schema/grammar/service changes. Origin: live
+A-2 review — the toolbar "generating…" indicator conflated generation status
+with review results, apply completion had no visible feedback, and raw-JSON
+editing was impossible.
+
+### R-A1 — Status lifecycle (single source of truth)
+Toolbar `genstatus` carries the generation lifecycle:
+- page load / idle: `Ready (local LLM, 30-60s)`
+- generating: `Generating... (local LLM, 30-60s)` upgraded after 1 s by an
+  elapsed ticker to `Generating... (<n>s, local LLM)`
+- scene landed: `Scene generation complete`
+- 60 s after completion (or failure): back to `Ready (local LLM, 30-60s)`
+
+### R-A2 — Progressive table reveal (presentational)
+On scene arrival the object table populates row-by-row (~100 ms stagger).
+The container background is amber during the reveal, flashes green on
+completion, and fades (~2 s CSS transition) back to the default styling.
+**Design note:** the LLM emits the scene as one JSON blob — this is a staged
+reveal, not observable per-object progress. True streaming is noted on
+WB-018 (`docs/task_status_world-builder.md`) and stays out of scope.
+
+### R-A3 — Selection lock
+Object-row selection is ignored while a generation or reveal is in flight
+(`_busy` guard); the amber reveal visual communicates the lock.
+
+### R-A4 — Action feedback banner
+A banner strip between the health banner and the summary mirrors all action
+verdicts: `applying…` (amber) on Apply/Add/Remove, then `will build ✓` (with
+catalog notes) or `WILL NOT BUILD` (with validation errors) from the review
+round trip; send/built verdicts from the to-builder flow appear there too.
+
+### R-A5 — Advanced Toolset (raw JSON editing, gated)
+Toolbar toggle `Advanced: OFF/ON` (default OFF). When ON and an object is
+selected, an editable JSON textarea with **Apply JSON / Revert** appears
+below the read-only detail pane. Apply parses client-side (malformed JSON →
+red banner, never adopted), then routes through `POST /api/scene/review` —
+schema violations render `WILL NOT BUILD` with the specific issues and are
+never adopted; valid JSON replaces the object in the staging scene. Revert
+restores the pre-edit textarea content. Direct JSON edits therefore can
+never reach the builder in an invalid state.
+
+### Acceptance A-3 (amendment)
+Live UI check: status strings transition as specified; rows reveal with
+amber→green→fade; selection blocked during generation; Advanced edits to
+valid and invalid JSON produce the correct banner verdicts; all suites
+green.
+
+

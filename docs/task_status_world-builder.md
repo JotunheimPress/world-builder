@@ -315,6 +315,14 @@ with Rhapsode and The Spire VR runtime.
 - **Cross-references:** Depends on WB-008. Blocks WB-015.
 - **Acceptance:** `eval/scene_json/run.py` produces a pass-rate report over the
   fixtures.
+- **Note (WB-025 Amendment A planning, 2026-11-18):** the WB UI's post-
+  generation row-by-row table reveal is *presentational* — the LLM emits the
+  scene as one JSON blob, so per-object progress is not observable. TRUE
+  incremental rows require streamed generation (chunked/NDJSON replies, plain
+  GET stream per the WB-009 docstring). If streaming generation is ever
+  scoped, it belongs here or alongside this ticket so the harness can measure
+  streaming latency too; otherwise the staged reveal is the final answer.
+
 
 ### WB-019 — Design LLM-driven scene modification (edit-instruction → patch/delta)
 - **Priority:** P2
