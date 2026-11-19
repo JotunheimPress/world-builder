@@ -79,7 +79,9 @@ path cannot have worked since the fork; WB is only ever run as
 - **R-12** Colour themes arrive as `appcode/ui/themes.py` +
   `appcode/static/wb.css` (Whimsy-named palettes, `data-sutheme` on `<html>`,
   swatch picker), mirroring stack-ui. Existing inline styles keep precedence;
-  the theme restyles the document base only. Service mounts
+  the theme also remaps wapyt's `--wapyt-*` tokens at
+  `[data-sutheme]` specificity (stack-ui's bridge — without it every dark
+  colourway renders wapyt's stock dark palette). Service mounts
   `appcode/static` with the no-cache revalidation middleware.
 - **R-13** No behavior change beyond the theme picker: same layout, same
   flows, all suites green.

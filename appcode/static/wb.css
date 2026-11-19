@@ -41,7 +41,7 @@ body {
   color: var(--txt);
 }
 
-/* Theme picker (lives in the header strip next to the health banner). */
+/* Theme picker (lives in the seed row next to the health banner). */
 .wb-themes { display: flex; align-items: center; gap: 8px; font-size: 12px;
   color: var(--mut); }
 .wb-themes b { color: var(--txt); font-weight: 800; min-width: 52px; }
@@ -52,3 +52,40 @@ body {
 .wb-swatch i { width: 14px; height: 5px; border-radius: 999px; display: block; }
 .wb-swatch:hover { border-color: var(--accLine); }
 .wb-swatch.on { border-color: var(--txt); box-shadow: 0 0 0 1px var(--txt) inset; }
+
+/* =============================================================================
+   wapyt's widgets follow the theme (the piece that makes the five dark
+   colourways actually differ — without it every dark theme renders wapyt's
+   stock dark palette). wapyt reads these tokens (the -dark ones in its dark
+   theme); pointing both sets at ours restyles every widget at once. The
+   [data-sutheme] selector out-specifies wapyt.css's :root, so our palette
+   wins wherever the attribute is set — ui/themes.py always sets it.
+   ============================================================================= */
+:root, [data-sutheme] {
+  --wapyt-bg: var(--card); --wapyt-surface: var(--bg2); --wapyt-border: var(--line);
+  --wapyt-divider: var(--line); --wapyt-text: var(--txt);
+  --wapyt-bg-dark: var(--card); --wapyt-surface-dark: var(--bg2); --wapyt-border-dark: var(--line);
+  --wapyt-divider-dark: var(--line); --wapyt-text-dark: var(--txt);
+  --wapyt-toast-accent: var(--acc);
+  --wapyt-font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: dark;
+}
+[data-sutheme="daylight"] { color-scheme: light; }
+
+#maindiv, .wapyt-layout { background: var(--bg) !important; }
+.wapyt-cell { border-color: var(--line) !important; }
+
+/* Accents wapyt hard-codes in blue, in both of its themes. */
+.wapyt-toolbar { background: var(--bg2) !important; border-bottom: 1px solid var(--line) !important;
+  min-height: 52px; padding: 8px 14px; }
+.wapyt-toolbar .wapyt-toolbar-btn { border-radius: 999px; }
+.wapyt-toolbar .wapyt-toolbar-btn:hover:not(:disabled) { background: var(--accSoft);
+  border-color: var(--accLine); }
+.wapyt-toolbar .wapyt-toolbar-btn[aria-pressed="true"] { background: var(--accSoft);
+  border-color: var(--accLine); color: var(--accText); }
+.wapyt-toolbar-btn[data-variant="primary"] { background: var(--grad) !important;
+  border-color: transparent !important; color: var(--ink) !important; font-weight: 650; }
+.wapyt-toolbar-btn[data-variant="primary"]:hover:not(:disabled) { filter: brightness(1.08); }
+.wapyt-toolbar-sep { background: var(--line) !important; }
+.wapyt-toolbar-text { opacity: 1; color: var(--mut); font-size: 12.5px; }
+
