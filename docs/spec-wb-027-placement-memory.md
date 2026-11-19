@@ -118,9 +118,9 @@ is missing; nothing is silently absent.
 
 # Phase 2 — The Solver (draft)
 
-**Status:** draft for review on #12. This is the solver section only; the
-intent grammar section (stage 1) follows separately. The **intent model**
-in S-1 is the contract between the two, so it is defined here.
+**Status:** draft for review on #12. Two sections: **the solver** (S-1 to
+S-10, stage 3) and **the intent call** (I-1 to I-8, stage 1). The **intent
+model** in S-1 is the contract between them.
 **Scope:** stage 3 of the design note's pipeline. Given an intent and the
 rule records, produce a schema-v1 `SceneDescription` with every coordinate
 filled in. The solver **proposes**; the existing placement passes
@@ -153,13 +153,12 @@ stay the **enforcement** layer, unchanged (agreed on #12).
 shape; the solver also accepts it from tests and fixtures directly.
 
 ```yaml
+name: Tavern Common Room                 # passes through to scene.name
+description: A low-beamed medieval tavern with a stone hearth.   # → scene.description
 archetype: tavern_common_room | null     # Phase 5 fills archetypes; Phase 2 reads only a hand-seeded few
-room: {w: 9.0, d: 7.0, h: 2.6} | null    # null → S-3 sizing; any field may be null
+room: {w: 9.0, d: 7.0, h: 2.6}           # any field may be null → S-3 sizing
 ceiling: low | normal | high | null
-walls:                                   # optional role → hint; see S-3
-  entry: {street: true}
-  far: {}
-items:                                   # ≤ 16 entries; counts expand them
+items:                                   # 1–16 entries; counts expand them
   - {type: fireplace, count: 1, wall: far,  style: [stone, big]}
   - {type: bar,       count: 1, wall: side}
   - {type: stool,     count: 5, along: bar}
@@ -173,10 +172,17 @@ style: [medieval, dark oak, stone]
 ```
 
 - `type` is from the rule vocabulary, or a word the S-2 retrieval resolves.
-- Each item has at most one placement hint: `wall` (role: `entry | far |
-  side | any`), `zone` (`floor | center | corner`), `along`, `behind`,
-  `near`, or `per` (target type). `flank` and `count` may sit beside it.
-- No coordinates, ids, names or lights. The solver derives all of those.
+- Each item has exactly one placement hint: `wall` (role: `entry | far |
+  side | any`), `zone` (`floor | center | corner | any`), `along`,
+  `behind`, `near`, or `per` (target type). `zone: any` means "no
+  preference". Hand-written fixtures may omit the hint, which means the
+  same thing. `count` (1–24, default 1), `flank` and a per-item `style`
+  may sit beside it.
+- No coordinates, ids, object names or lights. The solver derives all of
+  those. `name` and `description` are the scene's, because the solver can't
+  invent them.
+- Wall roles carry no street/compass hint in Phase 2. S-3's fixed mapping
+  applies (Q-2).
 
 ## S-2 — Rules in, and the retrieval miss path
 
@@ -335,6 +341,194 @@ Dress is a follow-on once the solver measures well.
   run over the fixture prompts records these in the task notes. **The
   default flips to `intent` only on these numbers** (D-2).
 
+---
+
+# Phase 2 — The Intent Call (draft)
+
+**Scope:** stage 1 of the design note's pipeline. One grammar-bound LLM call
+turns the user's prompt into the S-1 intent: *what is in the room and
+roughly where*. It writes no coordinates. The model does what a 9B model is good
+at (reading a description, naming things, counting) and none of what
+WB-022 showed it's bad at (geometry).
+
+## I-1 — Shape of the call
+
+Same transport and contract as v1 generation (`llm.complete`, native
+endpoint, ChatML via `_to_chatml`, prefilled empty think block):
+
+1. `build_intent_prompt(user_prompt)` → system + user messages (I-4).
+2. One call bound by the intent grammar (I-2), `max_length =
+   MAX_INTENT_TOKENS = 1024`. The full tavern intent is ~400–600 tokens,
+   so 1024 leaves room without repeating v1's 2048 → 4096 lesson.
+3. `strip_reasoning` → `json.loads` → `Intent.model_validate` (I-3).
+4. On a parse or schema failure, **exactly one repair round**, the same as
+   v1 (WB-008 D-2): the model sees its rejected output and the error, under
+   the same grammar. A truncated reply goes straight to repair without being parsed.
+5. If the second attempt also fails, `SceneGenError`, with both attempts attached. No silent fallback
+   to v1 (S-9).
+
+The generation metadata records `stage="intent"` / `"intent-repair"` and
+the intent prompt version, so v1 and intent runs never mix in the logs.
+
+## I-2 — The grammar
+
+`engine/intent_grammar.py`, **hand-written and reviewed by eye**, under the
+same KoboldCPP 1.111.2 rules as `engine/grammar.py`: no underscores in rule
+names, every JSON structural character quoted, enums as their own rules,
+`|` only at rule level, bounded repetition. It reuses `grammar._prove`
+(made public as `prove_grammar`) rather than copying it.
+
+```
+q ::= ["]
+root ::= "{" q "name" q ":" string "," q "description" q ":" string "," q "archetype" q ":" idOrNull "," q "room" q ":" roomHint "," q "ceiling" q ":" ceilingKind "," q "style" q ":" styleList "," q "items" q ":" "[" item ("," item){0,15} "]" "}"
+roomHint ::= "{" q "w" q ":" numOrNull "," q "d" q ":" numOrNull "," q "h" q ":" numOrNull "}"
+item ::= "{" q "type" q ":" id "," place ( "," q "count" q ":" count )? ( "," q "flank" q ":" id )? ( "," q "style" q ":" styleList )? "}"
+place ::= q "wall" q ":" wallRole | q "zone" q ":" zoneKind | q "along" q ":" id | q "behind" q ":" id | q "near" q ":" id | q "per" q ":" id
+wallRole ::= q "entry" q | q "far" q | q "side" q | q "any" q
+zoneKind ::= q "floor" q | q "center" q | q "corner" q | q "any" q
+ceilingKind ::= q "low" q | q "normal" q | q "high" q | null
+count ::= "2" [0-4] | "1" [0-9] | [1-9]
+styleList ::= "[" (styleWord ("," styleWord){0,5})? "]"
+styleWord ::= q [a-z0-9 ]{1,32} q
+idOrNull ::= id | null
+numOrNull ::= number | null
+id ::= q [a-z0-9_]{1,32} q
+number ::= "-"? ("0" | [1-9] [0-9]*) ("." [0-9]+)?
+string ::= q ( [^"\\] | "\\" ( ["\\bfnrt] | "u" [0-9a-fA-F]{4} ) )* q
+null ::= "null"
+```
+
+Design choices worth reviewing:
+
+- **`type` is a free `id`, not an enum.** An enum would have to be
+  generated from the rule records, and the grammar directive forbids runtime
+  generation. It would also hide the misses: a model forced into an enum picks the nearest
+  wrong type silently. A free id lets "settle" or "trestle" through to
+  S-2, where an alias match or the R-6 miss path handles it *and logs the
+  word*. The vocabulary reaches the model through the prompt (I-4) instead.
+  `archetype`, `along`, `behind`, `near`, `per` and `flank` are ids for the
+  same reason.
+- **Fixed key order.** `name → description → archetype → room → ceiling →
+  style → items`, and `type` first in each item. The model commits to the
+  room before listing its contents, as v1 commits to `rooms` before
+  `player_spawn`.
+- **The placement hint is required** (`place` has no `?`), so every item
+  says where it goes. When the prompt gives no location, the model writes
+  `"zone": "any"`. A required slot is easier for a small model than an
+  optional one it has to decide to emit.
+- **No coordinates by construction.** The only numbers the grammar admits
+  are the room dimensions and counts.
+- **Style words are lowercase letters, digits and spaces**, ≤ 32 chars, ≤ 6
+  per list. No hyphens, so the class stays clear of KoboldCPP's character-class
+  parsing. "dark-oak" is written "dark oak".
+
+## I-3 — Validation after the grammar
+
+`Intent` (S-1, `engine/solver/intent.py`) checks what the grammar can't. Then
+it sorts problems into **repairable** (trigger the I-1 repair round) and
+**tolerable** (a solve-report line, then carry on):
+
+| Problem | Class | Handling |
+|---|---|---|
+| room dimension outside 1.0–50.0 (v1's `room.size` range) | repairable | schema error |
+| `name` > 80 chars or `description` > 500 | repairable | schema error |
+| `count` on a `per` item | tolerable | count wins (S-6), info line |
+| `along`/`behind`/`near`/`per`/`flank` names a type not in `items` | tolerable | hint becomes `zone: any`, warn |
+| `type` not in the vocabulary | tolerable | S-2 alias → R-6 miss path, warn with the word |
+| `archetype` unknown | tolerable | treated as null, info |
+| two items with the same type and hint | tolerable | merged, counts summed, info |
+| expanded count > the object cap | tolerable | S-7 trims |
+
+The rule of thumb: repair only what the solver *can't* work with. A 9B
+model rarely fixes a wrong cross-reference on a retry, and a repair round
+costs a full call, while the solver handles these cheaply and visibly.
+
+## I-4 — The prompt
+
+`engine/intent_prompt.py`, version `wb027-intent-1`. The system prompt is
+built from the rule records and the `Intent` model, so it can't drift from
+either (the v1 P-2 principle):
+
+- **Task line:** "List what is in this room and roughly where. Reply with
+  ONE JSON object. Never write coordinates."
+- **Vocabulary line:** `type_vocabulary()`, generated from the records, so
+  a new record extends it without a prompt edit (R-5). It includes `bar`
+  and `stool` once S-2 adds them.
+- **Hint words, one line each:** the wall roles (`entry` = where people come
+  in, `far` = opposite the entry, `side`, `any`), zones, and the five
+  relations (`along`, `behind`, `near`, `per`, `flank`). Each gets a
+  six-to-ten-word gloss.
+- **Five semantic rules**, the only behaviour prose:
+  1. one item entry per type per placement; use `count`, never repeat an
+     entry;
+  2. seating around tables is `{"type": "chair", "per": "<table type>"}`
+     with no count unless the prompt gives one;
+  3. a fixture's fire, logs, glass and lights are **not** items, because the
+     builder makes them;
+  4. use the prompt's own style words, lowercase, in `style`;
+  5. when the prompt gives no location, `"zone": "any"`.
+- **No rule records and no numbers** (spacing, heights, gaps): those
+  live in the solver. The design note's case for injecting a semantic rule
+  ("flank") is covered by the hint glosses. Per-type rule injection under a
+  cap stays a Phase 4 option if live misses show the need.
+- **No few-shot example**, matching v1's P-4, pending Q-4.
+
+**Budget target:** system prompt ≤ 500 tokens (the design note estimates
+~400), against v1's 1,168 after Phase 1. Measured, not assumed: the token
+count goes in the task notes with the S-10 measures.
+
+## I-5 — What the intent run keeps
+
+`SceneResult` in intent mode also carries the validated `intent` and its
+I-3 notes. `_LAST` stores the intent beside the scene, so the review UI can
+show *what the model asked for* next to *what the solver placed*. Phase 3's
+journal persists the intent with the run. It's the "Intent" row of the
+design note's working state.
+
+## I-6 — Files
+
+| File | What |
+|---|---|
+| `engine/intent_grammar.py` | static GBNF text (I-2) + `get_intent_grammar()` |
+| `engine/intent_prompt.py` | `build_intent_prompt`, `build_intent_repair_prompt` |
+| `engine/solver/intent.py` | `Intent` model + I-3 checks (shared with S-1) |
+| `engine/scene_pipeline.py` | `generate_scene` branches on `WB_GENERATION_MODE` (S-9) |
+| `engine/grammar.py` | `_prove` → public `prove_grammar` (no behaviour change) |
+
+## I-7 — Tests
+
+- **Grammar proof:** `prove_grammar(INTENT_GBNF)` passes; the KoboldCPP trap
+  checks run on the new text as on the old.
+- **Binding** (`tests/test_intent_grammar_binding.py`, mirroring
+  `test_grammar_binding.py`): the grammar's keys, enum values (`wallRole`,
+  `zoneKind`, `ceilingKind`) and caps (`{0,15}` items, `{0,5}` style words,
+  count ≤ 24) match the `Intent` model, compared mechanically.
+- **Prompt:** the vocabulary line equals `type_vocabulary()`. The prompt
+  contains no digits except the cap numbers and the version, which catches
+  placement numbers creeping back in. System-prompt token count ≤ 500.
+- **Validation:** one case per I-3 row, asserting repairable vs tolerable
+  and the report line.
+- **Pipeline (mocked LLM):** intent → solve → scene, repair-round path,
+  truncation path, both-fail → `SceneGenError`, `v1` mode untouched.
+- **Live (KoboldCPP, fixed seed):** the walkthrough tavern prompt plus the
+  S-10 fixture prompts. Scored on **type recall** (every type the prompt
+  names appears in the intent), **hint accuracy** (fireplace on `far`, door
+  on `entry`, stools `along` bar, chairs `per` table) and **repair rate**.
+  These go in the task notes beside the S-10 numbers.
+
+## I-8 — Acceptance (both sections together)
+
+Phase 2 is done when, on the fixture prompts:
+
+- the intent path is schema-valid with **zero S-8 solver defects**;
+- WB-021 `scene_check` is clean on every built scene;
+- prompt + reply tokens are **at most half** of v1's on the same prompts;
+- type recall ≥ 95%, and repair rate ≤ v1's;
+- v1 mode is byte-identical to before (Phase 1 golden, v1 suites green).
+
+Flipping the default to `intent` is a separate, later decision, made on
+these numbers plus review edits per scene from live use (D-2).
+
 ## Open decisions (Phase 2)
 
 - **Q-1 — Object cap.** (a) Raise `MAX_OBJECTS` for solver output only (the
@@ -350,3 +544,8 @@ Dress is a follow-on once the solver measures well.
   room size and zones. Seed just `tavern_common_room` now
   (`data/rules/archetypes.yaml`), or defer all archetypes to Phase 5 and
   size from inventory only? Proposed: seed the one.
+- **Q-4 — One few-shot example in the intent prompt.** v1 has none (P-4)
+  because its grammar carried the whole shape. The intent task is
+  semantic (choosing hints, `per` vs `count`), and one short example may
+  buy more hint accuracy than it costs (~150 tokens). Proposed: ship
+  without one, and add it only if I-7's live hint accuracy is under 90%.
