@@ -282,6 +282,8 @@ class WorldBuilder(MainWindow):
             ToolbarSeparator(),
             ToolbarButton(id="ping", label="Ping server", icon="mdi-lan-connect",
                           tooltip="GET /api/health — backend + KoboldCPP reachability"),
+            ToolbarButton(id="diag", label="Diag",
+                          tooltip="Self-check: DOM elements, plan module, scene state, plan render"),
             ToolbarText(id="status", text="backend: unknown"),
             ToolbarSeparator(),
             ToolbarButton(id="generate", label="Generate scene", icon="mdi-auto-fix",
@@ -396,8 +398,40 @@ class WorldBuilder(MainWindow):
             spawn(self._generate(), "generate")
         elif item == "to-builder":
             spawn(self._send_to_builder(), "to-builder")
+        elif item == "diag":
+            self._diag()
 
     # ---- Amendment A helpers (R-A1/R-A2/R-A4) ----------------------------
+
+    def _diag(self, *_) -> None:
+        """WB-026 debugging aid: DOM + plan render self-check. The result
+        line is shown in the status banner, a message popup, and the
+        console — paste it back if the plan view misbehaves."""
+        results = []
+        for el_id in (
+            "wb-plan-box", "wb-plan-canvas", "wb-objects", "wb-editor",
+            "wb-detail", "wb-status",
+        ):
+            el = js.document.getElementById(el_id)
+            results.append(f"{el_id}: {'ok' if el is not None else 'MISSING'}")
+        results.append(f"plan module: {'ok' if self.plan is not None else 'None'}")
+        results.append(f"scene: {'set' if self._scene else 'empty'}")
+        results.append(f"resolved: {len(self._resolved)} entries")
+        if self._scene and self.plan is not None:
+            try:
+                self._render_plan()
+                canvas = js.document.getElementById("wb-plan-canvas")
+                box = js.document.getElementById("wb-plan-box")
+                results.append(
+                    f"render: ok (box display={box.style.display!r}, "
+                    f"canvas {canvas.width}x{canvas.height})"
+                )
+            except Exception as e:  # noqa: BLE001 — report, don't crash
+                results.append(f"render FAILED: {e!r}")
+        msg = "DIAG | " + " | ".join(results)
+        js.console.info(msg)
+        message(msg)
+        self._flash(msg, ok=None)
 
     def _set_gen(self, text: str) -> None:
         self.toolbar.set_text("genstatus", text)
@@ -559,15 +593,17 @@ class WorldBuilder(MainWindow):
         self._resolved = data.get("resolved") or {}  # WB-026 R-1
         self._set_gen("Scene generation complete")
         self._schedule_ready()
-        self._render_scene(data)
-        notes = data.get("catalog_notes") or []
-        if notes:
+        try:
+            self._render_scene(data)
+            notes = data.get("catalog_notes") or []
             self._flash(
-                "Scene generation complete · catalog: "
-                + "; ".join(notes[:3]), ok=True,
+                "Scene generation complete"
+                + (" · catalog: " + "; ".join(notes[:3]) if notes else ""),
+                ok=True,
             )
-        else:
-            self._flash("Scene generation complete", ok=True)
+        except Exception as e:  # noqa: BLE001 — post-processing must be visible
+            js.console.error(f"generate post-processing: {e!r}")
+            self._flash(f"post-generation error: {e!r}", ok=False)
 
     # ---- WB-010 handoff (Step C) ----------------------------------------
 
