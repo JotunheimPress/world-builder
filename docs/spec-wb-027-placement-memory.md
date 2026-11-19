@@ -113,3 +113,240 @@ is missing; nothing is silently absent.
 - **A-3:** all suites green; no behaviour change visible in the UI or the
   built `.tscn` for the tavern prompt.
 
+
+---
+
+# Phase 2 — The Solver (draft)
+
+**Status:** draft for review on #12. This is the solver section only; the
+intent grammar section (stage 1) follows separately. The **intent model**
+in S-1 is the contract between the two, so it is defined here.
+**Scope:** stage 3 of the design note's pipeline. Given an intent and the
+rule records, produce a schema-v1 `SceneDescription` with every coordinate
+filled in. The solver **proposes**; the existing placement passes
+(`_placement_passes`: mount math → R-A2 → R-A1 → caps → overlaps → R-A4)
+stay the **enforcement** layer, unchanged (agreed on #12).
+
+## Principles
+
+- **The solver writes schema v1, nothing new.** Its output goes through
+  `apply_catalog`, the review pipeline (WB-025/026) and the builder exactly
+  as an LLM-written scene does. No downstream code learns that a solver
+  exists. Rule fields never appear in scene JSON (D-3).
+- **The solver aims to make enforcement a no-op.** On a well-formed intent,
+  the enforcement passes should move nothing. Every correction they make
+  to a solver proposal is a **solver defect**: recorded (S-8), never hidden.
+- **Deterministic.** Same intent + same rules → byte-identical scene. No
+  randomness and no seeds. Ties are broken by a fixed order (S-4) so golden
+  tests work the way Phase 1's do.
+- **Pure.** Plain data in, plain data out, no I/O and no LLM calls.
+  `engine/solver/` is a package of small modules (WB-024 standard), and it
+  reuses `godot_builder/placement.py`'s geometry (`xz_overlap`,
+  `inside_shell`, `wall_tangent_place`, `rotated_half_extents`) instead of
+  copying it.
+- **Behind a setting (D-2).** `generation.mode = v1 | intent` (env
+  `WB_GENERATION_MODE`), default `v1` until the S-10 measures are in.
+
+## S-1 — Input: the intent model
+
+`engine/solver/intent.py`, Pydantic. The stage-1 grammar emits exactly this
+shape; the solver also accepts it from tests and fixtures directly.
+
+```yaml
+archetype: tavern_common_room | null     # Phase 5 fills archetypes; Phase 2 reads only a hand-seeded few
+room: {w: 9.0, d: 7.0, h: 2.6} | null    # null → S-3 sizing; any field may be null
+ceiling: low | normal | high | null
+walls:                                   # optional role → hint; see S-3
+  entry: {street: true}
+  far: {}
+items:                                   # ≤ 16 entries; counts expand them
+  - {type: fireplace, count: 1, wall: far,  style: [stone, big]}
+  - {type: bar,       count: 1, wall: side}
+  - {type: stool,     count: 5, along: bar}
+  - {type: round_table, count: 4, zone: floor}
+  - {type: chair,     per: round_table}             # count from count_per
+  - {type: door,      count: 1, wall: entry}
+  - {type: window,    count: 2, wall: entry, flank: door}
+  - {type: barrel,    count: 4, behind: bar}
+  - {type: sconce,    count: 4, wall: any}
+style: [medieval, dark oak, stone]
+```
+
+- `type` is from the rule vocabulary, or a word the S-2 retrieval resolves.
+- Each item has at most one placement hint: `wall` (role: `entry | far |
+  side | any`), `zone` (`floor | center | corner`), `along`, `behind`,
+  `near`, or `per` (target type). `flank` and `count` may sit beside it.
+- No coordinates, ids, names or lights. The solver derives all of those.
+
+## S-2 — Rules in, and the retrieval miss path
+
+For each item type: exact record → alias → (Phase 4, with N-2) meaning
+match. A type that matches nothing gets the R-6 path: generic floor item,
+catalog-default size or the intent's size, a warning in the solve report
+naming the **original word** (the miss list feeds new aliases).
+
+**Seed gaps Phase 2 must close.** The tavern walkthrough needs records that
+don't exist yet, because Phase 1 transcribed the catalog 1:1:
+
+| Gap | Today | Phase 2 |
+|---|---|---|
+| `bar` | alias of `table` | own record: `against` a wall, `behind` gap 0.9 m, `count_per` stool along front |
+| `stool` | alias of `chair` | own record: `spaced` 0.6 m along a parent's front, 0.35 m off its face |
+| `count_per` | on `round_table` targeting itself | moves to the **spawned** type (`chair.count_per: {target: round_table, …}`), as the design note has it |
+| light emission | the LLM writes lights | `emits: {kind, energy, color, offset}` on `sconce`, `torch`, `chandelier`, `fireplace` |
+
+A seed change from Phase 1 data is a reviewed PR, and the Phase 1 golden
+test must stay green after it. The new records change only the solver path.
+
+## S-3 — The room frame
+
+1. **Size.** Intent `room` fields win. Missing fields come from the archetype
+   default. With neither, the footprint is the sum of the inventory's
+   footprints, including keep-out zones and chair rings, × 2.5 (circulation
+   factor, a tunable in the rules' `global`), at 4:3 aspect, rounded to 0.5 m and
+   clamped to 4–20 m. Height: `low` 2.6, `normal` 3.2, `high` 4.5 m (rules
+   `global`).
+2. **Wall roles → compass walls.** Fixed mapping, so it's deterministic and easy
+   to explain in review: `entry` = `wall_south` (the player starts there,
+   facing north); `far` = `wall_north`; `side` = `wall_east`, then
+   `wall_west`; `any` = whichever wall S-4 finds free, in the order east,
+   west, north, south.
+3. **Zones.** The floor rectangle minus wall bands. Each placed item adds
+   keep-out zones from its rules (`clear_zone`, door `apron`, `behind`
+   service gaps), and later items treat those as blocked.
+
+## S-4 — Placement order
+
+The solver places items in this order. Later stages see everything earlier
+stages placed as blockers. Within a stage, items are ordered by intent order,
+then type name.
+
+| # | Stage | Types (by rule, not by name) | Method |
+|---|---|---|---|
+| 1 | Openings | wall `embedded` (door, window) | Door centred on its wall. Then `flank` pairs around their target, then `spaced` slots. Uses `wall_tangent_place` |
+| 2 | Wall-backed anchors | floor items with `against` / wall hint (fireplace, bar, shelf) | Centred on the role wall (± its offset hint). Adds `clear_zone` / `behind` keep-outs |
+| 3 | Behind | `behind: X` (barrels) | Pack inside X's service gap, row along the wall |
+| 4 | Floor anchors | `zone: floor` parents (tables) | Grid in free floor (S-5) |
+| 5 | Children | `count_per` / `near` / `along` (chairs, stools) | Rings or rows around the parent (S-6) |
+| 6 | Wall decor | wall `adjacent` (sconce, painting, mirror, torch) | Slots between openings and anchors, then `spaced` |
+| 7 | Ceiling | `hanging` (chandelier) | `within_zone` centroid: over the tables' centroid. Skipped when `ceiling: low` and height < bottom + `hanging_min_bottom` |
+| 8 | Floor decor | collision `none` floor items (rug, plant) | Under or beside their zone, then corners |
+| 9 | Spawn & lights | — | Spawn inside the door apron, 0.5 m in, facing in. Lights from `emits`, parented to their fixture |
+
+Wall items are emitted as `mount` + `offset_along`, never as raw positions,
+so the builder's mount math stays the only place wall coordinates are made.
+Children get `parent_id` + `association: furniture_set`, so R-A1 and the
+caps pass understand them exactly as they do today.
+
+## S-5 — Floor anchors (the grid)
+
+- Candidate centres on a 0.25 m lattice over the free region. Legal if the
+  footprint, plus its `clearance` and its children's ring, sits inside the
+  shell with the rule's wall gap (`round_table` ≥ 1.0 m). It must also miss
+  every keep-out and stay ≥ the rule spacing from other anchors (1.2 m).
+- Pick by **farthest-point**: the first anchor goes nearest the free region's
+  centroid. Each next one maximises the minimum distance to those already
+  placed. Ties break by smaller z, then smaller x. This spreads tables
+  evenly without a search.
+- When fewer fit than asked, place as many as fit and report it (S-7).
+
+## S-6 — Children
+
+- `count_per` resolves the count from the parent's size (`by_diameter`:
+  nearest key ≤ diameter; `per_metre_of_long_side`). An explicit intent
+  `count` overrides it.
+- **Rings** (round parents): even angular spacing, starting at the angle
+  facing the room centroid. Radius = parent radius + `edge_gap` midpoint +
+  child half-depth. Children face the parent (`faces: target`).
+- **Rows** (`along` / rectangular parents): even spacing along the named
+  face, at the rule's offset.
+- A child slot that hits a blocker is dropped; the solver doesn't shift it.
+  Shifting is the enforcement layer's job, and a dropped slot is honest where
+  a shifted one is a hidden defect. Drops are reported.
+
+## S-7 — Unsatisfiable intents and the object cap
+
+`Room.objects` is capped at **24** (`MAX_OBJECTS`, grammar G-3). The
+walkthrough's tavern expands to 38 objects: 4 tables × 4 chairs alone are
+20. The solver isn't bound by the grammar, but the schema still applies.
+**Open decision Q-1** below. Until it's settled the solver
+trims to the cap by this fixed priority, lowest dropped first:
+
+1. openings (door, windows) — never dropped
+2. wall-backed anchors (fireplace, bar)
+3. floor anchors (tables)
+4. children (chairs, stools) — dropped evenly across parents, not
+   parent-by-parent
+5. behind items (barrels)
+6. wall decor, ceiling, floor decor
+
+Every trim, drop or fit failure becomes a line in the **solve report**:
+`{level: warn|info, item, asked, placed, reason}`. For example: *"round_table:
+asked 4, placed 3: 1.2 m spacing in 9.0 × 7.0 m"*. The UI shows it where
+`catalog_notes` show today.
+
+## S-8 — Solver defects (the proposal/enforcement contract)
+
+After solving, the pipeline runs `_placement_passes` on the solver's scene
+(as the builder will) and diffs it against the proposal:
+
+- Any object whose derived origin moved > 0.01 m, or whose yaw changed,
+  is a **solver defect**: `{object_id, type, pass, delta_m}`. `pass` is the
+  first enforcement pass that moved it (R-A2, R-A1, caps, overlaps). That
+  needs `_placement_passes` to record which pass moved what. The caps and
+  overlap passes already append per-object warnings, but R-A2 and R-A1 only
+  call `logger.warning`. They must also append a tagged warning to the
+  object's list. That changes reporting, not placement: the Phase 1 golden
+  derived transforms must stay byte-identical. The golden's warning strings
+  get regenerated in the same PR, and the reviewer checks that diff.
+- A spawn relocation by R-A4 is a defect too.
+- Phase 2 stores defects with the run (in `_LAST` and the generation
+  metadata). Phase 3's journal persists them.
+- The target is **zero defects** on every S-10 fixture. A defect found live
+  becomes a new fixture.
+
+## S-9 — Pipeline wiring
+
+`generate_scene` in `intent` mode: intent call (stage 1, its own grammar,
+one repair round as today) → S-2 rules → solve → S-8 diff → `SceneResult`
+with `scene`, `solve_report`, `defects`. `service.generate` is unchanged
+past that point (`apply_catalog`, `_LAST`, review). In `v1` mode nothing
+changes. If the intent call fails both attempts, the run fails the same
+way v1 does; it does **not** silently fall back to v1. The setting chooses
+the path, so a measurement is never a silent mix of both.
+
+Names and `meshy_prompt` (the design note's stage 4 "Dress") are not part of
+this section. Phase 2 names objects `<Type> <n>` with `kind: primitive`.
+Dress is a follow-on once the solver measures well.
+
+## S-10 — Tests and measures
+
+- **Solver fixtures** (`tests/fixtures/intents/*.yaml` → golden scenes):
+  the walkthrough tavern; a minimal room (door + 1 table); an over-full
+  room that must trim (S-7); a low-ceiling room (no chandelier); an
+  unknown type (miss path); `flank` and `behind` cases. Each asserts:
+  schema-valid, byte-identical to golden, **zero S-8 defects**, and
+  WB-021 `scene_check` clean (no overlap, nothing floating, no sliver gaps,
+  door apron clear).
+- **Determinism:** each fixture solved twice → identical bytes.
+- **Live comparison** (v1 vs intent, same prompt set, same model):
+  defects per scene (WB-021 + S-8), prompt and reply tokens, latency,
+  review edits per scene. WB-018 isn't built yet. Until it is, a scripted
+  run over the fixture prompts records these in the task notes. **The
+  default flips to `intent` only on these numbers** (D-2).
+
+## Open decisions (Phase 2)
+
+- **Q-1 — Object cap.** (a) Raise `MAX_OBJECTS` for solver output only (the
+  cap exists for the grammar; the builder handles more). (b) Raise it for
+  everyone (v1's grammar keeps its own `{0,23}`). (c) Keep 24 and trim
+  (S-7). Proposed: **(a), to 64**, pending a check that the plan view and
+  builder stay fast at 64.
+- **Q-2 — Wall role mapping.** S-3 fixes `entry = south`. If WB-016 or the
+  world profile (Phase 3) will carry a real street-facing direction, the
+  mapping should read it then. Proposed: fixed now, profile-driven in
+  Phase 3.
+- **Q-3 — Archetypes in Phase 2.** S-3 reads a hand-seeded archetype for
+  room size and zones. Seed just `tavern_common_room` now
+  (`data/rules/archetypes.yaml`), or defer all archetypes to Phase 5 and
+  size from inventory only? Proposed: seed the one.
