@@ -106,6 +106,8 @@ class WorldBuilder(MainWindow):
                           tooltip="GET /api/health — backend + KoboldCPP reachability"),
             ToolbarButton(id="diag", label="Diag",
                           tooltip="Self-check: DOM elements, plan module, scene state, plan render"),
+            ToolbarButton(id="second-opinion", label="2nd opinion", icon="mdi-check-decagram",
+                          tooltip="POST /api/scene/second-opinion — Fortuna typed-decision review of the staging scene (skips silently when Fortuna is down)"),
             ToolbarText(id="status", text="backend: unknown"),
             ToolbarSeparator(),
             ToolbarButton(id="generate", label="Generate scene", icon="mdi-auto-fix",
@@ -236,6 +238,8 @@ class WorldBuilder(MainWindow):
             spawn(self._generate(), "generate")
         elif item == "to-builder":
             spawn(self._send_to_builder(), "to-builder")
+        elif item == "second-opinion":
+            spawn(self._second_opinion(), "second-opinion")
         elif item == "diag":
             self._diag()
 
@@ -503,6 +507,43 @@ class WorldBuilder(MainWindow):
             "within 15 s — check that `python -m godot_builder watch` is "
             "running and data/scenes_failed/ for rejects."
         )
+
+    async def _second_opinion(self):
+        """WB-029 slice 5: Fortuna typed-decision second opinions (R-20).
+
+        Posts the staging scene; Fortuna answers yes/no + score questions
+        about the scene FACTS in under a second on a small model. Graceful
+        absence: a skip message when Fortuna is down, never a failure."""
+        from pyodide.http import pyfetch
+
+        if not self._has_scene:
+            message("No scene to review — generate one first.")
+            return
+        self._flash("asking Fortuna…", ok=None)
+        try:
+            resp = await pyfetch(
+                "/api/scene/second-opinion", method="POST",
+                headers={"Content-Type": "application/json"},
+                body=json.dumps({"scene": self._scene}),
+            )
+            data = await resp.json()
+        except Exception as e:  # noqa: BLE001 — spike degrades, never fails
+            self._flash(f"second opinion failed: {e}", ok=False)
+            return
+        if not data.get("ok"):
+            self._flash(str(data.get("reason") or data.get("error") or "skipped"), ok=None)
+            return
+        lines = []
+        for op in data.get("opinions") or []:
+            verdict = op.get("answer")
+            if verdict is None:
+                lines.append(f"{op['id']}: no answer")
+            elif isinstance(verdict, (int, float)):
+                lines.append(f"{op['id']}: {verdict:.2f}")
+            else:
+                lines.append(f"{op['id']}: {verdict}")
+        self._flash("Fortuna: " + " · ".join(lines) if lines else
+                    "Fortuna: no applicable questions for this scene", ok=True)
 
     def _render_scene(self, result: dict) -> None:
         self._has_scene = True

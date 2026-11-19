@@ -126,7 +126,33 @@ Contract verified against pytincture 1.0.0 (in source + two production apps):
   are unchanged. The fake ticker goes away. `Generate` is disabled while
   KoboldCPP is down exactly as before.
 
+## Slice 5 — Fortuna second-opinion spike (R-18…R-20)
+
+Contract verified from `ai-stack/fortuna/server.py` (2026-11-19 pull):
+`POST /v1/systemone` with `{"state": "<text>", "questions": {"<id>":
+{"type": "noul|choice|score", "instructions": str, "criteria": …}}}` →
+`200 {"model": …, "answers": {"<id>": …}}`; `GET /health` → 200 only when
+the model is loaded. Host: `http://127.0.0.1:8009` (router-published;
+`http://fortuna:8009` on ai-net). Stdlib adapter, one llama-server slot.
+
+- **R-18** `engine/fortuna_review.py`: `FortunaClient` (httpx, engine
+  convention) with `health()` and `ask(state, questions)`; every failure
+  mode (unreachable, 5xx, bad body, timeout) returns `None`/`ok=False` —
+  never raises into the caller.
+- **R-19** The question set is **hand-written, fixed, and subject-gated**:
+  `scene_questions(scene)` includes a question only when its subjects exist
+  (fireplace+door → wall-conflict question; N tables + floor area →
+  crowding question; no windows → dark-room question; always → plausibility
+  `score`). `scene_state(scene)` renders compact prose facts. No runtime
+  schema/grammar generation — mirrors the WB-027 grammar discipline.
+- **R-20** `review_scene(scene)` returns opinions or a skip reason; wired as
+  `POST /api/scene/second-opinion` and a "2nd opinion" toolbar action that
+  flashes the verdicts. Fortuna down ⇒ one flash line "Fortuna unavailable —
+  second opinion skipped"; generation and review are never blocked or
+  delayed beyond the client timeout (8 s ask, 3 s health).
+
 ## Acceptance
+
 
 
 

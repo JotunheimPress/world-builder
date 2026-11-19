@@ -34,6 +34,7 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pytincture import PytinctureConfig, create_app  # noqa: E402
 from engine.catalog import apply_catalog, catalog_api  # noqa: E402
 from engine.llm import DEFAULT_BASE_URL as KOBOLD_URL  # noqa: E402
+from engine import fortuna_review  # noqa: E402
 from engine.scene_pipeline import SceneGenError, generate_scene  # noqa: E402
 from godot_builder.build import _placement_passes  # noqa: E402
 from models.schema import SceneDescription  # noqa: E402
@@ -152,6 +153,18 @@ def build_app():
             "issues": [],
             "resolved": scenestate.resolved_map(applied_model),
         }
+
+    @application.post("/api/scene/second-opinion")
+    def second_opinion(body: dict):
+        """WB-029 slice 5: Fortuna second opinions on the staging scene.
+
+        Graceful by contract: Fortuna down/slow/erroring returns a skip, never
+        a failure — generation and review never wait on this endpoint beyond
+        the client's own timeouts."""
+        scene = (body or {}).get("scene")
+        if not isinstance(scene, dict):
+            return {"ok": False, "error": "missing scene payload"}
+        return fortuna_review.review_scene(scene)
 
     @application.post("/api/scene/to-builder")
     def to_builder(body: dict | None = None):
