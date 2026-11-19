@@ -113,3 +113,56 @@ is missing; nothing is silently absent.
 - **A-3:** all suites green; no behaviour change visible in the UI or the
   built `.tscn` for the tavern prompt.
 
+---
+
+# Phase 1.1 — Enforced Per-Type Invariants (added 2026-11-19)
+
+**Trigger:** the first live run on the v11 prompt (`wb027-rules-11`,
+2026-11-19 19:22) regressed exactly where the removed prose had been the
+*only* enforcement: the model emitted a door `mount.height = 1.2` (v10's
+prose said "height EXACTLY 0" and got 0.0), sconce heights 1.6 (rule
+1.8–2.2), and degenerate fixture scales (sconce pancakes 1.2 × 0.2,
+chandelier disc 1.5 × **0.1**). Lesson recorded: **a rule may only leave
+the prompt when code enforces it** — fill-when-absent was not enough.
+
+## Requirements
+
+### R-8 — Per-type invariants enforced by the catalog pass, driven by records
+Three new optional record fields (spec R-1 extension), enforced in
+`apply_catalog` **even when the model emitted a value** — the same
+invariant-over-emitted-values class as the amendment-4 thickness clamp.
+Every correction emits a `rules:` note for the review pane.
+
+- `floor_reaching: true` (door): a wall-mounted object of this type gets
+  `mount.height = 0.0` **always** — floor-reaching openings sit on the
+  floor whatever the model said.
+- `mount_height_range: [lo, hi]` (window, painting, mirror, sconce,
+  torch): wall-mount `height` clamped into the range.
+- `scale_ranges: {w: [lo, hi], h: [lo, hi], d: [lo, hi]}` (wall/ceiling
+  fixtures only in Phase 1.1: door, window, painting, mirror, sconce,
+  torch, chandelier): emitted scale clamped per axis. Wall mounts clamp
+  post-canonical-reorder axes (w=x, h=y, d=z); floor/ceiling mounts clamp
+  every axis to the union bounds (symmetric fixtures). Floor furniture
+  and multi-part assemblies (fireplace) are deliberately **out of scope**
+  — one range cannot fit a fireplace's hearth vs. its logs; the Phase-2
+  solver owns assemblies.
+
+Rationale for clamping emitted values: the plan editor never edits scale
+or mount height, so this cannot fight a user drag; precedence remains
+user > catalog for everything the editor touches.
+
+### R-9 — Tests
+- door with emitted `mount.height = 1.2` → forced to 0.0 with a note (the
+  live regression, as a test).
+- sconce height 1.6 → 1.8; door scale (2.5, 1.0, 0.1) → (2.5, 1.8, 0.1);
+  sconce (1.2, 0.2, 0.2) → (0.6, 0.2, 0.2) — each with `rules:` notes.
+- in-range values produce **no** notes (the golden tavern scene stays
+  byte-identical — A-1 still holds).
+
+## Acceptance (Phase 1.1)
+
+- **A-4:** golden placement tests pass **unchanged** (all fixture values
+  in the golden scene are in range).
+- **A-5:** live run — the generated door rests on the wall floor and
+  wall fixtures sit at rule heights without manual edits.
+

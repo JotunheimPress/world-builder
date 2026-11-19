@@ -27,17 +27,22 @@ records:
     aliases: [gate, archway, entrance]
     size: {w: 1.2, h: 2.4, d: 0.2}
     mount: {anchor: wall_north, relation: embedded, height: 0.0}
+    floor_reaching: true
+    wall_axis_order: hwd
+    scale_ranges: {w: [0.8, 2.5], h: [1.8, 2.8], d: [0.05, 0.5]}
     collision: box
     apron: true
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
     relations:
       - avoid: {target: fireplace, zone: clear}
   - type: window
     aliases: []
     size: {w: 1.8, h: 1.5, d: 0.15}
     mount: {anchor: wall_north, relation: embedded, height: 1.0}
+    mount_height_range: [0.8, 1.5]
+    scale_ranges: {w: [0.5, 3.0], h: [0.4, 2.0], d: [0.05, 0.5]}
     collision: box
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
     relations:
       - spaced: {on: same_wall, min_gap: 0.5}
       - flank: {target: door, allowed: true}
@@ -45,36 +50,48 @@ records:
     aliases: []
     size: {w: 0.3, h: 0.6, d: 0.1}
     mount: {anchor: wall_north, relation: adjacent, height: 1.9}
+    mount_height_range: [1.8, 2.2]
+    wall_axis_order: hwd
+    scale_ranges: {w: [0.1, 0.6], h: [0.2, 1.0], d: [0.05, 0.5]}
     collision: none
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
     relations:
       - spaced: {on: same_wall, min_gap: 1.5}
   - type: torch
     aliases: []
     size: {w: 0.2, h: 0.5, d: 0.2}
     mount: {anchor: wall_north, relation: adjacent, height: 1.9}
+    mount_height_range: [1.8, 2.2]
+    wall_axis_order: hwd
+    scale_ranges: {w: [0.05, 0.5], h: [0.2, 1.0], d: [0.05, 0.5]}
     collision: none
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
     relations:
       - spaced: {on: same_wall, min_gap: 1.5}
   - type: painting
     aliases: []
     size: {w: 1.0, h: 0.8, d: 0.05}
     mount: {anchor: wall_north, relation: adjacent, height: 1.5}
+    mount_height_range: [1.4, 1.8]
+    scale_ranges: {w: [0.3, 2.5], h: [0.2, 1.6], d: [0.02, 0.2]}
     collision: none
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
   - type: mirror
     aliases: []
     size: {w: 0.9, h: 1.2, d: 0.05}
     mount: {anchor: wall_north, relation: adjacent, height: 1.4}
+    mount_height_range: [1.2, 1.8]
+    wall_axis_order: hwd
+    scale_ranges: {w: [0.3, 1.6], h: [0.4, 2.0], d: [0.02, 0.2]}
     collision: none
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
   - type: chandelier
     aliases: []
     size: {w: 1.0, h: 0.8, d: 1.0}
     mount: {anchor: ceiling, relation: hanging, height: 0.0}
+    scale_ranges: {w: [0.3, 2.5], h: [0.3, 2.0], d: [0.3, 2.5]}
     collision: box
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
     relations:
       - within_zone: {target: busiest_floor_zone}
   - type: fireplace
@@ -83,7 +100,7 @@ records:
     mount: {anchor: floor, relation: "on", height: 0.0}
     collision: box
     clearance: 0.2
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
     relations:
       - clear_zone: {in_front: 1.2, allow: [rug]}
   - type: table
@@ -92,14 +109,14 @@ records:
     mount: {anchor: floor, relation: "on", height: 0.0}
     collision: box
     clearance: 0.1
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
   - type: round_table
     aliases: []
     size: {w: 1.8, h: 0.8, d: 1.8}
     mount: {anchor: floor, relation: "on", height: 0.0}
     collision: cylinder
     clearance: 0.1
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
     relations:
       - count_per: {target: round_table, by_diameter: {1.2: 3, 1.8: 4, 2.4: 6}}
       - avoid: {target: fireplace, zone: clear}
@@ -108,7 +125,7 @@ records:
     size: {w: 0.5, h: 0.9, d: 0.5}
     mount: {anchor: floor, relation: "on", height: 0.0}
     collision: box
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
     relations:
       - near: {target: [table, round_table], edge_gap: [0.3, 0.5], faces: target}
   - type: bench
@@ -116,34 +133,34 @@ records:
     size: {w: 1.6, h: 0.5, d: 0.5}
     mount: {anchor: floor, relation: "on", height: 0.0}
     collision: box
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
   - type: shelf
     aliases: [bookcase, cabinet]
     size: {w: 1.2, h: 2.0, d: 0.4}
     mount: {anchor: floor, relation: "on", height: 0.0}
     collision: box
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
   - type: rug
     aliases: [carpet]
     size: {w: 2.5, h: 0.02, d: 1.8}
     mount: {anchor: floor, relation: "on", height: 0.0}
     collision: none
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
   - type: barrel
     aliases: []
     size: {w: 0.6, h: 0.9, d: 0.6}
     mount: {anchor: floor, relation: "on", height: 0.0}
     collision: cylinder
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
   - type: crate
     aliases: []
     size: {w: 0.6, h: 0.6, d: 0.6}
     mount: {anchor: floor, relation: "on", height: 0.0}
     collision: box
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}
   - type: plant
     aliases: []
     size: {w: 0.5, h: 1.0, d: 0.5}
     mount: {anchor: floor, relation: "on", height: 0.0}
     collision: none
-    provenance: {source: catalog, version: 1}
+    provenance: {source: catalog, version: 2}

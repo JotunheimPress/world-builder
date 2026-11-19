@@ -58,6 +58,11 @@ class CatalogEntry:
     apron: bool = False
     kind: str = "primitive"
     primitive: str = "CubeMesh"
+    # Phase 1.1 enforced invariants (WB-027 spec R-8), from the rule records
+    floor_reaching: bool = False
+    mount_height_range: tuple[float, float] | None = None
+    scale_ranges: dict[str, tuple[float, float]] | None = None
+    wall_axis_order: str = "whd"
 
 
 # The tavern vocabulary (spec R-1), now built from the rule records
@@ -80,6 +85,14 @@ def _entries_from_records() -> tuple[CatalogEntry, ...]:
             apron=rec.apron,
             kind=rec.kind,
             primitive=rec.primitive,
+            floor_reaching=rec.floor_reaching,
+            mount_height_range=rec.mount_height_range,
+            wall_axis_order=rec.wall_axis_order,
+            scale_ranges=(
+                {k: tuple(v) for k, v in rec.scale_ranges.items()}
+                if rec.scale_ranges
+                else None
+            ),
         )
         for rec in rules.records.values()
     )
@@ -117,7 +130,7 @@ def _wall_relation(obj: dict, entry: CatalogEntry) -> str | None:
 
 
 def _canonicalize_scale(obj: dict, entry: CatalogEntry, label: str,
-                        notes: list[str]) -> None:
+                        notes: list[str], relation: str | None) -> None:
     """Wall-mount scale corrections (spec R-2): canonical reorder + clamp.
 
     Reorder: width = max, height = mid, thickness = min (amendment 5's
@@ -131,17 +144,22 @@ def _canonicalize_scale(obj: dict, entry: CatalogEntry, label: str,
     values = [scale.get(k) for k in ("x", "y", "z")]
     if not all(isinstance(v, (int, float)) for v in values):
         return
-    relation = _wall_relation(obj, entry)
     if relation is None:
+        _clamp_scale_ranges(obj, entry, label, notes, relation)
         return  # floor/ceiling mounts own their scale orientation
     ordered = sorted((float(v) for v in values), reverse=True)
-    if values != ordered:  # not already width>=height>=thickness
-        for key, v in zip(("x", "y", "z"), ordered):
-            scale[key] = v
+    # WB-027 Phase 1.1 (spec R-8): per-type canonical axis order — the
+    # amendment-5 width=max convention fits windows but produced 1-m-tall
+    # doors; the record's wall_axis_order (door: "hwd") maps the largest
+    # emitted scale to the right axis. Must end with "d" (thickness min).
+    axis_of = {"w": "x", "h": "y", "d": "z"}
+    target = dict(zip((axis_of[ch] for ch in entry.wall_axis_order), ordered))
+    if {k: scale[k] for k in ("x", "y", "z")} != target:
+        scale.update(target)
         notes.append(
             f"catalog: {label} scale reordered to canonical "
-            f"width/height/thickness ({ordered[0]:.2f}/{ordered[1]:.2f}/"
-            f"{ordered[2]:.2f})"
+            f"{entry.wall_axis_order} "
+            f"({ordered[0]:.2f}/{ordered[1]:.2f}/{ordered[2]:.2f})"
         )
     if relation == "embedded" and ordered[2] > EMBEDDED_THICKNESS_MAX:
         scale["z"] = EMBEDDED_THICKNESS_MAX
@@ -149,6 +167,73 @@ def _canonicalize_scale(obj: dict, entry: CatalogEntry, label: str,
             f"catalog: {label} embedded thickness clamped "
             f"{ordered[2]:.2f} -> {EMBEDDED_THICKNESS_MAX}"
         )
+    _clamp_scale_ranges(obj, entry, label, notes, relation)
+
+
+def _clamp_scale_ranges(obj: dict, entry: CatalogEntry, label: str,
+                        notes: list[str], relation: str | None) -> None:
+    """WB-027 Phase 1.1 (spec R-8): clamp emitted scale into the record's
+    per-axis ranges. Wall mounts clamp the canonical axes (w=x, h=y, d=z,
+    post-reorder); floor/ceiling mounts clamp every axis to the union
+    bounds (symmetric fixtures). Idempotent."""
+    ranges = entry.scale_ranges
+    if not ranges:
+        return
+    scale = obj.get("scale")
+    if not isinstance(scale, dict):
+        return
+    if relation is not None:
+        axes = [("x", ranges.get("w")), ("y", ranges.get("h")), ("z", ranges.get("d"))]
+    else:
+        lo = min(lo for lo, _ in ranges.values())
+        hi = max(hi for _, hi in ranges.values())
+        axes = [(k, (lo, hi)) for k in ("x", "y", "z")]
+    for axis, rng in axes:
+        if rng is None:
+            continue
+        lo, hi = rng
+        v = scale.get(axis)
+        if not isinstance(v, (int, float)) or lo <= v <= hi:
+            continue
+        clamped = min(max(float(v), lo), hi)
+        scale[axis] = clamped
+        notes.append(
+            f"rules: {label} scale.{axis} clamped {v:.2f} -> {clamped:.2f}"
+        )
+
+
+def _enforce_mount_height(obj: dict, entry: CatalogEntry, label: str,
+                          notes: list[str], relation: str | None) -> None:
+    """WB-027 Phase 1.1 (spec R-8): wall-mount height invariants.
+
+    ``floor_reaching`` types (door) sit ON the floor whatever the model
+    emitted; other types clamp into the record's height range. The 2026-
+    11-19 live run showed the removed prose was the only thing holding
+    doors to the floor — this is its code replacement.
+    """
+    if relation is None:
+        return
+    mount = obj.get("mount")
+    if not isinstance(mount, dict):
+        return
+    h = mount.get("height")
+    if not isinstance(h, (int, float)):
+        return
+    if entry.floor_reaching:
+        if h != 0.0:
+            mount["height"] = 0.0
+            notes.append(
+                f"rules: {label} floor-reaching height forced to 0 (was {h})"
+            )
+        return
+    if entry.mount_height_range is None:
+        return
+    lo, hi = entry.mount_height_range
+    if lo <= h <= hi:
+        return
+    clamped = min(max(float(h), lo), hi)
+    mount["height"] = clamped
+    notes.append(f"rules: {label} mount height clamped {h} -> {clamped}")
 
 
 def _apply_to_object(obj: dict, notes: list[str]) -> None:
@@ -182,7 +267,11 @@ def _apply_to_object(obj: dict, notes: list[str]) -> None:
         notes.append(
             f"catalog: {label} clearance filled to {entry.clearance}"
         )
-    _canonicalize_scale(obj, entry, label, notes)
+    # WB-027 Phase 1.1 (spec R-8): enforced per-type invariants — mount
+    # height first (it doesn't depend on scale), then scale ranges.
+    relation = _wall_relation(obj, entry)
+    _enforce_mount_height(obj, entry, label, notes, relation)
+    _canonicalize_scale(obj, entry, label, notes, relation)
 
 
 def apply_catalog(scene: dict) -> tuple[dict, list[str]]:

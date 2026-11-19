@@ -90,6 +90,20 @@ class RuleRecord(BaseModel):
     primitive: str = "CubeMesh"
     relations: list[dict[str, Any]] = Field(default_factory=list)
     provenance: Provenance = Field(default_factory=Provenance)
+    # --- Phase 1.1 enforced invariants (spec R-8) --------------------------
+    # These are enforced against EMITTED values (not just fill-when-absent):
+    # the 2026-11-19 live run showed the removed prose was the only thing
+    # keeping doors on the floor — a rule may only leave the prompt when
+    # code enforces it.
+    floor_reaching: bool = False
+    mount_height_range: tuple[float, float] | None = None
+    scale_ranges: dict[str, tuple[float, float]] | None = None
+    # Wall-mount canonical axis order, largest→smallest scale mapped to
+    # these axes (default "whd": width=max, height=mid, thickness=min —
+    # the amendment-5 convention, right for windows). "hwd" for doors:
+    # height is the largest axis, fixing the 1-m-tall-door class.
+    # Must end with "d" (thickness = smallest) for the embedded clamp.
+    wall_axis_order: str = "whd"
 
 
 class GlobalRules(BaseModel):

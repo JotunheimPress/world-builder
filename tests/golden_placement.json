@@ -124,7 +124,7 @@
   "door_front": {
    "position": [
     0.0,
-    0.6,
+    1.2,
     4.5
    ],
    "warnings": [],
@@ -150,7 +150,7 @@
   "mirror_entry": {
    "position": [
     1.6,
-    1.8499999999999999,
+    2.0,
     4.475
    ],
    "warnings": [],
@@ -228,7 +228,7 @@
   "sconce_n": {
    "position": [
     -3.0,
-    2.05,
+    2.1999999999999997,
     -4.45
    ],
    "warnings": [],
@@ -286,7 +286,7 @@
   "torch_e": {
    "position": [
     5.9,
-    2.0,
+    2.15,
     -1.0
    ],
    "warnings": [],
@@ -324,8 +324,7 @@
   }
  },
  "notes": [
-  "catalog: door 'door_front' scale reordered to canonical width/height/thickness (2.40/1.20/0.15)",
-  "catalog: window 'window_street_2' scale reordered to canonical width/height/thickness (1.80/1.50/0.15)",
+  "catalog: window 'window_street_2' scale reordered to canonical whd (1.80/1.50/0.15)",
   "catalog: fireplace 'fireplace_main' clearance filled to 0.2",
   "catalog: table 'bar_counter' clearance filled to 0.1",
   "catalog: chair 'stool_a' mount filled from default (floor/on, height 0.0)",
@@ -335,10 +334,7 @@
   "catalog: chair 'chair_a2' mount filled from default (floor/on, height 0.0)",
   "catalog: round_table 'round_table_b' clearance filled to 0.1",
   "catalog: chair 'chair_b1' mount filled from default (floor/on, height 0.0)",
-  "catalog: shelf 'shelf_back' scale reordered to canonical width/height/thickness (2.00/1.20/0.40)",
-  "catalog: mirror 'mirror_entry' scale reordered to canonical width/height/thickness (1.20/0.90/0.05)",
-  "catalog: sconce 'sconce_n' scale reordered to canonical width/height/thickness (0.60/0.30/0.10)",
-  "catalog: torch 'torch_e' scale reordered to canonical width/height/thickness (0.50/0.20/0.20)"
+  "catalog: shelf 'shelf_back' scale reordered to canonical whd (2.00/1.20/0.40)"
  ],
  "scene": {
   "description": "A medieval tavern common room with a stone fireplace, bar, and round tables.",
@@ -409,8 +405,8 @@
        "z": 0
       },
       "scale": {
-       "x": 2.4,
-       "y": 1.2,
+       "x": 1.2,
+       "y": 2.4,
        "z": 0.15
       },
       "type": "door"
@@ -1003,8 +999,8 @@
        "z": 0
       },
       "scale": {
-       "x": 1.2,
-       "y": 0.9,
+       "x": 0.9,
+       "y": 1.2,
        "z": 0.05
       },
       "type": "mirror"
@@ -1032,8 +1028,8 @@
        "z": 0
       },
       "scale": {
-       "x": 0.6,
-       "y": 0.3,
+       "x": 0.3,
+       "y": 0.6,
        "z": 0.1
       },
       "type": "sconce"
@@ -1061,8 +1057,8 @@
        "z": 0
       },
       "scale": {
-       "x": 0.5,
-       "y": 0.2,
+       "x": 0.2,
+       "y": 0.5,
        "z": 0.2
       },
       "type": "torch"
@@ -1107,10 +1103,10 @@
   "schema_version": "1"
  },
  "spawn_override": {
-  "facing": true,
+  "facing": false,
   "pos": [
-   -0.17677669529663692,
-   2.823223304703363
+   0.0,
+   3.0
   ]
  }
 }

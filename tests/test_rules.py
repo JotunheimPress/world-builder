@@ -233,12 +233,19 @@ class RetrievalMissTests(unittest.TestCase):
 
 
 class GoldenPlacementTests(unittest.TestCase):
-    """R-7 / A-1: placement output is byte-identical to pre-Phase-1 code.
+    """R-7 / A-1: placement output verified against a captured fixture.
 
-    ``tests/golden_placement.json`` was captured from the pre-refactor
-    tree: a 24-object tavern scene (all 17 types, associations, wall
-    mounts, ceiling hanging) through apply_catalog + _placement_passes,
-    including a relocated spawn and 6 feasibility warnings.
+    ``tests/golden_placement.json``: a 24-object tavern scene (all 17
+    types, associations, wall mounts, ceiling hanging) through
+    apply_catalog + _placement_passes.
+
+    History: the Phase-1 capture (commit e0762a1) was byte-identical to
+    the pre-refactor tree. Regenerated for Phase 1.1 — the intentional
+    deltas are the door's axis orientation (the old width=max reorder
+    produced a 2.4-wide × 1.2-tall door; ``wall_axis_order: hwd`` restores
+    height-first) and, as a consequence, the spawn no longer needs
+    relocation. Fixture values are all in the record ranges, so a second
+    application is a no-op (spec D-3 / A-4).
     """
 
     @classmethod
@@ -269,6 +276,84 @@ class GoldenPlacementTests(unittest.TestCase):
         out, notes = apply_catalog(scene_dict)
         self.assertEqual(notes, [])
         self.assertEqual(out, self.golden["scene"])
+
+
+class Phase11InvariantTests(unittest.TestCase):
+    """R-8/R-9: enforced per-type invariants, driven by the rule records.
+
+    The 2026-11-19 19:22 live run (v11 prompt) emitted a door with
+    mount.height 1.2 and scale (2.5, 1.0, 0.1) — the removed prose had
+    been the only enforcement. These tests pin the code replacement.
+    """
+
+    @staticmethod
+    def _obj(oid, otype, scale, height=None):
+        o = {
+            "id": oid, "name": oid, "type": otype,
+            "position": {"x": 0.0, "y": 0.0, "z": 3.0},
+            "rotation_deg": {"x": 0, "y": 0, "z": 0},
+            "scale": dict(scale),
+            "collision": "box", "kind": "primitive", "primitive": "CubeMesh",
+            "mount": {"anchor": "wall_south", "relation": "embedded",
+                      "offset_along": 0.0,
+                      "height": 0.0 if height is None else height},
+        }
+        return o
+
+    def _run(self, obj):
+        out, notes = apply_catalog({"rooms": [{"objects": [obj]}]})
+        return out["rooms"][0]["objects"][0], notes
+
+    def test_live_door_regression_fixed(self):
+        """The exact emitted values from the 19:22 live run."""
+        obj, notes = self._run(self._obj(
+            "door_main_001", "door",
+            {"x": 2.5, "y": 1.0, "z": 0.1}, height=1.2))
+        self.assertEqual(obj["mount"]["height"], 0.0)
+        self.assertTrue(any("floor-reaching height forced to 0" in n for n in notes))
+        # hwd order: height gets the largest axis -> 2.5 tall, 1.0 wide
+        self.assertEqual(obj["scale"]["y"], 2.5)
+        self.assertEqual(obj["scale"]["x"], 1.0)
+        self.assertEqual(obj["scale"]["z"], 0.1)
+
+    def test_sconce_height_and_pancake_clamped(self):
+        obj, notes = self._run(self._obj(
+            "sconce_1", "sconce", {"x": 1.2, "y": 0.2, "z": 0.2}, height=1.6))
+        self.assertEqual(obj["mount"]["height"], 1.8)
+        # hwd order: the 1.2 pancake axis becomes the HEIGHT and clamps
+        # into the record's h range — the sconce is tall, not wide
+        self.assertEqual(obj["scale"]["y"], 1.0)
+        self.assertEqual(obj["scale"]["x"], 0.2)
+        self.assertTrue(any("mount height clamped 1.6 -> 1.8" in n for n in notes))
+        self.assertTrue(any("scale.y clamped 1.20 -> 1.00" in n for n in notes))
+
+    def test_window_thickness_vs_embedded_clamp(self):
+        """The rules' depth ceiling must not fight the embedded clamp."""
+        obj, notes = self._run(self._obj(
+            "big_window", "window", {"x": 1.8, "y": 1.5, "z": 0.8}, height=1.2))
+        self.assertEqual(obj["scale"]["z"], EMBEDDED_THICKNESS_MAX)
+        self.assertTrue(any("thickness clamped" in n for n in notes))
+
+    def test_in_range_values_untouched(self):
+        out, notes = apply_catalog(
+            {"rooms": [{"objects": [
+                self._obj("ok_door", "door",
+                          {"x": 1.2, "y": 2.4, "z": 0.15}, height=0.0),
+                self._obj("ok_sconce", "sconce",
+                          {"x": 0.3, "y": 0.6, "z": 0.1}, height=1.9),
+            ]}]})
+        self.assertEqual(notes, [])
+        door = out["rooms"][0]["objects"][0]
+        self.assertEqual(door["scale"], {"x": 1.2, "y": 2.4, "z": 0.15})
+        self.assertEqual(door["mount"]["height"], 0.0)
+
+    def test_clamps_are_idempotent(self):
+        obj, _ = self._run(self._obj(
+            "door_main_001", "door",
+            {"x": 2.5, "y": 1.0, "z": 0.1}, height=1.2))
+        again, notes = self._run(obj)
+        self.assertEqual(notes, [])
+        self.assertEqual(again, obj)
 
 
 if __name__ == "__main__":
