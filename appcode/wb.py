@@ -104,8 +104,6 @@ class WorldBuilder(MainWindow):
                           variant="primary", tooltip="POST /api/generate — prompt -> scene JSON"),
             ToolbarButton(id="to-builder", label="Send to builder", icon="mdi-export",
                           tooltip="POST /api/scene/to-builder — drop scene JSON into data/scenes_inbox for the Godot builder"),
-            ToolbarButton(id="advanced", label="Advanced: OFF",
-                          tooltip="Toggle raw-JSON editing of the selected object in the detail pane (edits still validate through the review endpoint)"),
             ToolbarText(id="genstatus", text=""),
         ]))
         self.toolbar.on_click(self._on_toolbar)
@@ -138,6 +136,13 @@ class WorldBuilder(MainWindow):
             "<div id='wb-objects' style='min-height:180px'></div>"
             "<div id='wb-editor' style='border-top:1px solid "
             "rgba(127,127,127,0.3);padding-top:8px'></div>"
+            "<div id='wb-detail-header' style='font-size:12px;display:flex;"
+            "align-items:center;gap:6px'>"
+            "<label style='display:flex;align-items:center;gap:4px;cursor:pointer'>"
+            "<input id='wb-advanced' type='checkbox'> Advanced JSON editing"
+            "</label>"
+            "<span style='opacity:0.6'>— edits validate through the review "
+            "endpoint before anything reaches the build</span></div>"
             "<pre id='wb-detail' style='font-size:12px;background:rgba(127,127,127,0.12);"
             "padding:8px;border-radius:6px;white-space:pre-wrap'></pre>"
             "<div id='wb-json-editor' style='display:none'></div></div>",
@@ -157,8 +162,21 @@ class WorldBuilder(MainWindow):
         )
         self.table.on_select(self._on_select_object)
 
+        # Amendment A R-A5: the Advanced toggle lives in the detail-pane
+        # header (user review: it's an editing tool, not a generation tool)
+        advanced_cb = js.document.getElementById("wb-advanced")
+        if advanced_cb is not None:
+            self._proxies.append(create_proxy(self._on_advanced_toggle))
+            advanced_cb.addEventListener("change", self._proxies[-1])
+
         # A-3: continuous health poll — first check immediately, then 5 s.
         spawn(self._health_loop(), "health")
+
+    def _on_advanced_toggle(self, *_) -> None:
+        self._advanced = bool(
+            js.document.getElementById("wb-advanced").checked
+        )
+        self._render_json_pane()
 
     def _on_toolbar(self, p) -> None:
         item = (p or {}).get("id")
@@ -168,13 +186,6 @@ class WorldBuilder(MainWindow):
             spawn(self._generate(), "generate")
         elif item == "to-builder":
             spawn(self._send_to_builder(), "to-builder")
-        elif item == "advanced":
-            # Amendment A R-A5: gate raw-JSON editing behind the toggle
-            self._advanced = not self._advanced
-            self.toolbar.set_text(
-                "advanced", "Advanced: ON" if self._advanced else "Advanced: OFF"
-            )
-            self._render_json_pane()
 
     # ---- Amendment A helpers (R-A1/R-A2/R-A4) ----------------------------
 
@@ -334,10 +345,10 @@ class WorldBuilder(MainWindow):
             return
 
         self._stop_ticker()
-        # R-A1: completion wording; R-A2: staged row reveal with amber/green
+        self._busy = False  # R-A3: unlock selection once the scene lands
         self._set_gen("Scene generation complete")
         self._schedule_ready()
-        self._render_scene(data, staged=True)
+        self._render_scene(data)
         notes = data.get("catalog_notes") or []
         if notes:
             self._flash(
@@ -409,9 +420,7 @@ class WorldBuilder(MainWindow):
             "running and data/scenes_failed/ for rejects."
         )
 
-    def _render_scene(self, result: dict, staged: bool = False) -> None:
-        """Render scene state. ``staged=True`` (generation path) reveals
-        rows one at a time with amber→green styling (Amendment A R-A2)."""
+    def _render_scene(self, result: dict) -> None:
         self._has_scene = True
         scene = result["scene"]
         self._scene = scene  # WB-025: staging state — edits mutate this
@@ -439,10 +448,7 @@ class WorldBuilder(MainWindow):
             + "<br>".join(b for b in bits if b) + "</div>")
 
         rows = self._build_rows(objects)
-        if staged:
-            self._reveal_rows(rows)
-        else:
-            self.table.set_rows(rows)
+        self.table.set_rows(rows)
 
         lines = []
         sp_all = scene.get("player_spawn") or {}
@@ -481,40 +487,6 @@ class WorldBuilder(MainWindow):
                 "collision": o.get("collision", ""),
             })
         return rows
-
-    def _reveal_rows(self, rows: list[dict]) -> None:
-        """Amendment A R-A2: staged reveal — rows appear one at a time
-        (~100 ms), amber while loading, green flash fading to the default
-        styling. Presentational: the LLM emits the scene as one JSON blob,
-        so per-object progress is not observable (streaming note on
-        WB-018). Selection stays locked (R-A3) until the last row lands."""
-        container = js.document.getElementById("wb-objects")
-        if container is not None:
-            container.style.transition = "background-color 2s"
-            container.style.backgroundColor = "rgba(230,170,0,0.25)"  # amber
-        if not rows:
-            self._busy = False
-            self._render_editor()
-            return
-        state = {"i": 0}
-
-        def _tick() -> None:
-            state["i"] += 1
-            self.table.set_rows(rows[: state["i"]])
-            if state["i"] >= len(rows):
-                js.clearInterval(pid)
-                if container is not None:
-                    container.style.backgroundColor = "rgba(60,180,90,0.3)"
-
-                    def _fade() -> None:
-                        container.style.backgroundColor = ""
-
-                    js.setTimeout(create_proxy(_fade), 1200)
-                self._busy = False  # R-A3: unlock
-                self._render_editor()
-
-        pid = js.setInterval(create_proxy(_tick), 100)
-        self._proxies.append(pid)
 
     def _on_select_object(self, row) -> None:
         if self._busy:

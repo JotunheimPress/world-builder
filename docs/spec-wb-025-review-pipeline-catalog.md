@@ -139,17 +139,17 @@ Toolbar `genstatus` carries the generation lifecycle:
 - scene landed: `Scene generation complete`
 - 30 s after completion (or failure): back to `Ready (local LLM, 30-60s)`
 
-### R-A2 — Progressive table reveal (presentational)
-On scene arrival the object table populates row-by-row (~100 ms stagger).
-The container background is amber during the reveal, flashes green on
-completion, and fades (~2 s CSS transition) back to the default styling.
-**Design note:** the LLM emits the scene as one JSON blob — this is a staged
-reveal, not observable per-object progress. True streaming is noted on
-WB-018 (`docs/task_status_world-builder.md`) and stays out of scope.
+### R-A2 — Table population (revised after live review, 2026-11-18)
+Rows populate immediately when the scene lands. The originally specified
+staged reveal (~100 ms row stagger, amber→green container styling) was
+**removed at user review** — without streaming it carried no information.
+The generation-progress streaming option remains noted on WB-018
+(`docs/task_status_world-builder.md`) as the only path to real per-object
+progress.
 
 ### R-A3 — Selection lock
-Object-row selection is ignored while a generation or reveal is in flight
-(`_busy` guard); the amber reveal visual communicates the lock.
+Object-row selection is ignored while a generation request is in flight
+(`_busy` guard, released when the scene lands).
 
 ### R-A4 — Action feedback banner
 A banner strip between the health banner and the summary mirrors all action
@@ -158,8 +158,10 @@ catalog notes) or `WILL NOT BUILD` (with validation errors) from the review
 round trip; send/built verdicts from the to-builder flow appear there too.
 
 ### R-A5 — Advanced Toolset (raw JSON editing, gated)
-Toolbar toggle `Advanced: OFF/ON` (default OFF). When ON and an object is
-selected, the read-only detail pane **becomes** the edit pane (same screen
+The toggle lives in the **detail-pane header** ("Advanced JSON editing"
+checkbox — user review: it's an editing tool, not a generation tool, so it
+doesn't belong in the toolbar row). When checked and an object is selected,
+the read-only detail pane **becomes** the edit pane (same screen
 footprint — no extra panel): an editable JSON textarea with **Apply JSON /
 Revert**. Apply parses client-side (malformed JSON → red banner, never
 adopted), then routes through `POST /api/scene/review` —
