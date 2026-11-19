@@ -40,6 +40,25 @@ def fortuna_url() -> str:
 
     return os.environ.get("FORTUNA_URL", DEFAULT_FORTUNA_URL)
 
+DEFAULT_ACTION_THRESHOLD = 0.75
+_P_LIKE = ("p", "p_true", "p_answer", "confidence", "probability")
+
+
+def action_threshold() -> float:
+    """R-5.2: FORTUNA_ACTION_THRESHOLD (default 0.75); invalid -> default + warning."""
+    import os
+
+    raw = os.environ.get("FORTUNA_ACTION_THRESHOLD", "")
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_ACTION_THRESHOLD
+    if not 0.0 <= v <= 1.0:
+        log.warning("FORTUNA_ACTION_THRESHOLD %r out of [0,1] — using default %s",
+                    raw, DEFAULT_ACTION_THRESHOLD)
+        return DEFAULT_ACTION_THRESHOLD
+    return v
+
 
 class FortunaClient:
     """Typed-decision client for ai-stack's Fortuna (/v1/systemone shape).
@@ -208,13 +227,36 @@ def review_scene(scene: dict, client=None) -> dict:
     if answers is None:
         return {"ok": False, "available": False,
                 "reason": "Fortuna did not answer - second opinion skipped"}
+    threshold = action_threshold()
     opinions = []
     for qid, q in questions.items():
         a = answers.get(qid) or {}
+        detail = {k: v for k, v in a.items() if k != "answer"}
+        p = _probability(detail)
         opinions.append({
             "id": qid,
             "question": (q.get("instructions") or "").split(". ")[0],
             "answer": a.get("answer"),
-            "detail": {k: v for k, v in a.items() if k != "answer"},
+            "p": p,
+            "actionable": bool(
+                p is not None and p >= threshold and a.get("answer") is not None
+            ),
+            "detail": detail,
         })
     return {"ok": True, "available": True, "opinions": opinions}
+
+
+def _probability(detail: dict) -> Optional[float]:
+    """Best-effort probability from the answer payload (R-2.3: defensive —
+    the engine's decide() shape is the engine's business, WB reads what is
+    recognizably a probability and otherwise reports None)."""
+    for key in _P_LIKE:
+        v = detail.get(key)
+        if isinstance(v, (int, float)) and 0.0 <= v <= 1.0:
+            return float(v)
+    probs = detail.get("probs") or detail.get("probabilities")
+    if isinstance(probs, dict):
+        values = [v for v in probs.values() if isinstance(v, (int, float))]
+        if values:
+            return float(max(values))
+    return None

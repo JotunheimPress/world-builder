@@ -112,6 +112,56 @@ class ReviewSceneTest(unittest.TestCase):
         self.assertNotIn("answer", by_id["plausibility"]["detail"])
 
 
+class ThresholdTest(unittest.TestCase):
+    """R-2.2/R-2.3/R-5.2: actionable flag at the threshold; defensive p."""
+
+    def _opinions(self, detail, env=""):
+        client = _StubClient(healthy=True, answers={
+            "fireplace_door_same_wall": {"answer": "true", **detail},
+        })
+        import os
+        old = os.environ.get("FORTUNA_ACTION_THRESHOLD")
+        os.environ["FORTUNA_ACTION_THRESHOLD"] = env
+        try:
+            return review_scene(_scene(), client=client)
+        finally:
+            if old is None:
+                os.environ.pop("FORTUNA_ACTION_THRESHOLD", None)
+            else:
+                os.environ["FORTUNA_ACTION_THRESHOLD"] = old
+
+    def test_above_threshold_is_actionable(self):
+        ops = {o["id"]: o for o in
+               self._opinions({"p_true": 0.9}, env="0.75")["opinions"]}
+        self.assertTrue(ops["fireplace_door_same_wall"]["actionable"])
+        self.assertEqual(ops["fireplace_door_same_wall"]["p"], 0.9)
+
+    def test_below_threshold_is_informational(self):
+        ops = {o["id"]: o for o in
+               self._opinions({"p_true": 0.5}, env="0.75")["opinions"]}
+        self.assertFalse(ops["fireplace_door_same_wall"]["actionable"])
+        self.assertEqual(ops["fireplace_door_same_wall"]["p"], 0.5)
+
+    def test_missing_probability_never_actionable(self):
+        ops = {o["id"]: o for o in
+               self._opinions({}, env="0.75")["opinions"]}
+        self.assertFalse(ops["fireplace_door_same_wall"]["actionable"])
+        self.assertIsNone(ops["fireplace_door_same_wall"]["p"])
+
+    def test_invalid_env_falls_back_to_default(self):
+        from engine.fortuna_review import action_threshold
+        import os
+        old = os.environ.get("FORTUNA_ACTION_THRESHOLD")
+        os.environ["FORTUNA_ACTION_THRESHOLD"] = "banana"
+        try:
+            self.assertEqual(action_threshold(), 0.75)
+        finally:
+            if old is None:
+                os.environ.pop("FORTUNA_ACTION_THRESHOLD", None)
+            else:
+                os.environ["FORTUNA_ACTION_THRESHOLD"] = old
+
+
 class TransportTest(unittest.TestCase):
     def test_unreachable_fortuna_returns_none_and_false(self):
         client = FortunaClient(base_url="http://127.0.0.1:1", ask_timeout=0.5,

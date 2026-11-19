@@ -85,7 +85,6 @@ class WB009ServiceTest(unittest.TestCase):
         scenestate.LAST = None
 
     # --- /api/generate (mocked pipeline) ---------------------------------
-
     def test_generate_happy_path_and_a4_invariant(self):
         fake = _fake_result(self.scene)
         with patch.object(service, "generate_scene", return_value=fake):
@@ -136,6 +135,50 @@ class WB009ServiceTest(unittest.TestCase):
                 patch.object(sp, "get_grammar", return_value="<grammar>"):
             result = sp.generate_scene("a tavern", on_progress=boom)
         self.assertEqual(result.scene.name, self.scene.name)
+
+    # --- R-1.1: second opinions run concurrently with generation ---------
+    def test_second_opinion_not_blocked_by_in_flight_generation(self):
+        """WB-030 R-1.1: a second-opinion call completes while a generation
+        is in flight — the two paths share no lock/executor/event-loop time."""
+        import threading
+        import time as _time
+
+        release = threading.Event()
+
+        def slow_generate(*_a, **_k):
+            release.wait(timeout=15)
+            return _fake_result(self.scene)
+
+        def fast_opinion(_scene):
+            return {"ok": True, "available": True, "opinions": [
+                {"id": "plausibility", "question": "q", "answer": "plausible",
+                 "p": 0.9, "actionable": True, "detail": {}},
+            ]}
+
+        started = threading.Event()
+        result_box: dict = {}
+
+        def generate_thread():
+            with patch.object(service, "generate_scene", side_effect=slow_generate):
+                started.set()
+                result_box["generate"] = self.client.post(
+                    "/api/generate", json={"prompt": "slow room"}
+                ).json()
+
+        with patch.object(service.fortuna_review, "review_scene",
+                          side_effect=fast_opinion):
+            worker = threading.Thread(target=generate_thread, daemon=True)
+            worker.start()
+            self.assertTrue(started.wait(timeout=5))
+            t0 = _time.monotonic()
+            resp = self.client.post("/api/scene/second-opinion", json={"scene": {}})
+            elapsed = _time.monotonic() - t0
+            self.assertEqual(resp.json()["ok"], True)
+            self.assertLess(elapsed, 3.0,
+                            f"second opinion waited on generation ({elapsed:.1f}s)")
+            release.set()
+            worker.join(timeout=15)
+            self.assertEqual(result_box["generate"]["ok"], True)
 
     def test_generate_empty_prompt_rejected(self):
         resp = self.client.post("/api/generate", json={"prompt": "   "})

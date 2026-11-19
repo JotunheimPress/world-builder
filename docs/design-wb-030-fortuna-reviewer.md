@@ -50,14 +50,19 @@ separate engines and **must run simultaneously**:
   exceeds the card, the mitigation is a smaller KoboldCPP quant — not
   serializing the apps.
 
-## 4. Decisions (recommended positions — settle on review)
+## 4. Decisions — SETTLED on review, 2026-11-19 (Bill)
+
+D1 advisory-first confirmed (hearth-wall rule becomes the first enforced
+constraint once verdict trust is established); D2 threshold confirmed at
+0.75, adjust later; D3 initial set = the spike's four, grow spec'd;
+D4 confirmed as specced.
 
 | # | Question | Recommendation | Rationale |
 |---|---|---|---|
-| D1 | Advisory vs enforced | **Advisory** for the first slice; promotion into solver constraints ("door must not share the hearth wall") is a later slice gated on verdict-trust measurement | JevK5's accuracy numbers are self-reported (per `fortuna/CLAUDE.md`); auto-enforcing on an uncalibrated model is premature |
-| D2 | Confidence thresholds | Always report; mark a verdict **actionable** only at p ≥ 0.75 (env `FORTUNA_ACTION_THRESHOLD`); below that it renders informational | Avoids whack-a-mole from low-confidence answers while keeping the raw data visible |
-| D3 | Question set growth | Initial set = the spike's four (proven). Each new question is a spec'd, hand-written, unit-tested change. Candidates: sconce spacing, chandelier centering, chair-facing-hearth, window count vs room size | Mirrors the WB-027 grammar discipline — no runtime question generation |
-| D4 | Pipeline position | (a) on-demand button (shipped), (b) **auto post-generate** — non-blocking, after the catalog payload, verdicts appended to the notes area without delaying the scene reveal, (c) **not** on every review edit | Review edits fire per drag; a 0.4–1 s call per drag is chatter, and verdicts don't change until the layout settles |
+| D1 | Advisory vs enforced | **Advisory** for the first slice — CONFIRMED; hearth-wall rule first to enforce once trust is established; promotion into solver constraints ("door must not share the hearth wall") is a later slice gated on verdict-trust measurement | JevK5's accuracy numbers are self-reported (per `fortuna/CLAUDE.md`); auto-enforcing on an uncalibrated model is premature |
+| D2 | Confidence thresholds | Always report; mark a verdict **actionable** only at p ≥ 0.75 (env `FORTUNA_ACTION_THRESHOLD`); below that it renders informational | Avoids whack-a-mole from low-confidence answers while keeping the raw data visible | **CONFIRMED**
+| D3 | Question set growth | **CONFIRMED.** Initial set = the spike's four (proven). Each new question is a spec'd, hand-written, unit-tested change. Candidates: sconce spacing, chandelier centering, chair-facing-hearth, window count vs room size | Mirrors the WB-027 grammar discipline — no runtime question generation |
+| D4 | Pipeline position | **CONFIRMED.** (a) on-demand button (shipped), (b) **auto post-generate** — non-blocking, after the catalog payload, verdicts appended to the notes area without delaying the scene reveal, (c) **not** on every review edit | Review edits fire per drag; a 0.4–1 s call per drag is chatter, and verdicts don't change until the layout settles |
 
 ## 5. What carries forward from the spike
 

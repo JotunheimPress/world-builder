@@ -84,6 +84,9 @@ class WorldBuilder(MainWindow):
         self._advanced = False  # Advanced Toolset toggle (raw JSON editing)
         self._json_backup: str | None = None  # pre-edit textarea content
         self._ready_timer = None
+        # WB-030 R-4.2: auto second-opinion state (toggle persists in
+        # localStorage; identical prompt skips the repeat opinion)
+        self._last_auto_prompt: str | None = None
         # WB-026 plan view state: resolved transforms (spec R-1), drag state
         self._resolved: dict = {}
         self._drag: dict | None = None
@@ -141,6 +144,8 @@ class WorldBuilder(MainWindow):
             "The layout solver is deterministic, so for a genuinely different room change the "
             "<i>prompt</i>, not just the seed.</span>"
             "<span style='flex:1'></span>"
+            "<label title='Ask Fortuna (small decision model) for second opinions automatically after each generation. Skips silently when Fortuna is down.'>"
+            "<input id='wb-auto-2nd' type='checkbox' checked> auto 2nd opinion</label>"
             "<div id='wb-theme-slot'></div></div>"
             "<div id='wb-banner'></div>"
             "<div id='wb-status'></div>"
@@ -194,6 +199,17 @@ class WorldBuilder(MainWindow):
             self._proxies.append(create_proxy(self._on_advanced_toggle))
             advanced_cb.addEventListener("change", self._proxies[-1])
 
+        # WB-030 R-4.2: auto second-opinion toggle — persisted in localStorage.
+        auto_cb = get_el("wb-auto-2nd")
+        if auto_cb is not None:
+            try:
+                stored = js.window.localStorage.getItem("wb.auto_second_opinion")
+                auto_cb.checked = stored != "0"
+            except Exception:  # noqa: BLE001 — storage blocked: default on
+                pass
+            self._proxies.append(create_proxy(self._on_auto_toggle))
+            auto_cb.addEventListener("change", self._proxies[-1])
+
         # WB-029 R-12: mount the theme picker; swatches apply + remember.
         slot = get_el("wb-theme-slot")
         if slot is not None:
@@ -223,6 +239,16 @@ class WorldBuilder(MainWindow):
 
         # A-3: continuous health poll — first check immediately, then 5 s.
         spawn(self._health_loop(), "health")
+
+    def _on_auto_toggle(self, *_) -> None:
+        cb = get_el("wb-auto-2nd")
+        if cb is None:
+            return
+        try:
+            js.window.localStorage.setItem(
+                "wb.auto_second_opinion", "1" if cb.checked else "0")
+        except Exception:  # noqa: BLE001 — storage blocked: session-only
+            pass
 
     def _on_advanced_toggle(self, *_) -> None:
         self._advanced = bool(
@@ -427,6 +453,12 @@ class WorldBuilder(MainWindow):
         self._resolved = data.get("resolved") or {}  # WB-026 R-1
         self._set_gen("Scene generation complete")
         self._schedule_ready()
+        # WB-030 R-4.2: non-blocking auto second opinion — never delays the
+        # reveal; identical prompt skips (same scene, no new opinion needed).
+        auto_cb = get_el("wb-auto-2nd")
+        if auto_cb is not None and auto_cb.checked and prompt != self._last_auto_prompt:
+            self._last_auto_prompt = prompt
+            spawn(self._second_opinion(auto=True), "auto-2nd-opinion")
         try:
             self._render_scene(data)
             notes = data.get("catalog_notes") or []
@@ -508,7 +540,7 @@ class WorldBuilder(MainWindow):
             "running and data/scenes_failed/ for rejects."
         )
 
-    async def _second_opinion(self):
+    async def _second_opinion(self, auto: bool = False):
         """WB-029 slice 5: Fortuna typed-decision second opinions (R-20).
 
         Posts the staging scene; Fortuna answers yes/no + score questions
@@ -517,9 +549,11 @@ class WorldBuilder(MainWindow):
         from pyodide.http import pyfetch
 
         if not self._has_scene:
-            message("No scene to review — generate one first.")
+            if not auto:
+                message("No scene to review — generate one first.")
             return
-        self._flash("asking Fortuna…", ok=None)
+        if not auto:
+            self._flash("asking Fortuna…", ok=None)
         try:
             resp = await pyfetch(
                 "/api/scene/second-opinion", method="POST",
@@ -531,7 +565,9 @@ class WorldBuilder(MainWindow):
             self._flash(f"second opinion failed: {e}", ok=False)
             return
         if not data.get("ok"):
-            self._flash(str(data.get("reason") or data.get("error") or "skipped"), ok=None)
+            if not auto:
+                self._flash(str(data.get("reason") or data.get("error") or "skipped"),
+                            ok=None)
             return
         lines = []
         for op in data.get("opinions") or []:
@@ -541,7 +577,8 @@ class WorldBuilder(MainWindow):
             elif isinstance(verdict, (int, float)):
                 lines.append(f"{op['id']}: {verdict:.2f}")
             else:
-                lines.append(f"{op['id']}: {verdict}")
+                mark = " !" if op.get("actionable") else ""
+                lines.append(f"{op['id']}: {verdict}{mark}")
         self._flash("Fortuna: " + " · ".join(lines) if lines else
                     "Fortuna: no applicable questions for this scene", ok=True)
 
