@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # ============================================================
-# Rhapsode — Podman run script (no compose required)
+# World Builder — Podman run script (no compose required)
+# Registered in ai-stack via ./frontend.json (port 7866).
 # ============================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IMAGE="localhost/ai-story-maker:latest"
-CONTAINER="ai-story-maker"
+IMAGE="localhost/world-builder:latest"
+CONTAINER="world-builder"
 NETWORK="ai-net"
-PORT="7860"
+PORT="7866"   # host port; the container listens on 7860 internally
 
 # ---- Parse flags -------------------------------------------
 REBUILD=0
@@ -19,7 +20,7 @@ while [[ $# -gt 0 ]]; do
     --help|-h)
       echo "Usage: $0 [--rebuild] [--port PORT]"
       echo "  --rebuild   Force a fresh image build"
-      echo "  --port PORT Host port to expose (default: 7860)"
+      echo "  --port PORT Host port to expose (default: 7866)"
       exit 0 ;;
     *) echo "Unknown flag: $1"; exit 1 ;;
   esac
@@ -37,9 +38,8 @@ if podman container exists "$CONTAINER"; then
   podman rm -f "$CONTAINER"
 fi
 
-# ---- Ensure host data dirs exist ---------------------------
-mkdir -p "$SCRIPT_DIR/data/sessions" "$SCRIPT_DIR/data/scenarios" "$SCRIPT_DIR/data/characters" \
-         "$SCRIPT_DIR/data/rhapsode"
+# ---- Ensure host data dir exists ---------------------------
+mkdir -p "$SCRIPT_DIR/data"
 
 # ---- Determine network & KoboldCPP URL ---------------------
 if podman network exists "$NETWORK"; then
@@ -61,14 +61,11 @@ podman run -d \
   $NET_ARG \
   -p "${PORT}:7860" \
   -e "KOBOLD_URL=${KOBOLD_URL}" \
-  -v "$SCRIPT_DIR/data/sessions:/app/data/sessions:z" \
-  -v "$SCRIPT_DIR/data/scenarios:/app/data/scenarios:z" \
-  -v "$SCRIPT_DIR/data/characters:/app/data/characters:z" \
-  -v "$SCRIPT_DIR/data/rhapsode:/app/data/rhapsode:z" \
+  -v "$SCRIPT_DIR/data:/app/data:z" \
   "$IMAGE"
 
 echo ""
-echo "✓  Rhapsode is running."
+echo "✓  World Builder is running."
 echo "   Open: http://localhost:${PORT}"
 echo "   Logs: podman logs -f $CONTAINER"
 echo "   Stop: podman stop $CONTAINER"

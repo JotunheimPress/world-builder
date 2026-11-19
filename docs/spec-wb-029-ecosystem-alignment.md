@@ -1,0 +1,89 @@
+# Spec — WB-029: Ecosystem Alignment (frontend.json, container stack, legacy cleanup)
+
+Source: [#16](https://github.com/JotunheimPress/world-builder/issues/16), from the
+2026-11-19 submodule sync review. Design note: the issue body + this spec. Brian's
+side reviews on the issue; slices 3–5 (wb.py split, `@bff_stream`, Fortuna spike)
+get their own specs before code.
+
+## Background
+
+ai-stack no longer registers frontends in the `stack` registry: any sibling repo
+with a `frontend.json` at its root is discovered by `stack frontends` and the AI
+Ecosystem dashboard. World Builder ships none, and its container tooling
+(`Containerfile`, `compose.yaml`, `run-podman.sh`, `main.py`, `run.py`) is a
+stale fork of Rhapsode (ai-story-maker): wrong image/container names, wrong
+volume mounts, a `main.py` that imports modules this repo does not have
+(`services/kobold`, `rhapsode.api`), and a `CMD` that runs it. The container
+path cannot have worked since the fork; WB is only ever run as
+`python service.py` on the host.
+
+## Slice 1 — frontend.json + port (R-1…R-3)
+
+- **R-1** A `frontend.json` exists at the repo root with the shape
+  `{repo, brand, description, port, health, container, start, icon}`,
+  mirroring iguana_studio's. Port is **7866** (7865 is npc_maker's; 7860 is
+  Rhapsode's).
+- **R-2** `stack frontends` (and the dashboard's Frontends workspace) lists
+  World Builder when the repo sits in the ecosystem root. Health URL
+  `http://localhost:7866/api/health` returns ok when the service runs.
+- **R-3** The host-side default port is 7866 everywhere user-facing:
+  `run-podman.sh` (default + usage + publish), `compose.yaml`. The container
+  keeps listening on 7860 internally (publish `7866:7860`); nothing in-engine
+  changes (dev mode stays `WB_HOST`/`WB_PORT`, default 127.0.0.1:5015).
+
+## Slice 2 — container stack fix + legacy deletion (R-4…R-9)
+
+- **R-4** `Containerfile` builds World Builder: labels say World Builder; it
+  copies `service.py`, `run.py`, `appcode/` (incl. the wapyt browser wheel),
+  `engine/`, `models/`, `godot_builder/`, `requirements.txt`; creates
+  `/app/data`; `ENV KOBOLD_URL=http://koboldcpp:5001`; `EXPOSE 7860`;
+  `HEALTHCHECK` hits `/api/health`; `CMD` runs
+  `uvicorn service:app --host 0.0.0.0 --port 7860`.
+- **R-5** `run-podman.sh` is World Builder's: image `localhost/world-builder`,
+  container `world-builder`, host port default 7866, mounts the whole
+  `data/` tree (`data:/app/data`), same ai-net / host-network fallback with
+  `KOBOLD_URL=http://koboldcpp:5001`, messaging says World Builder.
+- **R-6** `compose.yaml` is World Builder's: service `world-builder`, image
+  `localhost/world-builder:latest`, `7866:7860`, ai-net, `KOBOLD_URL`
+  override, healthcheck `/api/health`.
+- **R-7** `run.py` is the dev launcher: `uvicorn service:app` with reload,
+  port from `WB_PORT` (default 5015), reload dirs `appcode engine models
+  godot_builder`.
+- **R-8** `requirements.txt` matches reality: `pytincture`, `wapyt`,
+  `fastapi`, `uvicorn[standard]`, `httpx`, `pydantic`, `python-multipart`.
+  jinja2 / aiofiles drop (not installed, not used). Server-side wapyt is
+  0.2.0 here vs Brian's 0.3.1 — upgrading is a separate deliberate change
+  (frontend wheel is 99.99.99 dev), not part of this slice.
+- **R-9** The Rhapsode fork artifacts are deleted: `main.py`,
+  `templates/index.html`, `static/css/`, `static/js/`.
+  **`templates/godot_project/` is kept** — it is the Godot player-rig
+  template referenced by spec-wb-010/wb-020.
+
+## Acceptance
+
+- `python -m py_compile` on touched Python; service imports and boots
+  (`WB_PORT=<scratch>` + `curl /api/health`).
+- `jq . frontend.json` parses; `python -c` load mirrors `stack`'s
+  `load_frontends` field checks.
+- Full test suite green; no test referenced the deleted files.
+- (Deferred to first real `podman build` — needs the base image pull; not
+  gated on this slice.)
+
+## Slices 3–5 — design notes (spec before code, per cycle)
+
+- **Slice 3 (wb.py split + ui/common + themes).** Port Brian's stack-ui shape:
+  `appcode/ui/common.py` (Listeners, Stream, attr, by_id, spawn, toast,
+  fmt_bytes …), `appcode/ui/themes.py` (Whimsy-named palettes as CSS vars via
+  `<html data-sutheme>`, shared with wapyt widgets), and split wb.py (1258
+  lines) into screen modules behind the existing `wb.py` entry. Constraint:
+  no behavior change; hash-routed screens already exist. Estimate: largest
+  slice, needs its own spec + staged commits.
+- **Slice 4 (@bff_stream).** Stream scene_pipeline passes (intent → rules →
+  solver → catalog) to the page as they complete, replacing poll/until-done.
+  Needs pytincture's `@bff_stream` contract verified against the local
+  pytincture 1.0.0 (cheatsheet) and stream-limit handling for long generations.
+- **Slice 5 (Fortuna spike).** Optional second reviewer for WB-025 passes:
+  POST typed questions to `http://fortuna:8009/v1/systemone` (ai-net name;
+  host loopback 127.0.0.1:8009), graceful absence (Fortuna down ⇒ skip pass,
+  never block generation). Typed schema mirrors intent grammar discipline:
+  hand-written, unit-tested, no runtime generation.
