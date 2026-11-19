@@ -45,21 +45,10 @@ PORT = int(os.environ.get("WB_PORT", "5015"))
 # WB-027 Phase 2 (spec D-1/R-6): two-stage intent+solve path, off by default
 INTENT_MODE = os.environ.get("WB_INTENT_MODE", "") == "1"
 
-# The most recent successfully generated scene (WB-009 beta convenience:
-# lets the UI re-fetch after a reload instead of regenerating). Not persisted.
-_LAST: dict | None = None
-
-
-def _generation_meta(gen) -> dict:
-    """Compact per-attempt metadata for the UI (no raw text — it's huge)."""
-    return {
-        "stage": gen.stage,
-        "attempt": gen.attempt,
-        "seed": gen.seed,
-        "latency_ms": gen.latency_ms,
-        "truncated": gen.truncated,
-        "grammar_hash": gen.grammar_hash[:12],
-    }
+# Payload assembly + last-scene state live in appcode/scenestate.py (WB-029
+# slice 4 R-15): shared by /api/generate and the bff.generate stream so both
+# return identical shapes.
+import scenestate  # noqa: E402  (appcode is on sys.path above)
 
 
 def build_app():
@@ -104,7 +93,6 @@ def build_app():
         Sync handler on purpose: FastAPI runs it in its threadpool, so the
         30-60 s LLM call never blocks the event loop serving the UI.
         """
-        global _LAST
         prompt = (body or {}).get("prompt", "").strip()
         seed = (body or {}).get("seed")
         if not prompt:
@@ -113,28 +101,11 @@ def build_app():
             result = generate_scene(prompt, seed=seed, intent_mode=INTENT_MODE)
         except SceneGenError as e:
             return {"ok": False, "error": str(e)}
-        scene = result.scene.model_dump()
-        # WB-025 D-3: catalog applies at generation too, so the UI edits
-        # from already-filled values; idempotent re-application happens on
-        # review/to-builder.
-        scene, catalog_notes = apply_catalog(scene)
-        try:
-            resolved = _resolved_map(SceneDescription.model_validate(scene))
-        except Exception:  # noqa: BLE001 — plan view degrades gracefully
-            resolved = {}
-        _LAST = {
-            "prompt": prompt,
-            "scene": scene,
-            "repaired": result.repaired,
-            "generations": [_generation_meta(g) for g in result.generations],
-            "catalog_notes": catalog_notes,
-            "resolved": resolved,
-        }
-        return {"ok": True, **_LAST}
+        return scenestate.build_payload(result, prompt)
 
     @application.get("/api/scene/last")
     def last_scene():
-        return {"ok": _LAST is not None, **(_LAST or {})}
+        return {"ok": scenestate.LAST is not None, **(scenestate.LAST or {})}
 
     @application.get("/api/catalog")
     def catalog():
@@ -179,7 +150,7 @@ def build_app():
             "scene": applied,
             "notes": notes,
             "issues": [],
-            "resolved": _resolved_map(applied_model),
+            "resolved": scenestate.resolved_map(applied_model),
         }
 
     @application.post("/api/scene/to-builder")
@@ -188,11 +159,10 @@ def build_app():
 
         WB-025 R-4: an optional ``{"scene": {...}}`` body carries the USER-
         EDITED scene from the manifest editor — validated, catalog-applied,
-        re-validated, written to the inbox, and adopted as _LAST so outbox
+        re-validated, written to the inbox, and adopted as LAST so outbox
         naming/polling stays consistent. An empty body keeps the legacy
         behavior (write the last generated scene unchanged).
         """
-        global _LAST
         if body and isinstance(body.get("scene"), dict):
             try:
                 SceneDescription.model_validate(body["scene"])
@@ -211,26 +181,26 @@ def build_app():
                     "error": "post-catalog validation failed",
                     "issues": _pydantic_issues(e),
                 }
-            if _LAST is not None:
-                _LAST["scene"] = applied
+            if scenestate.LAST is not None:
+                scenestate.LAST["scene"] = applied
             else:
-                _LAST = {
+                scenestate.record_last({
                     "prompt": "",
                     "scene": applied,
                     "repaired": False,
                     "generations": [],
-                }
-        if _LAST is None:
+                })
+        if scenestate.LAST is None:
             return {"ok": False, "error": "no generated scene to hand off"}
         inbox = _inbox_dir()
         inbox.mkdir(parents=True, exist_ok=True)
-        name = (_LAST.get("scene") or {}).get("name") or "scene"
+        name = (scenestate.LAST.get("scene") or {}).get("name") or "scene"
         target = inbox / f"{_scene_slug(name)}.json"
         if target.exists():
             stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
             target = inbox / f"{_scene_slug(name)}-{stamp}.json"
         target.write_text(
-            json.dumps(_LAST["scene"], indent=2) + "\n", encoding="utf-8"
+            json.dumps(scenestate.LAST["scene"], indent=2) + "\n", encoding="utf-8"
         )
         return {"ok": True, "file": target.name, "inbox": str(inbox)}
 
@@ -282,25 +252,6 @@ def _pydantic_issues(exc: ValidationError) -> list[str]:
         f"{'.'.join(str(loc) for loc in err['loc'])}: {err['msg']}"
         for err in exc.errors()
     ]
-
-
-def _resolved_map(scene: SceneDescription) -> dict:
-    """WB-026 R-1: resolved transforms via the builder's own placement
-    pipeline (single source of truth for the plan view — D-1). Degrades to
-    an empty map on resolver errors: the plan view falls back to manifest
-    transforms and the build path is unaffected."""
-    try:
-        derived, _spawn = _placement_passes(scene)
-    except Exception:  # noqa: BLE001 — plan view degrades, never the request
-        return {}
-    return {
-        oid: {
-            "position": {"x": t[0][0], "y": t[0][1], "z": t[0][2]},
-            "yaw": t[1][1],
-            "warnings": list(t[2]),
-        }
-        for oid, t in derived.items()
-    }
 
 
 app = build_app()

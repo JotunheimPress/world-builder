@@ -86,7 +86,48 @@ path cannot have worked since the fork; WB is only ever run as
 - **R-13** No behavior change beyond the theme picker: same layout, same
   flows, all suites green.
 
+## Slice 4 — @bff_stream generation progress (R-14…R-17)
+
+Contract verified against pytincture 1.0.0 (in source + two production apps):
+- Server: `@backend_for_frontend` class; `@bff_stream()` decorates an
+  **async generator** yielding dicts. pytincture re-executes the module per
+  call (hold nothing between calls).
+- Packaging: `has_bff_export_class` makes the archive walk **stop** at a BFF
+  module — the module ships as the browser proxy, and its method-local
+  server imports (`import engine.*`) never expand the browser graph
+  (`browser_packages.py:382`). This is how npc_maker's `import main` works.
+- Client: `Generate().run(...)` then `async for ev in stream` — the exact
+  pattern npc_maker (`Chat().send`) and iguana (`Studio().follow`) run in
+  production.
+- Caps: `bff_stream_max_seconds=300`, `bff_stream_idle_timeout_seconds=30`.
+  A 30–60 s silent LLM call would trip the idle cap ⇒ the stream yields a
+  heartbeat `tick` every 10 s (which also drives the real elapsed-seconds
+  display, replacing the fake ticker).
+
+- **R-14** `engine.scene_pipeline.generate_scene` accepts an optional
+  `on_progress` callback (keyword-only, default `None`, guarded — a missing
+  or throwing callback can never affect generation). It fires at pass
+  boundaries on both paths (intent: rules → intent call → parsed → solver →
+  validated; v1: attempt 1/2 → repair 2/2 → validated). Existing call sites
+  and all current tests pass unchanged.
+- **R-15** Payload assembly moves from `service.py` into
+  `appcode/scenestate.py` (plain server module, per the pytincture rule
+  "long-lived state stays in plain modules"): `build_payload(result, prompt)`
+  (catalog apply + resolved map + generation meta + `record_last`) shared by
+  the `/api/generate` route and the BFF, so both paths return identical
+  shapes. `/api/generate` and `/api/scene/last` keep working unchanged.
+- **R-16** `appcode/bff/generate.py`: `Generate.run(prompt, seed)` —
+  `@bff_stream()` async generator. Runs `generate_scene` in an executor with
+  a thread-safe progress callback; yields `start`, `progress`, `tick`,
+  then one terminal `result` (the full `/api/generate` payload) or `error`.
+  Never leaks engine imports into the archive (verified by inspection).
+- **R-17** `wb.py` consumes the stream: genstatus shows real pass progress
+  and live elapsed seconds; scene render / notes flash / busy-lock semantics
+  are unchanged. The fake ticker goes away. `Generate` is disabled while
+  KoboldCPP is down exactly as before.
+
 ## Acceptance
+
 
 
 - `python -m py_compile` on touched Python; service imports and boots

@@ -36,6 +36,7 @@ if REPO_ROOT not in sys.path:
 from fastapi.testclient import TestClient
 
 import service
+import scenestate  # noqa: E402  (appcode path set up by importing service)
 from models.schema import SceneDescription
 
 FIXTURE = Path(__file__).resolve().parent / "wb008_scene_out.json"
@@ -81,7 +82,7 @@ class WB009ServiceTest(unittest.TestCase):
         service._LAST = None
 
     def tearDown(self):
-        service._LAST = None
+        scenestate.LAST = None
 
     # --- /api/generate (mocked pipeline) ---------------------------------
 
@@ -98,6 +99,43 @@ class WB009ServiceTest(unittest.TestCase):
         self.assertEqual(data["generations"][0]["seed"], 1234)
         # A-4: whatever the route returns must re-validate through the schema.
         SceneDescription.model_validate(data["scene"])
+
+    def test_generate_progress_and_payload_share_scenestate(self):
+        """R-15: /api/generate and the bff.generate stream return identical
+        shapes via scenestate.build_payload; LAST is recorded for the handoff."""
+        fake = _fake_result(self.scene)
+        payload = scenestate.build_payload(fake, "a tavern")
+        self.assertTrue(payload["ok"])
+        SceneDescription.model_validate(payload["scene"])
+        self.assertIn("resolved", payload)
+        self.assertIn("catalog_notes", payload)
+        self.assertEqual(payload["generations"][0]["seed"], 1234)
+        self.assertEqual(scenestate.LAST, payload)
+
+    def test_pipeline_progress_events(self):
+        """R-14: on_progress fires at pass boundaries on the v1 path, and a
+        throwing callback can never break generation."""
+        import engine.scene_pipeline as sp
+
+        events: list[str] = []
+        fake_gen = SimpleNamespace(
+            stage="scene", attempt=0, seed=1234, latency_ms=42100,
+            truncated=False, grammar_hash="abc123def4567890",
+            text=self.scene.model_dump_json(), prompt="p", params={},
+        )
+        with patch.object(sp, "complete", return_value=fake_gen), \
+                patch.object(sp, "get_grammar", return_value="<grammar>"):
+            sp.generate_scene("a tavern", on_progress=events.append)
+        self.assertIn("one-shot LLM call 1/2", events)
+        self.assertIn("scene validated", events)
+
+        def boom(_msg):
+            raise RuntimeError("progress consumer is broken")
+
+        with patch.object(sp, "complete", return_value=fake_gen), \
+                patch.object(sp, "get_grammar", return_value="<grammar>"):
+            result = sp.generate_scene("a tavern", on_progress=boom)
+        self.assertEqual(result.scene.name, self.scene.name)
 
     def test_generate_empty_prompt_rejected(self):
         resp = self.client.post("/api/generate", json={"prompt": "   "})
@@ -176,7 +214,7 @@ class WB009ServiceTest(unittest.TestCase):
         ):
             first = self.client.post("/api/scene/to-builder").json()
             self.assertTrue(first["ok"])
-            service._LAST["scene"]["name"] = "Wizard's Study"  # same slug
+            scenestate.LAST["scene"]["name"] = "Wizard's Study"  # same slug
             second = self.client.post("/api/scene/to-builder").json()
             self.assertTrue(second["ok"])
             self.assertNotEqual(first["file"], second["file"])
@@ -239,7 +277,7 @@ class WB009ServiceTest(unittest.TestCase):
             written = json.loads((Path(tmp) / data["file"]).read_text())
         SceneDescription.model_validate(written)
         # _LAST adopted the edited scene (outbox naming stays consistent)
-        self.assertEqual(service._LAST["scene"]["name"], "Edited Study")
+        self.assertEqual(scenestate.LAST["scene"]["name"], "Edited Study")
 
     def test_to_builder_invalid_body_scene_rejected(self):
         scene = self.scene.model_dump()

@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional
 
 from models.schema import SceneDescription
 from engine import budget
@@ -76,16 +76,36 @@ def generate_scene(
     seed: Optional[int] = None,
     context_size: int = 16384,
     intent_mode: bool = False,
+    on_progress: Optional[Callable[[str], None]] = None,
 ) -> SceneResult:
     """Generate one scene. Raises SceneGenError after the repair round fails.
 
     WB-027 Phase 2 (spec R-6): ``intent_mode=True`` runs the two-stage path
     (intent call -> solver) and falls back to the v1 one-shot path on any
-    intent failure — the fallback is logged, never silent."""
+    intent failure — the fallback is logged, never silent.
+
+    WB-029 slice 4 (spec R-14): ``on_progress`` receives one short string per
+    pass boundary for UI progress streams. Purely observational — guarded so
+    a missing or throwing callback can never affect generation."""
+    if not callable(on_progress):
+        on_progress = None
+    elif on_progress is not None:
+        # R-14: observational only — a throwing consumer must not fail the run.
+        raw_cb = on_progress
+        _log = logging.getLogger(__name__)
+
+        def on_progress(message: str, _raw=raw_cb) -> None:  # type: ignore[misc]
+            try:
+                _raw(message)
+            except Exception:  # noqa: BLE001 — progress reporting never fatal
+                _log.debug("on_progress callback failed", exc_info=True)
     if intent_mode:
         try:
+            if on_progress:
+                on_progress("intent path: loading rules")
             return _generate_intent_scene(
-                user_prompt, base_url, seed=seed, context_size=context_size
+                user_prompt, base_url, seed=seed, context_size=context_size,
+                on_progress=on_progress,
             )
         except Exception as e:  # noqa: BLE001 — spec R-6: never fail the request
             # IntentError, solver/validation ValueErrors, anything unexpected:
@@ -93,11 +113,17 @@ def generate_scene(
             logging.getLogger(__name__).warning(
                 "intent path failed, falling back to v1 one-shot: %r", e
             )
-    return _generate_v1_scene(user_prompt, base_url, seed=seed, context_size=context_size)
+            if on_progress:
+                on_progress(f"intent path failed ({e}); v1 fallback")
+    if on_progress:
+        on_progress("one-shot path: building prompt")
+    return _generate_v1_scene(user_prompt, base_url, seed=seed, context_size=context_size,
+                              on_progress=on_progress)
 
 
 def _generate_intent_scene(
-    user_prompt: str, base_url: str, *, seed: Optional[int], context_size: int
+    user_prompt: str, base_url: str, *, seed: Optional[int], context_size: int,
+    on_progress: Optional[Callable[[str], None]] = None,
 ) -> SceneResult:
     """Two-stage path: intent -> rules -> solver (spec R-5/R-6)."""
     from models.intent import IntentOutput  # local import: keeps v1 import graph unchanged
@@ -106,11 +132,21 @@ def _generate_intent_scene(
     from engine.solver import solve_intent
 
     vocab = get_rules().type_vocabulary()
+    if on_progress:
+        on_progress("intent call running (local LLM)")
     intent_result = generate_intent(
         user_prompt, vocab, base_url, seed=seed, context_size=context_size
     )
+    if on_progress:
+        on_progress("intent parsed"
+                    + (" (repaired)" if intent_result.repaired else ""))
     solved = solve_intent(intent_result.intent, user_prompt=user_prompt)
+    if on_progress:
+        on_progress("solver pass complete"
+                    + (f" ({len(solved.warnings)} warning(s))" if solved.warnings else ""))
     scene = _validate(json.dumps(solved.scene_dict))
+    if on_progress:
+        on_progress("scene validated")
     return SceneResult(
         scene=scene,
         generations=intent_result.generations,
@@ -121,7 +157,8 @@ def _generate_intent_scene(
 
 
 def _generate_v1_scene(
-    user_prompt: str, base_url: str, *, seed: Optional[int], context_size: int
+    user_prompt: str, base_url: str, *, seed: Optional[int], context_size: int,
+    on_progress: Optional[Callable[[str], None]] = None,
 ) -> SceneResult:
     """Generate one scene. Raises SceneGenError after the repair round fails."""
     grammar = get_grammar()
@@ -134,6 +171,10 @@ def _generate_v1_scene(
             prompt, version = build_repair_flat_prompt(
                 user_prompt, generations[-1].text[:4000], errors[-1]
             )
+            if on_progress:
+                on_progress("repair attempt 2/2 (schema/length recovery)")
+        elif on_progress:
+            on_progress("one-shot LLM call 1/2")
         try:
             gen = complete(
                 prompt,
@@ -159,6 +200,8 @@ def _generate_v1_scene(
         except ValueError as e:
             errors.append(str(e))
             continue
+        if on_progress:
+            on_progress("scene validated")
         return SceneResult(scene=scene, generations=generations, repaired=attempt == 1)
 
     detail = "; ".join(errors) or "unknown failure"

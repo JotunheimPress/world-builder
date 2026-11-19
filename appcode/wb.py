@@ -12,6 +12,9 @@ recovers without a reload when it returns; "Send to builder" POSTs
 Patterns per docs/pytincture-api-cheatsheet.md (all verified in wapyt source):
 toolbar.on_click dispatch, sync handlers + spawn() for async work,
 attach_html for static layout, direct DOM innerHTML for re-renders.
+
+WB-029 slice 4: generation runs through the bff.generate @bff_stream —
+real pass progress + heartbeat ticks, terminal result event.
 """
 from __future__ import annotations
 
@@ -44,6 +47,7 @@ from ui.plan_view import PlanView
 from ui.themes import apply as apply_theme
 from ui.themes import current as current_theme
 from ui.themes import picker_html
+from bff.generate import Generate
 
 APP_ENTRYPOINT = "WorldBuilder"
 
@@ -79,8 +83,6 @@ class WorldBuilder(MainWindow):
         self._busy = False  # generation/reveal in flight — selection locked
         self._advanced = False  # Advanced Toolset toggle (raw JSON editing)
         self._json_backup: str | None = None  # pre-edit textarea content
-        self._gen_started: float | None = None
-        self._ticker_id = None
         self._ready_timer = None
         # WB-026 plan view state: resolved transforms (spec R-1), drag state
         self._resolved: dict = {}
@@ -281,23 +283,6 @@ class WorldBuilder(MainWindow):
         self._ready_timer = js.setTimeout(create_proxy(self._ready), secs * 1000)
         self._proxies.append(self._ready_timer)  # proxy pins the callback
 
-    def _start_ticker(self) -> None:
-        """R-A1: 'Generating... (<n>s, local LLM)' so slow runs aren't dead."""
-        self._stop_ticker()
-        self._gen_started = time.time()
-
-        def _tick() -> None:
-            n = int(time.time() - (self._gen_started or time.time()))
-            self._set_gen(f"Generating... ({n}s, local LLM)")
-
-        self._ticker_id = js.setInterval(create_proxy(_tick), 1000)
-        self._proxies.append(self._ticker_id)
-
-    def _stop_ticker(self) -> None:
-        if self._ticker_id is not None:
-            js.clearInterval(self._ticker_id)
-            self._ticker_id = None
-
     def _flash(self, text: str, ok: bool | None = True) -> None:
         """R-A4: banner strip verdict. ok=True green, False red, None amber."""
         el = js.document.getElementById("wb-status")
@@ -373,8 +358,6 @@ class WorldBuilder(MainWindow):
     # ---- generation flow (spec §4) -------------------------------------
 
     async def _generate(self):
-        from pyodide.http import pyfetch
-
         if self._backend_ok is False:
             message("KoboldCPP is down — Generate is disabled. It will "
                     "re-enable automatically when the backend returns.")
@@ -384,24 +367,38 @@ class WorldBuilder(MainWindow):
             message("Enter a scene description first.")
             return
         seed_raw = js.document.getElementById("wb-seed").value
-        payload: dict = {"prompt": prompt}
-        if seed_raw:
-            payload["seed"] = int(seed_raw)
+        seed = int(seed_raw) if seed_raw else None
 
         self._busy = True  # R-A3: selection locked until reveal completes
         self._set_gen("Generating... (local LLM, 30-60s)")
-        self._start_ticker()
         detail_pre = js.document.getElementById("wb-detail")
         detail_pre.textContent = "generating…"
+        data: dict | None = None
         try:
-            resp = await pyfetch(
-                "/api/generate", method="POST",
-                headers={"Content-Type": "application/json"},
-                body=json.dumps(payload),
-            )
-            data = await resp.json()
+            # WB-029 slice 4 (R-16/R-17): streamed pass progress + heartbeat
+            # ticks, terminal result/error event. Single action slot: _busy.
+            async for ev in Generate().run(prompt, seed):
+                if not isinstance(ev, dict):
+                    continue
+                kind = ev.get("type")
+                if kind == "progress":
+                    self._set_gen(f"{ev.get('message', '')}…")
+                elif kind == "tick":
+                    self._set_gen(
+                        f"Generating... ({ev.get('elapsed', 0):.0f}s, local LLM)"
+                    )
+                elif kind == "error":
+                    self._busy = False
+                    self._set_gen("Generate failed")
+                    self._schedule_ready()
+                    self._flash(f"generate failed: {ev.get('error')}", ok=False)
+                    detail_pre.textContent = str(ev.get("error"))
+                    js.console.error(f"generate: {ev!r}")
+                    message("generate failed: see details")
+                    return
+                elif kind == "result":
+                    data = ev
         except Exception as e:  # noqa: BLE001 — transport failures surface in UI
-            self._stop_ticker()
             self._busy = False
             self._set_gen("Generate failed")
             self._schedule_ready()
@@ -410,19 +407,16 @@ class WorldBuilder(MainWindow):
             message(f"generate failed: {e}")
             return
 
-        if not resp.ok or data.get("ok") is not True:
-            self._stop_ticker()
+        if data is None or data.get("ok") is not True:
             self._busy = False
             self._set_gen("Generate failed")
             self._schedule_ready()
-            err = data.get("error", f"HTTP {resp.status}")
+            err = (data or {}).get("error", "stream ended without a result")
             self._flash(f"generate failed: {err}", ok=False)
             detail_pre.textContent = str(err)
-            js.console.error(f"generate: {data!r}")
-            message(f"generate failed: {data.get('error', resp.status)}")
+            message("generate failed: see details")
             return
 
-        self._stop_ticker()
         self._busy = False  # R-A3: unlock selection once the scene lands
         self._resolved = data.get("resolved") or {}  # WB-026 R-1
         self._set_gen("Scene generation complete")
