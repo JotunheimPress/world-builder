@@ -53,6 +53,21 @@ def spawn(coro, label: str):
     return asyncio.ensure_future(_guarded())
 
 
+def get_el(el_id: str):
+    """``getElementById`` with JS-null handling.
+
+    Pyodide wraps JS ``null`` as a JsNull object — a plain ``is not None``
+    guard does NOT catch it (WB-026 bug class: the editor pane renders its
+    Apply/Remove buttons only when an object is selected, and the JsNull
+    lookups crashed _render_editor, which killed _render_plan right after
+    it). Returns None when the element is missing.
+    """
+    el = js.document.getElementById(el_id)
+    if el is None or type(el).__name__ == "JsNull":
+        return None
+    return el
+
+
 class PlanView:
     """WB-026 plan view: top-down XZ canvas rendering + hit-testing.
 
@@ -412,7 +427,7 @@ class WorldBuilder(MainWindow):
             "wb-plan-box", "wb-plan-canvas", "wb-objects", "wb-editor",
             "wb-detail", "wb-status",
         ):
-            el = js.document.getElementById(el_id)
+            el = get_el(el_id)
             results.append(f"{el_id}: {'ok' if el is not None else 'MISSING'}")
         results.append(f"plan module: {'ok' if self.plan is not None else 'None'}")
         results.append(f"scene: {'set' if self._scene else 'empty'}")
@@ -716,7 +731,13 @@ class WorldBuilder(MainWindow):
         # WB-025: manifest editor follows the scene state
         if not self._catalog:
             spawn(self._fetch_catalog(), "catalog")
-        self._render_editor()
+        # editor first, but never let it block the plan (WB-026: a thrown
+        # _render_editor silently killed _render_plan for a whole session)
+        try:
+            self._render_editor()
+        except Exception as e:  # noqa: BLE001 — plan must still render
+            js.console.error(f"editor render: {e!r}")
+            self._flash(f"editor error: {e!r}", ok=False)
         self._render_plan()  # WB-026: plan mirrors the staging state
 
     @staticmethod
@@ -828,7 +849,9 @@ class WorldBuilder(MainWindow):
             ("wb-remove", self._remove_selected),
             ("wb-add", self._add_object),
         ):
-            el = js.document.getElementById(bid)
+            # wb-apply/wb-remove only exist when an object is selected —
+            # get_el() treats JsNull as None (the WB-026 crash class)
+            el = get_el(bid)
             if el is not None:
                 self._proxies.append(create_proxy(fn))
                 el.addEventListener("click", self._proxies[-1])
@@ -868,12 +891,12 @@ class WorldBuilder(MainWindow):
         )
         self._proxies.append(create_proxy(self._apply_json))
         self._proxies.append(create_proxy(self._revert_json))
-        js.document.getElementById("wb-json-apply").addEventListener(
-            "click", self._proxies[-2]
-        )
-        js.document.getElementById("wb-json-revert").addEventListener(
-            "click", self._proxies[-1]
-        )
+        apply_btn = get_el("wb-json-apply")
+        if apply_btn is not None:
+            apply_btn.addEventListener("click", self._proxies[-2])
+        revert_btn = get_el("wb-json-revert")
+        if revert_btn is not None:
+            revert_btn.addEventListener("click", self._proxies[-1])
 
     def _apply_json(self, *_) -> None:
         obj = self._current_obj()
