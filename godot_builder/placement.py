@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import math
 
+from engine.rules import get_rules  # WB-027 spec R-4 (no build.py import)
+
 # Constants duplicated from build.py's committed block so this module
 # stays import-standalone; test_grammar_binding asserts they match.
 ANGLE_SAMPLES = 24            # donut candidates per ring (R-A1)
@@ -27,7 +29,11 @@ SPAWN_MAX_SEARCH = 4.0        # relocation search radius (R-A4)
 
 # R-A1: association caps when the child declares no explicit max_distance
 # (WB-023 spec D-3: per-type defaults, LLM may override per object).
-ASSOCIATION_DEFAULT_CAPS = {"furniture_set": 1.5, "decor_group": 2.5}
+# WB-023: default parent-child distance caps per association kind (R-5);
+# a child's explicit max_distance overrides its kind default.
+# WB-027 spec R-4: sourced from the rule records (seed `global` section);
+# the GlobalRules defaults equal the pre-Phase-1 hardcoded values.
+ASSOCIATION_DEFAULT_CAPS = get_rules().global_.association_default_caps
 LIGHT_EMITTER_OFFSET = 0.3    # wall-mounted emitter into open air (R-A3)
 LIGHT_SHELL_MARGIN = 0.1      # containment margin for unmounted lights (R-A3)
 

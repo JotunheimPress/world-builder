@@ -1,0 +1,149 @@
+# WB-027 Phase 1 seed rules (spec R-1) — data/rules/seed.yaml
+#
+# One record per known object type, plus a `global` section of build
+# constants. This file is the SEED layer of the rule library; Bill's
+# hand-authored rules and learned rules layer over it (seed -> bill ->
+# learned). Values here are transcribed 1:1 from the pre-Phase-1 code
+# (engine/catalog.py literals, godot_builder/build.py and placement.py
+# constants) — behaviour is unchanged by design (spec A-1).
+#
+# `relations` entries document the design note's relation vocabulary
+# (near/faces/against/flank/spaced/count_per/avoid/clear_zone/within_zone/
+# behind); Phase 1 does NOT enforce them — the enforcement layer is still
+# the placement passes. They become the Phase-2 solver's input.
+
+global:
+  door_apron: 1.0              # keep-out in front of floor-reaching wall mounts
+  wall_mount_floor_snap: 0.25  # sill at/below this -> treated as floor-reaching
+  embedded_thickness_max: 0.5  # embedded mounts never thicker than this
+  hanging_min_bottom: 2.0      # ceiling-hung fixture bottoms stay above this
+  association_default_caps:    # parent-child distance caps per association kind
+    furniture_set: 1.5
+    decor_group: 2.5
+  wall_thickness: 0.1          # walls are boxes this thin along the touched axis
+
+records:
+  - type: door
+    aliases: [gate, archway, entrance]
+    size: {w: 1.2, h: 2.4, d: 0.2}
+    mount: {anchor: wall_north, relation: embedded, height: 0.0}
+    collision: box
+    apron: true
+    provenance: {source: catalog, version: 1}
+    relations:
+      - avoid: {target: fireplace, zone: clear}
+  - type: window
+    aliases: []
+    size: {w: 1.8, h: 1.5, d: 0.15}
+    mount: {anchor: wall_north, relation: embedded, height: 1.0}
+    collision: box
+    provenance: {source: catalog, version: 1}
+    relations:
+      - spaced: {on: same_wall, min_gap: 0.5}
+      - flank: {target: door, allowed: true}
+  - type: sconce
+    aliases: []
+    size: {w: 0.3, h: 0.6, d: 0.1}
+    mount: {anchor: wall_north, relation: adjacent, height: 1.9}
+    collision: none
+    provenance: {source: catalog, version: 1}
+    relations:
+      - spaced: {on: same_wall, min_gap: 1.5}
+  - type: torch
+    aliases: []
+    size: {w: 0.2, h: 0.5, d: 0.2}
+    mount: {anchor: wall_north, relation: adjacent, height: 1.9}
+    collision: none
+    provenance: {source: catalog, version: 1}
+    relations:
+      - spaced: {on: same_wall, min_gap: 1.5}
+  - type: painting
+    aliases: []
+    size: {w: 1.0, h: 0.8, d: 0.05}
+    mount: {anchor: wall_north, relation: adjacent, height: 1.5}
+    collision: none
+    provenance: {source: catalog, version: 1}
+  - type: mirror
+    aliases: []
+    size: {w: 0.9, h: 1.2, d: 0.05}
+    mount: {anchor: wall_north, relation: adjacent, height: 1.4}
+    collision: none
+    provenance: {source: catalog, version: 1}
+  - type: chandelier
+    aliases: []
+    size: {w: 1.0, h: 0.8, d: 1.0}
+    mount: {anchor: ceiling, relation: hanging, height: 0.0}
+    collision: box
+    provenance: {source: catalog, version: 1}
+    relations:
+      - within_zone: {target: busiest_floor_zone}
+  - type: fireplace
+    aliases: [hearth]
+    size: {w: 2.4, h: 1.6, d: 0.8}
+    mount: {anchor: floor, relation: "on", height: 0.0}
+    collision: box
+    clearance: 0.2
+    provenance: {source: catalog, version: 1}
+    relations:
+      - clear_zone: {in_front: 1.2, allow: [rug]}
+  - type: table
+    aliases: [desk, counter, bar]
+    size: {w: 1.8, h: 0.8, d: 1.0}
+    mount: {anchor: floor, relation: "on", height: 0.0}
+    collision: box
+    clearance: 0.1
+    provenance: {source: catalog, version: 1}
+  - type: round_table
+    aliases: []
+    size: {w: 1.8, h: 0.8, d: 1.8}
+    mount: {anchor: floor, relation: "on", height: 0.0}
+    collision: cylinder
+    clearance: 0.1
+    provenance: {source: catalog, version: 1}
+    relations:
+      - count_per: {target: round_table, by_diameter: {1.2: 3, 1.8: 4, 2.4: 6}}
+      - avoid: {target: fireplace, zone: clear}
+  - type: chair
+    aliases: [stool, seat]
+    size: {w: 0.5, h: 0.9, d: 0.5}
+    mount: {anchor: floor, relation: "on", height: 0.0}
+    collision: box
+    provenance: {source: catalog, version: 1}
+    relations:
+      - near: {target: [table, round_table], edge_gap: [0.3, 0.5], faces: target}
+  - type: bench
+    aliases: []
+    size: {w: 1.6, h: 0.5, d: 0.5}
+    mount: {anchor: floor, relation: "on", height: 0.0}
+    collision: box
+    provenance: {source: catalog, version: 1}
+  - type: shelf
+    aliases: [bookcase, cabinet]
+    size: {w: 1.2, h: 2.0, d: 0.4}
+    mount: {anchor: floor, relation: "on", height: 0.0}
+    collision: box
+    provenance: {source: catalog, version: 1}
+  - type: rug
+    aliases: [carpet]
+    size: {w: 2.5, h: 0.02, d: 1.8}
+    mount: {anchor: floor, relation: "on", height: 0.0}
+    collision: none
+    provenance: {source: catalog, version: 1}
+  - type: barrel
+    aliases: []
+    size: {w: 0.6, h: 0.9, d: 0.6}
+    mount: {anchor: floor, relation: "on", height: 0.0}
+    collision: cylinder
+    provenance: {source: catalog, version: 1}
+  - type: crate
+    aliases: []
+    size: {w: 0.6, h: 0.6, d: 0.6}
+    mount: {anchor: floor, relation: "on", height: 0.0}
+    collision: box
+    provenance: {source: catalog, version: 1}
+  - type: plant
+    aliases: []
+    size: {w: 0.5, h: 1.0, d: 0.5}
+    mount: {anchor: floor, relation: "on", height: 0.0}
+    collision: none
+    provenance: {source: catalog, version: 1}

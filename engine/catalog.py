@@ -16,17 +16,27 @@ Pure and dependency-light by design: no I/O, no LLM, no Godot imports —
 importable from the service, the tests, and (later) the builder alike.
 Idempotent: filling only-absent fields and converging corrections make
 re-application a no-op (spec D-3).
+
+WB-027 Phase 1 (spec R-3): the CATALOG dict is now constructed from the
+rule records (``data/rules/seed.yaml`` via ``engine.rules``) instead of
+inline literals — the record's data, this module's types and pass. The
+embedded-thickness backstop is sourced from the same records, ending the
+build.py mirror drift (tests/test_catalog.py asserts equality).
 """
 
 from __future__ import annotations
 
+import logging
 from copy import deepcopy
 from dataclasses import dataclass
 
-# Mirrors godot_builder.build.EMBEDDED_THICKNESS_MAX (the amendment-4
-# backstop). Duplicated rather than imported so this module stays free of
-# Godot-builder dependencies; tests/test_catalog.py asserts equality.
-EMBEDDED_THICKNESS_MAX = 0.5
+from engine.rules import get_rules
+
+logger = logging.getLogger(__name__)
+
+# Sourced from the rule records' global section (spec R-4) — the former
+# hardcoded mirror of godot_builder.build's constant. Same value, one home.
+EMBEDDED_THICKNESS_MAX = get_rules().global_.embedded_thickness_max
 
 
 @dataclass(frozen=True)
@@ -50,41 +60,38 @@ class CatalogEntry:
     primitive: str = "CubeMesh"
 
 
-# The tavern vocabulary (spec R-1). Wall anchors in default_mount are
-# neutral prefills ("wall_north") — the LLM's or user's wall choice wins
-# because fills only apply to absent mounts.
-CATALOG: dict[str, CatalogEntry] = {
-    entry.type: entry
-    for entry in (
-        CatalogEntry("door", (1.2, 2.4, 0.2), ("wall_north", "embedded", 0.0),
-                     "box", apron=True),
-        CatalogEntry("window", (1.8, 1.5, 0.15), ("wall_north", "embedded", 1.0),
-                     "box"),
-        CatalogEntry("sconce", (0.3, 0.6, 0.1), ("wall_north", "adjacent", 1.9),
-                     "none"),
-        CatalogEntry("torch", (0.2, 0.5, 0.2), ("wall_north", "adjacent", 1.9),
-                     "none"),
-        CatalogEntry("painting", (1.0, 0.8, 0.05), ("wall_north", "adjacent", 1.5),
-                     "none"),
-        CatalogEntry("mirror", (0.9, 1.2, 0.05), ("wall_north", "adjacent", 1.4),
-                     "none"),
-        CatalogEntry("chandelier", (1.0, 0.8, 1.0), ("ceiling", "hanging", 0.0),
-                     "box"),
-        CatalogEntry("fireplace", (2.4, 1.6, 0.8), ("floor", "on", 0.0),
-                     "box", clearance=0.2),
-        CatalogEntry("table", (1.8, 0.8, 1.0), ("floor", "on", 0.0),
-                     "box", clearance=0.1),
-        CatalogEntry("round_table", (1.8, 0.8, 1.8), ("floor", "on", 0.0),
-                     "cylinder", clearance=0.1),
-        CatalogEntry("chair", (0.5, 0.9, 0.5), ("floor", "on", 0.0), "box"),
-        CatalogEntry("bench", (1.6, 0.5, 0.5), ("floor", "on", 0.0), "box"),
-        CatalogEntry("shelf", (1.2, 2.0, 0.4), ("floor", "on", 0.0), "box"),
-        CatalogEntry("rug", (2.5, 0.02, 1.8), ("floor", "on", 0.0), "none"),
-        CatalogEntry("barrel", (0.6, 0.9, 0.6), ("floor", "on", 0.0), "cylinder"),
-        CatalogEntry("crate", (0.6, 0.6, 0.6), ("floor", "on", 0.0), "box"),
-        CatalogEntry("plant", (0.5, 1.0, 0.5), ("floor", "on", 0.0), "none"),
+# The tavern vocabulary (spec R-1), now built from the rule records
+# (WB-027 spec R-3). Wall anchors in default_mount are neutral prefills
+# ("wall_north") — the LLM's or user's wall choice wins because fills only
+# apply to absent mounts.
+def _entries_from_records() -> tuple[CatalogEntry, ...]:
+    rules = get_rules()
+    return tuple(
+        CatalogEntry(
+            type=rec.type,
+            default_scale=(rec.size.w, rec.size.h, rec.size.d),
+            default_mount=(
+                (rec.mount.anchor, rec.mount.relation, rec.mount.height)
+                if rec.mount is not None
+                else None
+            ),
+            collision=rec.collision,
+            clearance=rec.clearance,
+            apron=rec.apron,
+            kind=rec.kind,
+            primitive=rec.primitive,
+        )
+        for rec in rules.records.values()
     )
+
+
+CATALOG: dict[str, CatalogEntry] = {
+    entry.type: entry for entry in _entries_from_records()
 }
+
+# Types already reported missing by the R-6 fallback warning (once per type
+# per process — a 24-object scene must not warn 24 times).
+_WARNED_TYPES: set[str] = set()
 
 
 def _wall_relation(obj: dict, entry: CatalogEntry) -> str | None:
@@ -151,6 +158,11 @@ def _apply_to_object(obj: dict, notes: list[str]) -> None:
     t = obj.get("type")
     entry = CATALOG.get(t) if isinstance(t, str) else None
     if entry is None:
+        if isinstance(t, str) and t and t not in _WARNED_TYPES:
+            # WB-027 spec R-6: a typed object with no rule record is reported,
+            # never silently absent (the object itself stays untouched).
+            _WARNED_TYPES.add(t)
+            logger.warning("rules: no record for type '%s'; built-in defaults apply", t)
         return  # unknown/malformed/absent type — untouched (fallback)
     label = f"{t} '{obj.get('id', '?')}'"
     if obj.get("mount") is None and entry.default_mount is not None:

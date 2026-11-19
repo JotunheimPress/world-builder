@@ -1,0 +1,1116 @@
+{
+ "derived": {
+  "bar_counter": {
+   "position": [
+    -5.5,
+    0.55,
+    0.0
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    1.5707963267948966,
+    0.0
+   ]
+  },
+  "barrel_b1": {
+   "position": [
+    -5.3,
+    0.45,
+    2.45
+   ],
+   "warnings": [
+    "pushed out of bar_counter along z (dz 2.20 -> 2.45)"
+   ],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "barrel_b2": {
+   "position": [
+    -5.3,
+    0.45,
+    3.1500000000000004
+   ],
+   "warnings": [
+    "pushed out of barrel_b1 along z (dz 0.55 -> 0.70)"
+   ],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "bench_hearth": {
+   "position": [
+    -3.0,
+    0.25,
+    -3.2
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    1.5707963267948966,
+    0.0
+   ]
+  },
+  "chair_a1": {
+   "position": [
+    1.5,
+    0.45,
+    1.8727922061357856
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "chair_a2": {
+   "position": [
+    1.5000000000000002,
+    0.45,
+    -0.8727922061357856
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    3.141592653589793,
+    0.0
+   ]
+  },
+  "chair_b1": {
+   "position": [
+    4.5,
+    0.45,
+    1.8727922061357856
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "chandelier_main": {
+   "position": [
+    1.0,
+    3.5,
+    0.0
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "crate_corner": {
+   "position": [
+    5.3,
+    0.3,
+    -3.5
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    0.5235987755982988,
+    0.0
+   ]
+  },
+  "door_front": {
+   "position": [
+    0.0,
+    0.6,
+    4.5
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "fireplace_main": {
+   "position": [
+    0.0,
+    0.8,
+    -4.1
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    3.141592653589793,
+    0.0
+   ]
+  },
+  "mirror_entry": {
+   "position": [
+    1.6,
+    1.8499999999999999,
+    4.475
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "painting_hearth": {
+   "position": [
+    3.0,
+    1.9,
+    -4.475
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    3.141592653589793,
+    0.0
+   ]
+  },
+  "plant_entry": {
+   "position": [
+    -1.6,
+    0.5,
+    3.8
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "round_table_a": {
+   "position": [
+    1.5,
+    0.4,
+    0.5
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "round_table_b": {
+   "position": [
+    4.5,
+    0.4,
+    0.5
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "rug_center": {
+   "position": [
+    1.0,
+    0.01,
+    0.0
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "sconce_n": {
+   "position": [
+    -3.0,
+    2.05,
+    -4.45
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    3.141592653589793,
+    0.0
+   ]
+  },
+  "shelf_back": {
+   "position": [
+    -5.8,
+    0.6,
+    -2.0
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    4.71238898038469,
+    0.0
+   ]
+  },
+  "stool_a": {
+   "position": [
+    -4.439339828220179,
+    0.45,
+    1.0606601717798214
+   ],
+   "warnings": [
+    "pulled within furniture_set cap of bar_counter (2.16 -> 1.50 m)"
+   ],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "stool_b": {
+   "position": [
+    -4.6,
+    0.45,
+    1.6606601717798215
+   ],
+   "warnings": [
+    "pulled within furniture_set cap of bar_counter (2.65 -> 1.50 m)",
+    "pushed out of bar_counter along x (dx 0.75 -> 0.90)",
+    "pushed out of stool_a along z (dz 0.24 -> 0.60)"
+   ],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "torch_e": {
+   "position": [
+    5.9,
+    2.0,
+    -1.0
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    1.5707963267948966,
+    0.0
+   ]
+  },
+  "window_street": {
+   "position": [
+    -2.5,
+    1.75,
+    4.5
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "window_street_2": {
+   "position": [
+    2.5,
+    1.75,
+    4.5
+   ],
+   "warnings": [],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "notes": [
+  "catalog: door 'door_front' scale reordered to canonical width/height/thickness (2.40/1.20/0.15)",
+  "catalog: window 'window_street_2' scale reordered to canonical width/height/thickness (1.80/1.50/0.15)",
+  "catalog: fireplace 'fireplace_main' clearance filled to 0.2",
+  "catalog: table 'bar_counter' clearance filled to 0.1",
+  "catalog: chair 'stool_a' mount filled from default (floor/on, height 0.0)",
+  "catalog: chair 'stool_b' mount filled from default (floor/on, height 0.0)",
+  "catalog: round_table 'round_table_a' clearance filled to 0.1",
+  "catalog: chair 'chair_a1' mount filled from default (floor/on, height 0.0)",
+  "catalog: chair 'chair_a2' mount filled from default (floor/on, height 0.0)",
+  "catalog: round_table 'round_table_b' clearance filled to 0.1",
+  "catalog: chair 'chair_b1' mount filled from default (floor/on, height 0.0)",
+  "catalog: shelf 'shelf_back' scale reordered to canonical width/height/thickness (2.00/1.20/0.40)",
+  "catalog: mirror 'mirror_entry' scale reordered to canonical width/height/thickness (1.20/0.90/0.05)",
+  "catalog: sconce 'sconce_n' scale reordered to canonical width/height/thickness (0.60/0.30/0.10)",
+  "catalog: torch 'torch_e' scale reordered to canonical width/height/thickness (0.50/0.20/0.20)"
+ ],
+ "scene": {
+  "description": "A medieval tavern common room with a stone fireplace, bar, and round tables.",
+  "name": "Tavern Common Room",
+  "player_spawn": {
+   "facing_deg": 180.0,
+   "position": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 3.0
+   }
+  },
+  "rooms": [
+   {
+    "id": "tavern_common",
+    "lights": [
+     {
+      "color": "#ff9944",
+      "energy": 2.5,
+      "id": "light_hearth",
+      "kind": "omni",
+      "parent_id": "fireplace_main",
+      "position": {
+       "x": 0.0,
+       "y": 1.0,
+       "z": -4.0
+      }
+     },
+     {
+      "color": "#ffcc88",
+      "energy": 3.0,
+      "id": "light_chandelier",
+      "kind": "omni",
+      "parent_id": "chandelier_main",
+      "position": {
+       "x": 1.0,
+       "y": 2.6,
+       "z": 0.0
+      }
+     }
+    ],
+    "name": "Tavern Common Room",
+    "navmesh_hint": {
+     "floor_y": 0.0,
+     "walkable_area": "full_floor"
+    },
+    "objects": [
+     {
+      "collision": "box",
+      "id": "door_front",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "wall_south",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "embedded"
+      },
+      "name": "Front Door",
+      "position": {
+       "x": 0.0,
+       "y": 0.0,
+       "z": 4.5
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 2.4,
+       "y": 1.2,
+       "z": 0.15
+      },
+      "type": "door"
+     },
+     {
+      "collision": "box",
+      "id": "window_street",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "wall_south",
+       "height": 1.0,
+       "offset_along": -2.5,
+       "relation": "embedded"
+      },
+      "name": "Street Window",
+      "position": {
+       "x": -2.5,
+       "y": 1.0,
+       "z": 4.5
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 1.8,
+       "y": 1.5,
+       "z": 0.15
+      },
+      "type": "window"
+     },
+     {
+      "collision": "box",
+      "id": "window_street_2",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "wall_south",
+       "height": 1.0,
+       "offset_along": 2.5,
+       "relation": "embedded"
+      },
+      "name": "Street Window 2",
+      "position": {
+       "x": 2.5,
+       "y": 1.0,
+       "z": 4.5
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 1.8,
+       "y": 1.5,
+       "z": 0.15
+      },
+      "type": "window"
+     },
+     {
+      "clearance": 0.2,
+      "collision": "box",
+      "id": "fireplace_main",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "wall_north",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "adjacent"
+      },
+      "name": "Stone Fireplace",
+      "position": {
+       "x": 0.0,
+       "y": 0.0,
+       "z": -4.4
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 2.4,
+       "y": 1.6,
+       "z": 0.8
+      },
+      "type": "fireplace"
+     },
+     {
+      "clearance": 0.1,
+      "collision": "box",
+      "id": "bar_counter",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "floor",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "on"
+      },
+      "name": "Oak Bar",
+      "position": {
+       "x": -5.5,
+       "y": 0.0,
+       "z": 0.0
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 90,
+       "z": 0
+      },
+      "scale": {
+       "x": 4.0,
+       "y": 1.1,
+       "z": 1.0
+      },
+      "type": "table"
+     },
+     {
+      "association": "furniture_set",
+      "collision": "box",
+      "id": "stool_a",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "floor",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "on"
+      },
+      "name": "Bar Stool A",
+      "parent_id": "bar_counter",
+      "position": {
+       "x": -4.8,
+       "y": 0.0,
+       "z": 0.8
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 0.5,
+       "y": 0.9,
+       "z": 0.5
+      },
+      "type": "chair"
+     },
+     {
+      "association": "furniture_set",
+      "collision": "box",
+      "id": "stool_b",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "floor",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "on"
+      },
+      "name": "Bar Stool B",
+      "parent_id": "bar_counter",
+      "position": {
+       "x": -6.2,
+       "y": 0.0,
+       "z": 0.8
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 0.5,
+       "y": 0.9,
+       "z": 0.5
+      },
+      "type": "chair"
+     },
+     {
+      "clearance": 0.1,
+      "collision": "cylinder",
+      "id": "round_table_a",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "floor",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "on"
+      },
+      "name": "Round Table A",
+      "position": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": 0.5
+      },
+      "primitive": "CylinderMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 1.8,
+       "y": 0.8,
+       "z": 1.8
+      },
+      "type": "round_table"
+     },
+     {
+      "association": "furniture_set",
+      "collision": "box",
+      "id": "chair_a1",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "floor",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "on"
+      },
+      "name": "Chair A1",
+      "parent_id": "round_table_a",
+      "position": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": 1.8
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 0.5,
+       "y": 0.9,
+       "z": 0.5
+      },
+      "type": "chair"
+     },
+     {
+      "association": "furniture_set",
+      "collision": "box",
+      "id": "chair_a2",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "floor",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "on"
+      },
+      "name": "Chair A2",
+      "parent_id": "round_table_a",
+      "position": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": -0.8
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 180,
+       "z": 0
+      },
+      "scale": {
+       "x": 0.5,
+       "y": 0.9,
+       "z": 0.5
+      },
+      "type": "chair"
+     },
+     {
+      "clearance": 0.1,
+      "collision": "cylinder",
+      "id": "round_table_b",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "floor",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "on"
+      },
+      "name": "Round Table B",
+      "position": {
+       "x": 4.5,
+       "y": 0.0,
+       "z": 0.5
+      },
+      "primitive": "CylinderMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 1.8,
+       "y": 0.8,
+       "z": 1.8
+      },
+      "type": "round_table"
+     },
+     {
+      "association": "furniture_set",
+      "collision": "box",
+      "id": "chair_b1",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "floor",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "on"
+      },
+      "name": "Chair B1",
+      "parent_id": "round_table_b",
+      "position": {
+       "x": 4.5,
+       "y": 0.0,
+       "z": 1.8
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 0.5,
+       "y": 0.9,
+       "z": 0.5
+      },
+      "type": "chair"
+     },
+     {
+      "collision": "box",
+      "id": "bench_hearth",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "floor",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "on"
+      },
+      "name": "Hearth Bench",
+      "position": {
+       "x": -3.0,
+       "y": 0.0,
+       "z": -3.2
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 90,
+       "z": 0
+      },
+      "scale": {
+       "x": 1.6,
+       "y": 0.5,
+       "z": 0.5
+      },
+      "type": "bench"
+     },
+     {
+      "collision": "box",
+      "id": "shelf_back",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "wall_west",
+       "height": 0.0,
+       "offset_along": -2.0,
+       "relation": "adjacent"
+      },
+      "name": "Bottle Shelf",
+      "position": {
+       "x": -5.7,
+       "y": 0.0,
+       "z": -2.0
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 90,
+       "z": 0
+      },
+      "scale": {
+       "x": 2.0,
+       "y": 1.2,
+       "z": 0.4
+      },
+      "type": "shelf"
+     },
+     {
+      "collision": "none",
+      "id": "rug_center",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "floor",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "on"
+      },
+      "name": "Worn Rug",
+      "position": {
+       "x": 1.0,
+       "y": 0.0,
+       "z": 0.0
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 2.5,
+       "y": 0.02,
+       "z": 1.8
+      },
+      "type": "rug"
+     },
+     {
+      "collision": "cylinder",
+      "id": "barrel_b1",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "floor",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "on"
+      },
+      "name": "Barrel 1",
+      "position": {
+       "x": -5.3,
+       "y": 0.0,
+       "z": 2.2
+      },
+      "primitive": "CylinderMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 0.6,
+       "y": 0.9,
+       "z": 0.6
+      },
+      "type": "barrel"
+     },
+     {
+      "collision": "cylinder",
+      "id": "barrel_b2",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "floor",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "on"
+      },
+      "name": "Barrel 2",
+      "position": {
+       "x": -5.3,
+       "y": 0.0,
+       "z": 3.0
+      },
+      "primitive": "CylinderMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 0.6,
+       "y": 0.9,
+       "z": 0.6
+      },
+      "type": "barrel"
+     },
+     {
+      "collision": "box",
+      "id": "crate_corner",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "floor",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "on"
+      },
+      "name": "Supply Crate",
+      "position": {
+       "x": 5.3,
+       "y": 0.0,
+       "z": -3.5
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 30,
+       "z": 0
+      },
+      "scale": {
+       "x": 0.6,
+       "y": 0.6,
+       "z": 0.6
+      },
+      "type": "crate"
+     },
+     {
+      "collision": "none",
+      "id": "plant_entry",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "floor",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "on"
+      },
+      "name": "Potted Plant",
+      "position": {
+       "x": -1.6,
+       "y": 0.0,
+       "z": 3.8
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 0.5,
+       "y": 1.0,
+       "z": 0.5
+      },
+      "type": "plant"
+     },
+     {
+      "collision": "none",
+      "id": "painting_hearth",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "wall_north",
+       "height": 1.5,
+       "offset_along": 3.0,
+       "relation": "adjacent"
+      },
+      "name": "Stag Painting",
+      "position": {
+       "x": 3.0,
+       "y": 1.6,
+       "z": -4.45
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 1.0,
+       "y": 0.8,
+       "z": 0.05
+      },
+      "type": "painting"
+     },
+     {
+      "collision": "none",
+      "id": "mirror_entry",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "wall_south",
+       "height": 1.4,
+       "offset_along": 1.6,
+       "relation": "adjacent"
+      },
+      "name": "Entry Mirror",
+      "position": {
+       "x": 1.6,
+       "y": 1.4,
+       "z": 4.45
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 1.2,
+       "y": 0.9,
+       "z": 0.05
+      },
+      "type": "mirror"
+     },
+     {
+      "collision": "none",
+      "id": "sconce_n",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "wall_north",
+       "height": 1.9,
+       "offset_along": -3.0,
+       "relation": "adjacent"
+      },
+      "name": "Sconce North",
+      "position": {
+       "x": -3.0,
+       "y": 1.9,
+       "z": -4.45
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 0.6,
+       "y": 0.3,
+       "z": 0.1
+      },
+      "type": "sconce"
+     },
+     {
+      "collision": "none",
+      "id": "torch_e",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "wall_east",
+       "height": 1.9,
+       "offset_along": -1.0,
+       "relation": "adjacent"
+      },
+      "name": "Wall Torch",
+      "position": {
+       "x": 5.95,
+       "y": 1.9,
+       "z": -1.0
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": -90,
+       "z": 0
+      },
+      "scale": {
+       "x": 0.5,
+       "y": 0.2,
+       "z": 0.2
+      },
+      "type": "torch"
+     },
+     {
+      "collision": "box",
+      "id": "chandelier_main",
+      "kind": "primitive",
+      "mount": {
+       "anchor": "ceiling",
+       "height": 0.0,
+       "offset_along": 0.0,
+       "relation": "hanging"
+      },
+      "name": "Iron Chandelier",
+      "position": {
+       "x": 1.0,
+       "y": 3.0,
+       "z": 0.0
+      },
+      "primitive": "CubeMesh",
+      "rotation_deg": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      },
+      "scale": {
+       "x": 1.0,
+       "y": 1.0,
+       "z": 1.0
+      },
+      "type": "chandelier"
+     }
+    ],
+    "size": {
+     "x": 12.0,
+     "y": 4.0,
+     "z": 9.0
+    }
+   }
+  ],
+  "schema_version": "1"
+ },
+ "spawn_override": {
+  "facing": true,
+  "pos": [
+   -0.17677669529663692,
+   2.823223304703363
+  ]
+ }
+}

@@ -34,6 +34,7 @@ from godot_builder.emit_tscn import (
     vec3,
 )
 from models.schema import Light, Room, SceneDescription, SceneObject
+from engine.rules import get_rules
 from godot_builder.placement import (
     ASSOCIATION_DEFAULT_CAPS,
     LIGHT_EMITTER_OFFSET,
@@ -50,8 +51,12 @@ from godot_builder.placement import (
 logger = logging.getLogger(__name__)
 
 # --- builder constants (spec §4 mapping + §4.4 / R-8 globals) ------------------
-
-WALL_THICKNESS = 0.1  # meters; walls are boxes this thin along the touched axis
+# WB-022 amendment 2 / Amendment 4 / Amendment 5: WB-027 Phase 1 (spec R-4)
+# sources these from the rule records' `global` section (data/rules/seed.yaml);
+# the GlobalRules model's defaults are the pre-Phase-1 hardcoded values, so a
+# missing rule file yields identical behaviour.
+_RULES_GLOBAL = get_rules().global_
+WALL_THICKNESS = _RULES_GLOBAL.wall_thickness  # walls are boxes this thin along the touched axis
 
 # Builder-neutral flat material colors (constants, not schema fields).
 FLOOR_COLOR = "#8b6f47"  # wood brown
@@ -68,19 +73,19 @@ FILL_LIGHT_ENERGY = 0.2  # wb_fill_light, dim by design (R-8)
 LIGHT_RANGE = 12.0
 # WB-022 amendment 2: wall mounts with a sill at or below this height are
 # treated as floor-reaching (doors/archways) and snapped to y=0.
-WALL_MOUNT_FLOOR_SNAP = 0.25
+WALL_MOUNT_FLOOR_SNAP = _RULES_GLOBAL.wall_mount_floor_snap
 # Amendment 4: automatic clearance pad for wall mounts that reach the
 # floor (doors, hearths) — furniture is kept ~2 m away ("no tables next
 # to the door"), the user's rule from the 154622 walkthrough.
-DOOR_APRON = 1.0
+DOOR_APRON = _RULES_GLOBAL.door_apron
 # Amendment 4: embedded wall mounts must not be thicker than this (the
 # 154622 door was a 1.5 m block; doors sit IN the wall like windows —
 # prompt v8 teaches it, this clamp enforces it deterministically).
-EMBEDDED_THICKNESS_MAX = 0.5
+EMBEDDED_THICKNESS_MAX = _RULES_GLOBAL.embedded_thickness_max
 # Amendment 5: ceiling-hanging fixtures never hang below this height —
 # the 185751 chandelier (2.5 m drop in a 4 m room) walled off head-height
 # space at the room center.
-HANGING_MIN_BOTTOM = 2.0
+HANGING_MIN_BOTTOM = _RULES_GLOBAL.hanging_min_bottom
 
 
 class _EffScale(NamedTuple):
@@ -126,10 +131,6 @@ def _effective_scale(obj: SceneObject, max_y: float | None = None) -> _EffScale:
             obj.name, s.y, sy, HANGING_MIN_BOTTOM,
         )
     return _EffScale(s.x, sy, s.z)
-# WB-023: default parent-child distance caps per association kind (R-5);
-# a child's explicit max_distance overrides its kind default.
-ASSOCIATION_DEFAULT_CAPS = {"furniture_set": 1.5, "decor_group": 2.5}
-
 # WB-023 amendment 3 (R-A1..R-A4) — placement feasibility constants.
 ANGLE_SAMPLES = 24            # donut candidates per ring (R-A1)
 SAMPLING_ESCALATION = 0.5     # outer-radius widening per retry (R-A1)

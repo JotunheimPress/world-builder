@@ -12,12 +12,17 @@ from __future__ import annotations
 from typing import Any
 
 from models.schema import SceneDescription
+from engine.rules import get_rules
 
 # Field notes for the system prompt — teach the BETA schema exactly as
-# models/schema.py defines it (P-2). These notes incorporate the approved
-# beta conventions: windows as near-flat CubeMesh primitives, fire as
-# cosmetic (collision=none) primitives. Keep terse: every token spent
-# describing the schema is a token not spent on the scene (budget rule B-2).
+# models/schema.py defines it (P-2). WB-027 Phase 1 (spec R-5): the
+# placement-behaviour prose the rule records now own (type heights,
+# chair/table spacing numbers, "the builder also enforces…" clauses) has
+# moved to data/rules/seed.yaml; what remains teaches the OUTPUT FORMAT —
+# schema shape, mount syntax, association syntax, semantic instructions.
+# The type vocabulary is generated from the loaded records so a new record
+# extends the vocabulary without a prompt edit.
+_TYPE_VOCAB = " | ".join(get_rules().type_vocabulary())
 _FIELD_NOTES: list[str] = [
     'schema_version: the literal string "1"',
     "name: the scene's short display name (max 80 chars)",
@@ -34,11 +39,10 @@ _FIELD_NOTES: list[str] = [
     " scale as {x, y, z} (meters and degrees; y up, origin at room floor center)",
     "  object.collision: box | cylinder | sphere | mesh | none"
     " (use none for cosmetic-only things like fire or window glass)",
-    "  object.type: door | window | sconce | torch | painting | mirror |"
-    " chandelier | fireplace | table | round_table | chair | bench | shelf |"
-    " rug | barrel | crate | plant — tag EVERY object with its closest type;"
-    " the builder then applies type-correct sizing/mounting defaults (omit"
-    " the field only when no type fits at all)",
+    f"  object.type: {_TYPE_VOCAB}"
+    " — tag EVERY object with its closest type; the builder applies"
+    " type-correct sizing/mounting defaults (omit the field only when no"
+    " type fits at all)",
     "  windows: a thin CubeMesh (near-flat scale on one axis); fire: cosmetic"
     " primitives (e.g. CylinderMesh logs + SphereMesh flames) with collision=none",
     "  wall-mounted objects (windows, doors, paintings, sconces, mirrors,"
@@ -51,16 +55,12 @@ _FIELD_NOTES: list[str] = [
     "    offset_along: meters along the wall from its center (-50..50);"
     " height: meters from the floor to the object's BOTTOM edge for walls"
     " (-50..50; a window's sill)",
-    "    heights (bottom edge): windows 0.8-1.5; paintings 1.4-1.8;"
-    " sconces/torches 1.8-2.2; doors and other floor-reaching openings:"
-    " height EXACTLY 0 — the bottom edge rests on the floor",
     "  floor-standing furniture (tables, chairs, beds, shelves, crates,"
     " barrels): add \"mount\": {\"anchor\": \"floor\", \"relation\": \"on\"}"
     " so the builder rests each piece exactly on the floor — never leave"
     " furniture floating",
     "  chairs/stools go BESIDE tables with clearance (~0.5 m from the table"
-    " edge, not overlapping it); the builder pushes overlapping furniture"
-    " apart deterministically, but place them separated to keep your layout",
+    " edge, not overlapping it)",
     "  associations (keep a table/chair group together): chairs, stools and"
     " other seats around a table get \"parent_id\": <the table's id>,"
     " \"association\": \"furniture_set\"; decorative clusters (vases on a"
@@ -84,17 +84,13 @@ _FIELD_NOTES: list[str] = [
     "  respect stated room proportions: \"twice as long as wide\" means"
     " size.x = 2 x size.z (x is the long axis)",
     "  leave >= 0.5 m of tangent spacing between fixtures mounted on the"
-    " same wall (the builder also enforces this)",
-    "  doors and gates: relation embedded with a THIN thickness like"
-    " windows (scale.z 0.1-0.2) — never adjacent with a thick scale; the"
-    " door panel sits IN the wall opening, protruding only slightly",
+    " same wall",
+    "  doors and gates: relation embedded, thin thickness like windows —"
+    " the door panel sits IN the wall opening",
     "  fixture lights (sconce, fireplace, chandelier): give the light the"
     " SAME mount as its fixture — same anchor, relation, offset_along and"
     " height — or parent_id the light to the fixture object; a fixture's"
     " light is never a free-floating room light",
-    "  chandeliers: ceiling drop (scale.y) must keep the fixture bottom"
-    " above 2.2 m — in a 4 m room that means scale.y <= 1.8; the builder"
-    " clamps drops that hang into head-height space",
     "  objects with mount keep position/rotation_deg but the builder"
     " overrides them from the mount — put the free-placement values you"
     " would use, they are only a fallback",
@@ -125,9 +121,9 @@ _SYSTEM_TEMPLATE = (
 )
 
 
-_PROMPT_VERSION = "wb025-catalog-10"  # v10: catalog type vocabulary line
-# (WB-025 R-3) — objects carry `type` so engine/catalog.py can own sizing/
-# mounting defaults; supersedes v9
+_PROMPT_VERSION = "wb027-rules-11"  # v11: type vocabulary generated from rule
+# records (WB-027 spec R-5); placement-behaviour prose moved to seed.yaml;
+# schema-format notes unchanged. Supersedes v10
 
 
 def _to_chatml(messages: list[dict[str, str]]) -> str:
