@@ -234,6 +234,51 @@ class SolverTests(unittest.TestCase):
         self.assertLessEqual(n, 24)
         SceneDescription.model_validate_json(json.dumps(result.scene_dict))
 
+    def test_opposite_wall_rule(self):
+        """WB-031 R-6.1: fireplaces never share a wall with a door - the
+        prompt's 'main door opposite the fireplace' is a hard constraint."""
+        intent = _tavern_intent(items=[
+            {"type": "fireplace", "count": 1, "place": "wall_north", "note": None},
+            {"type": "door", "count": 1, "place": "wall_north", "note": None},
+        ], pairs=[])
+        result = solve_intent(intent)
+        room = result.scene_dict["rooms"][0]
+        fp = next(o for o in room["objects"] if o.get("type") == "fireplace")
+        # south side of the room (the mount fills in at catalog apply; the
+        # solved position is what the rule controls)
+        self.assertGreater(fp["position"]["z"], 0.0,
+                           msg="fireplace stayed on the door wall (north)")
+        self.assertTrue(any("opposite-wall rule" in w for w in result.warnings))
+        # and the side assertion for the un-moved case: wall_north stays north
+        intent2 = _tavern_intent(items=[
+            {"type": "fireplace", "count": 1, "place": "wall_north", "note": None},
+        ], pairs=[])
+        fp2 = next(o for o in solve_intent(intent2).scene_dict["rooms"][0]["objects"]
+                   if o.get("type") == "fireplace")
+        self.assertLess(fp2["position"]["z"], 0.0,
+                        msg="wall_north fireplace must stay on the north side")
+
+    def test_unplaceable_objects_are_deferred(self):
+        """WB-031 R-6.2: over-fitting requests defer the remainder to
+        needs_placement instead of silently dropping it."""
+        # floor over-fit auto-expands the room (existing feature) - the wall
+        # path is where deferral bites: 5 fireplaces cannot fit a 6 m wall
+        # (n = wall_len // (w + 1.0) = 1)
+        intent = _tavern_intent(
+            items=[{"type": "fireplace", "count": 5,
+                    "place": "wall_north", "note": None}],
+            pairs=[], room={"x": 6.0, "y": 4.5, "z": 6.0})
+        result = solve_intent(intent)
+        tables = [o for o in result.scene_dict["rooms"][0]["objects"]
+                  if o.get("type") == "round_table"]
+        self.assertTrue(result.needs_placement,
+                        msg="over-fit had no needs_placement entry")
+        tables = [o for o in result.scene_dict["rooms"][0]["objects"]
+                  if o.get("type") == "fireplace"]
+        np_entry = result.needs_placement[0]
+        self.assertEqual(np_entry["type"], "fireplace")
+        self.assertEqual(np_entry["count"] + len(tables), 5)
+
     def test_wall_slots_no_stack_on_door(self):
         """WB-034: the 175926 emission - two count=1 sconce items on the
         door's wall, no flank pairs - must allocate into free spans, not

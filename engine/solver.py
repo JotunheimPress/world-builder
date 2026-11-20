@@ -60,6 +60,9 @@ class SolverError(RuntimeError):
 class SolverResult:
     scene_dict: dict
     warnings: list[str] = field(default_factory=list)
+    # WB-031 R-6.2: objects the resolver could not place - omitted from the
+    # scene and surfaced to the user (needs-placement tray).
+    needs_placement: list[dict] = field(default_factory=list)
 
 
 def _resolve_type(type_name: str, records: dict) -> str | None:
@@ -123,6 +126,15 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
     rules = get_rules()
     records = rules.records
     warnings: list[str] = []
+    # WB-031 R-6.2: objects the resolver could not place - omitted from the
+    # scene and surfaced to the user (needs-placement tray).
+    needs_placement: list[dict] = []
+
+    def _defer(type_name: str, count: int, place: str, reason: str) -> None:
+        if count > 0:
+            needs_placement.append(
+                {"type": type_name, "count": count,
+                 "place": place, "reason": reason})
 
     # --- room ------------------------------------------------------------
     # D-4: the model echoes explicit dimensions; a tiny room for a big
@@ -246,6 +258,23 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
                 continue
             floor_items.remove(it)
             place = it.place if it.place and it.place.startswith("wall") else "wall_north"
+            # WB-031 R-6.1 (opposite-wall rule): fireplaces never share a wall
+            # with a door - the prompt's "main door opposite the fireplace" is
+            # a hard constraint, so the hearth moves to the opposite wall.
+            door_walls = {pl for pl, its in wall_items.items()
+                          if any(i.type == "door" for i in its)}
+            if place in door_walls:
+                opp = {"wall_north": "wall_south", "wall_south": "wall_north",
+                       "wall_east": "wall_west", "wall_west": "wall_east"}[place]
+                if opp not in door_walls:
+                    warnings.append(
+                        f"fireplace moved from {place} to {opp} "
+                        "(opposite-wall rule: a door is on this wall)")
+                    place = opp
+                else:
+                    warnings.append(
+                        f"opposite-wall rule: both {place} and {opp} hold doors "
+                        "- keeping the fireplace there")
             fixed, tangent, wall_len, yaw = _wall_axis(place, size)
             entry = CATALOG["fireplace"]
             depth = entry.default_scale[2]
@@ -253,51 +282,8 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
             n = min(it.count, max(1, int(wall_len // (entry.default_scale[0] + 1.0))))
             if n < it.count:
                 warnings.append(f"{it.count} fireplaces don't fit on {place}: placed {n}")
-            usable = wall_len - 2 * WALL_MARGIN
-            offs = [(-usable / 2 + usable * (i + 0.5) / n) for i in range(n)]
-            for off in offs:
-                obj, oid = _new("fireplace")
-                obj["rotation_deg"]["y"] = yaw
-                if tangent == "x":
-                    # WB-034 fix: the wall normal points OUT of the room, so the
-                    # center goes face MINUS half-depth — the old `+ nz` put the
-                    # fireplace THROUGH the wall (z -5.93 on a face at -5.48) and
-                    # left the resolution clamp + door-apron push to clean up.
-                    obj["position"] = {"x": off, "y": 0.0, "z": -fixed - nz * (depth / 2 + 0.05)}
-                else:
-                    obj["position"] = {"x": fixed - nx * (depth / 2 + 0.05), "y": 0.0, "z": off}
-                cx, cz = obj["position"]["x"], obj["position"]["z"]
-                objects.append(obj)
-                fire_centers.append((cx, cz, place))
-                w, _, _ = entry.default_scale
-                # The zone must keep furniture CENTERS away: inflate the
-                # footprint AABB by the largest floor-furniture half-extent
-                # (round_table ~0.9) plus a gap, or a table center at the zone
-                # edge still lands its footprint on the hearth (WB-034).
-                inf = w / 2 + 1.0
-                if tangent == "x":
-                    zones.append((off - inf, off + inf,
-                                  cz - SOLVER_FIRE_CLEAR - inf, cz + SOLVER_FIRE_CLEAR + inf))
-                else:
-                    zones.append((cx - SOLVER_FIRE_CLEAR - inf, cx + SOLVER_FIRE_CLEAR + inf,
-                                  off - inf, off + inf))
-                _add_light(oid, (cx + nx * 0.5, 1.0, cz + nz * 0.5), 2.5, "#ff9944")
-
-
-        # --- fireplaces (floor-mounted, wall-backed) + their clear zones --------
-        fire_centers: list[tuple[float, float, str]] = []
-        for it in list(floor_items):
-            if it.type != "fireplace":
-                continue
-            floor_items.remove(it)
-            place = it.place if it.place and it.place.startswith("wall") else "wall_north"
-            fixed, tangent, wall_len, yaw = _wall_axis(place, size)
-            entry = CATALOG["fireplace"]
-            depth = entry.default_scale[2]
-            nx, nz = _WALL_NORMAL[place]
-            n = min(it.count, max(1, int(wall_len // (entry.default_scale[0] + 1.0))))
-            if n < it.count:
-                warnings.append(f"{it.count} fireplaces don't fit on {place}: placed {n}")
+                _defer("fireplace", it.count - n, place,
+                       f"no wall space on {place} beside existing fixtures")
             usable = wall_len - 2 * WALL_MARGIN
             # WB-034: allocate centers in the largest free spans (doors on the
             # same wall push the hearth along it at SOLVE time, so the
@@ -313,13 +299,14 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
                 obj, oid = _new("fireplace")
                 obj["rotation_deg"]["y"] = yaw
                 if tangent == "x":
-                    # WB-034 fix: the wall normal points OUT of the room, so the
-                    # center goes face MINUS half-depth — the old `+ nz` put the
-                    # fireplace THROUGH the wall (z -5.93 on a face at -5.48) and
-                    # left the resolution clamp + door-apron push to clean up.
-                    obj["position"] = {"x": off, "y": 0.0, "z": -fixed - nz * (depth / 2 + 0.05)}
+                    # WB-034 (corrected): _WALL_NORMAL points INTO the room and
+                    # `fixed` is the SIGNED face coordinate - so the center is
+                    # face + inward_normal * (half-depth + gap). The earlier
+                    # `-fixed` mirrored the face to the opposite side of the
+                    # room and the resolution clamp masked it.
+                    obj["position"] = {"x": off, "y": 0.0, "z": fixed + nz * (depth / 2 + 0.05)}
                 else:
-                    obj["position"] = {"x": fixed - nx * (depth / 2 + 0.05), "y": 0.0, "z": off}
+                    obj["position"] = {"x": fixed + nx * (depth / 2 + 0.05), "y": 0.0, "z": off}
                 cx, cz = obj["position"]["x"], obj["position"]["z"]
                 objects.append(obj)
                 fire_centers.append((cx, cz, place))
@@ -375,7 +362,11 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
                         f"{it.count} {it.type} don't fit on {place} "
                         f"(room {wall_len:.0f} m): placed {n}"
                     )
+                    _defer(it.type, it.count - n, place,
+                           f"no wall space on {place} beside existing fixtures")
                 if n == 0:
+                    _defer(it.type, it.count, place,
+                           "wall is fully occupied")
                     continue
                 offs = None
                 if it.type == "door":
@@ -485,6 +476,8 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
                             f"only {placed} of {it.count} {it.type} fit with "
                             f"{TABLE_MIN_SEPARATION} m spacing in {sx:.0f} x {sz:.0f} m"
                         )
+                        _defer(it.type, it.count - placed, "floor",
+                               f"no floor space with {TABLE_MIN_SEPARATION} m spacing")
                         break
                     grid_pts.append(pt)
                     obj, oid = _new(it.type)
@@ -501,6 +494,8 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
                     pt = _free_floor_point(want)
                     if pt is None:
                         warnings.append(f"only {placed} of {it.count} {it.type} fit on the floor")
+                        _defer(it.type, it.count - placed, "floor",
+                               "no free floor space")
                         break
                     grid_pts.append(pt)
                     obj, oid = _new(it.type)
@@ -639,5 +634,6 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
             "facing_deg": 0.0,
         },
     }
-    return SolverResult(scene_dict=scene, warnings=warnings)
+    return SolverResult(scene_dict=scene, warnings=warnings,
+                        needs_placement=needs_placement)
 
