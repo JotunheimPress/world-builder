@@ -14,12 +14,15 @@ door-apron and fireplace clear zones, fixture lights, over-count warnings.
 from __future__ import annotations
 
 import math
+import logging
 import re
 from dataclasses import dataclass, field
 
 from models.intent import IntentOutput, IntentItem
 from engine.catalog import CATALOG
 from engine.rules import get_rules
+
+log = logging.getLogger(__name__)
 
 # schema G-3: at most 24 objects / 24 lights per room
 MAX_OBJECTS = 24
@@ -345,6 +348,17 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
                 return (x, z)
             return None
 
+        # A-2 evidence (WB-030): log what the intent actually asked for, so a
+        # missing-object defect can be attributed to model emission vs solver.
+        log.info("intent items: %s", ", ".join(
+            f"{it.type}x{it.count}" for it in floor_items) or "(none)")
+        if table_pts and not any(
+            _count_per_for(records, it.type) is not None for it in floor_items
+        ):
+            warnings.append(
+                f"{len(table_pts)} table(s) placed but no seating requested — "
+                "add chairs (the intent did not emit a seating item)"
+            )
         seat_items: list[IntentItem] = []
         for it in floor_items:
             entry = CATALOG[it.type]

@@ -68,6 +68,7 @@ def build_payload(result, prompt: str) -> dict:
         "repaired": result.repaired,
         "generations": [generation_meta(g) for g in result.generations],
         "catalog_notes": catalog_notes,
+        "solver_warnings": list(getattr(result, "solver_warnings", None) or []),
         "resolved": resolved,
     }
     global LAST

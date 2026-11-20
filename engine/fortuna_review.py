@@ -136,6 +136,21 @@ def scene_state(scene: dict) -> str:
                               else f"{n} on the {w}" for w, n in sorted(mounts.items()))
         noun = "object" if len(objs) == 1 else "objects"
         facts.append(f"{otype}: {len(objs)} {noun} ({mount_txt}).")
+        # WB-030: floor-anchored objects pushed against a wall (fireplaces!) —
+        # the hearth-wall question is unanswerable unless the facts locate them.
+        if otype in ("fireplace", "hearth"):
+            half_x = (size.get("x") or 0.0) / 2
+            half_z = (size.get("z") or 0.0) / 2
+            for obj in objs:
+                pos = obj.get("position") or {}
+                x, z = pos.get("x", 0.0), pos.get("z", 0.0)
+                if abs(x) >= half_x - 0.8 and abs(x) > abs(z):
+                    wall = "west" if x < 0 else "east"
+                elif abs(z) >= half_z - 0.8:
+                    wall = "north" if z < 0 else "south"
+                else:
+                    continue
+                facts.append(f"Note: one {otype} stands against the {wall} wall.")
     lights = ((scene.get("rooms") or [{}])[0].get("lights")) or []
     if lights:
         facts.append(f"{len(lights)} light source(s).")
