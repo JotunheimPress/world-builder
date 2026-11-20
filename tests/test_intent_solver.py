@@ -234,6 +234,52 @@ class SolverTests(unittest.TestCase):
         self.assertLessEqual(n, 24)
         SceneDescription.model_validate_json(json.dumps(result.scene_dict))
 
+    def test_wall_slots_no_stack_on_door(self):
+        """WB-034: the 175926 emission - two count=1 sconce items on the
+        door's wall, no flank pairs - must allocate into free spans, not
+        stack on the door (both sconces landed at the door position)."""
+        intent = _tavern_intent(items=[
+            {"type": "door", "count": 1, "place": "wall_south", "note": None},
+            {"type": "sconce", "count": 1, "place": "wall_south", "note": None},
+            {"type": "sconce", "count": 1, "place": "wall_south", "note": None},
+            {"type": "round_table", "count": 2, "place": "floor", "note": None},
+        ], pairs=[])
+        result = solve_intent(intent)
+        room = result.scene_dict["rooms"][0]
+        door = next(o for o in room["objects"]
+                    if o.get("type") == "door"
+                    and o["mount"]["anchor"] == "wall_south")
+        sconces = [o for o in room["objects"] if o.get("type") == "sconce"]
+        self.assertEqual(len(sconces), 2)
+        door_off = door["mount"]["offset_along"]
+        for o in sconces:
+            off = o["mount"]["offset_along"]
+            self.assertNotAlmostEqual(off, door_off, places=2,
+                                      msg=f"sconce {o['id']} stacked on the door")
+        # and the sconces do not overlap each other
+        offs = sorted(o["mount"]["offset_along"] for o in sconces)
+        self.assertGreater(offs[1] - offs[0], 0.3 + 0.3,
+                           msg=f"sconces overlap each other: {offs}")
+
+    def test_fireplace_reserves_wall_span_from_sconces(self):
+        """WB-034: the hearth reserves its wall span - sconces on the same
+        wall allocate around it (the 180444 plan-projection overlap)."""
+        intent = _tavern_intent(items=[
+            {"type": "fireplace", "count": 1, "place": "wall_south", "note": None},
+            {"type": "door", "count": 1, "place": "wall_south", "note": None},
+            {"type": "sconce", "count": 2, "place": "wall_south", "note": None},
+        ], pairs=[])
+        result = solve_intent(intent)
+        room = result.scene_dict["rooms"][0]
+        fp = next(o for o in room["objects"] if o.get("type") == "fireplace")
+        sconces = [o for o in room["objects"] if o.get("type") == "sconce"]
+        self.assertEqual(len(sconces), 2)
+        fp_x = fp["position"]["x"]
+        for o in sconces:
+            sx = o["position"]["x"]
+            self.assertFalse(abs(sx - fp_x) < 1.2 + 0.15,
+                             msg=f"sconce {o['id']} at {sx} overlaps the hearth at {fp_x}")
+
     def test_default_chair_rings_when_intent_omits_seating(self):
         """WB-034 B2: the intent model intermittently omits seating (2 of 5
         A-2 tavern runs had tables with no chairs). Tables + no seat item

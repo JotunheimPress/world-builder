@@ -215,70 +215,30 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
             else:
                 floor_items.append(it)
 
-        # --- wall fixtures ------------------------------------------------------
-        door_pos: list[tuple[float, float, str]] = []  # (centre, width, wall) per door
+        # --- wall slots: fireplaces first (wall-backed anchors), then fixtures --
+        # WB-034: per-wall occupied along-spans. Fireplaces register first
+        # (they are the big wall-backed anchors), so sconces/windows allocate
+        # into the FREE spans instead of stacking on a door or hearth.
+        wall_occupied: dict[str, list[tuple[float, float]]] = {}
 
-        def _door_apron_rect(off: float, width: float, place: str):
-            if place == "wall_north":
-                return (off - width / 2 - 0.3, off + width / 2 + 0.3,
-                        -sz / 2, -sz / 2 + SOLVER_APRON)
-            if place == "wall_south":
-                return (off - width / 2 - 0.3, off + width / 2 + 0.3,
-                        sz / 2 - SOLVER_APRON, sz / 2)
-            if place == "wall_west":
-                return (-sx / 2, -sx / 2 + SOLVER_APRON,
-                        off - width / 2 - 0.3, off + width / 2 + 0.3)
-            return (sx / 2 - SOLVER_APRON, sx / 2,
-                    off - width / 2 - 0.3, off + width / 2 + 0.3)
+        def _free_spans(place: str, usable_half: float) -> list[tuple[float, float]]:
+            occ = sorted(wall_occupied.get(place, []))
+            spans: list[tuple[float, float]] = []
+            cur = -usable_half
+            for lo, hi in occ:
+                if lo > cur:
+                    spans.append((cur, lo))
+                cur = max(cur, hi)
+            if cur < usable_half:
+                spans.append((cur, usable_half))
+            return spans
 
-        for place, items in wall_items.items():
-            fixed, tangent, wall_len, yaw = _wall_axis(place, size)
-            items.sort(key=lambda it: 0 if it.type == "door" else 1)
-            for it in items:
-                entry = CATALOG[it.type]
-                width = entry.default_scale[0]
-                fit = max(1, int((wall_len - 2 * WALL_MARGIN) // (width + TANGENT_GAP)))
-                n = min(it.count, fit)
-                if n < it.count:
-                    warnings.append(
-                        f"{it.count} {it.type} don't fit on {place} "
-                        f"(room {wall_len:.0f} m): placed {n}"
-                    )
-                if n == 0:
-                    continue
-                if it.type == "door":
-                    offs = [((i - (n - 1) / 2.0) * (width + 1.0)) for i in range(n)]
-                elif (it.type in {p.a for p in intent.pairs if p.kind == "flank"}
-                      and any(d[2] == place for d in door_pos)):
-                    dz = next(d for d in door_pos if d[2] == place)
-                    side = 1.0 if door_pos.index(dz) % 2 == 0 else -1.0
-                    offs = [dz[0] + side * (dz[1] / 2 + width / 2 + TANGENT_GAP)]
-                    n = 1
-                else:
-                    usable = wall_len - 2 * WALL_MARGIN
-                    offs = [(-usable / 2 + usable * (i + 0.5) / n) for i in range(n)]
-                for off in offs:
-                    obj, oid = _new(it.type)
-                    obj["rotation_deg"]["y"] = yaw
-                    pos = ({"x": off, "y": 0.0, "z": fixed} if tangent == "x"
-                           else {"x": fixed, "y": 0.0, "z": off})
-                    obj["position"] = pos
-                    rec = records[it.type]
-                    if rec.mount is not None:
-                        obj["mount"] = {
-                            "anchor": place, "relation": rec.mount.relation,
-                            "offset_along": round(off, 3),
-                            "height": rec.mount.height,
-                        }
-                    objects.append(obj)
-                    if it.type == "door":
-                        zones.append(_door_apron_rect(off, width, place))
-                        door_pos.append((off, width, place))
-                    if it.type in ("sconce", "torch"):
-                        nx, nz = _WALL_NORMAL[place]
-                        mh = rec.mount.height if rec.mount else 1.9
-                        _add_light(oid, (pos["x"] + nx * 0.3, mh + 0.1, pos["z"] + nz * 0.3),
-                                   1.5, "#ffcc88", "spot")
+        def _allocate_center(place: str, usable_half: float) -> float:
+            """Center of the largest free span on this wall (greedy)."""
+            spans = _free_spans(place, usable_half)
+            lo, hi = max(spans, key=lambda sp: sp[1] - sp[0])
+            return (lo + hi) / 2
+
         # --- fireplaces (floor-mounted, wall-backed) + their clear zones --------
         fire_centers: list[tuple[float, float, str]] = []
         for it in list(floor_items):
@@ -323,6 +283,152 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
                                   off - inf, off + inf))
                 _add_light(oid, (cx + nx * 0.5, 1.0, cz + nz * 0.5), 2.5, "#ff9944")
 
+
+        # --- fireplaces (floor-mounted, wall-backed) + their clear zones --------
+        fire_centers: list[tuple[float, float, str]] = []
+        for it in list(floor_items):
+            if it.type != "fireplace":
+                continue
+            floor_items.remove(it)
+            place = it.place if it.place and it.place.startswith("wall") else "wall_north"
+            fixed, tangent, wall_len, yaw = _wall_axis(place, size)
+            entry = CATALOG["fireplace"]
+            depth = entry.default_scale[2]
+            nx, nz = _WALL_NORMAL[place]
+            n = min(it.count, max(1, int(wall_len // (entry.default_scale[0] + 1.0))))
+            if n < it.count:
+                warnings.append(f"{it.count} fireplaces don't fit on {place}: placed {n}")
+            usable = wall_len - 2 * WALL_MARGIN
+            # WB-034: allocate centers in the largest free spans (doors on the
+            # same wall push the hearth along it at SOLVE time, so the
+            # resolution-time apron slide becomes a no-op).
+            offs = []
+            for _i in range(n):
+                off = _allocate_center(place, usable / 2)
+                offs.append(off)
+                wall_occupied.setdefault(place, []).append(
+                    (off - entry.default_scale[0] / 2 - 0.25,
+                     off + entry.default_scale[0] / 2 + 0.25))
+            for off in offs:
+                obj, oid = _new("fireplace")
+                obj["rotation_deg"]["y"] = yaw
+                if tangent == "x":
+                    # WB-034 fix: the wall normal points OUT of the room, so the
+                    # center goes face MINUS half-depth — the old `+ nz` put the
+                    # fireplace THROUGH the wall (z -5.93 on a face at -5.48) and
+                    # left the resolution clamp + door-apron push to clean up.
+                    obj["position"] = {"x": off, "y": 0.0, "z": -fixed - nz * (depth / 2 + 0.05)}
+                else:
+                    obj["position"] = {"x": fixed - nx * (depth / 2 + 0.05), "y": 0.0, "z": off}
+                cx, cz = obj["position"]["x"], obj["position"]["z"]
+                objects.append(obj)
+                fire_centers.append((cx, cz, place))
+                # WB-034: the hearth reserves its wall span so wall fixtures
+                # (sconces/windows) allocate around it, not on top of it.
+                half_w = entry.default_scale[0] / 2
+                wall_occupied.setdefault(place, []).append(
+                    (cx - half_w - 0.25, cx + half_w + 0.25) if tangent == "x"
+                    else (cz - half_w - 0.25, cz + half_w + 0.25))
+                w, _, _ = entry.default_scale
+                # The zone must keep furniture CENTERS away: inflate the
+                # footprint AABB by the largest floor-furniture half-extent
+                # (round_table ~0.9) plus a gap, or a table center at the zone
+                # edge still lands its footprint on the hearth (WB-034).
+                inf = w / 2 + 1.0
+                if tangent == "x":
+                    zones.append((off - inf, off + inf,
+                                  cz - SOLVER_FIRE_CLEAR - inf, cz + SOLVER_FIRE_CLEAR + inf))
+                else:
+                    zones.append((cx - SOLVER_FIRE_CLEAR - inf, cx + SOLVER_FIRE_CLEAR + inf,
+                                  off - inf, off + inf))
+                _add_light(oid, (cx + nx * 0.5, 1.0, cz + nz * 0.5), 2.5, "#ff9944")
+
+
+        # --- wall fixtures ------------------------------------------------------
+        door_pos: list[tuple[float, float, str]] = []  # (centre, width, wall) per door
+
+        def _door_apron_rect(off: float, width: float, place: str):
+            if place == "wall_north":
+                return (off - width / 2 - 0.3, off + width / 2 + 0.3,
+                        -sz / 2, -sz / 2 + SOLVER_APRON)
+            if place == "wall_south":
+                return (off - width / 2 - 0.3, off + width / 2 + 0.3,
+                        sz / 2 - SOLVER_APRON, sz / 2)
+            if place == "wall_west":
+                return (-sx / 2, -sx / 2 + SOLVER_APRON,
+                        off - width / 2 - 0.3, off + width / 2 + 0.3)
+            return (sx / 2 - SOLVER_APRON, sx / 2,
+                    off - width / 2 - 0.3, off + width / 2 + 0.3)
+
+        for place, items in wall_items.items():
+            fixed, tangent, wall_len, yaw = _wall_axis(place, size)
+            usable_half = (wall_len - 2 * WALL_MARGIN) / 2
+            occ = wall_occupied.setdefault(place, [])
+            items.sort(key=lambda it: 0 if it.type == "door" else 1)
+            for it in items:
+                entry = CATALOG[it.type]
+                width = entry.default_scale[0]
+                fit = max(1, int((wall_len - 2 * WALL_MARGIN) // (width + TANGENT_GAP)))
+                n = min(it.count, fit)
+                if n < it.count:
+                    warnings.append(
+                        f"{it.count} {it.type} don't fit on {place} "
+                        f"(room {wall_len:.0f} m): placed {n}"
+                    )
+                if n == 0:
+                    continue
+                offs = None
+                if it.type == "door":
+                    offs = [((i - (n - 1) / 2.0) * (width + 1.0)) for i in range(n)]
+                elif (it.type in {p.a for p in intent.pairs if p.kind == "flank"}
+                      and any(d[2] == place for d in door_pos)):
+                    # WB-034: honor the intent's flank pair, but only if the
+                    # span is free (the hearth may already reserve this wall);
+                    # try both sides before falling back to allocation.
+                    dz = next(d for d in door_pos if d[2] == place)
+                    for side in (1.0, -1.0):
+                        flank = dz[0] + side * (dz[1] / 2 + width / 2 + TANGENT_GAP)
+                        lo, hi = flank - width / 2, flank + width / 2
+                        if all(hi <= olo or lo >= ohi for olo, ohi in occ):
+                            offs = [flank]
+                            n = 1
+                            break
+                if offs is None:
+                    # WB-034 wall-slot allocation: largest free span center per
+                    # item (greedy), instead of blind centering that stacked
+                    # fixtures onto doors/hearths (the 175926 run).
+                    offs = []
+                    for _i in range(n):
+                        off = _allocate_center(place, usable_half)
+                        offs.append(off)
+                        occ.append((off - width / 2 - TANGENT_GAP / 2,
+                                    off + width / 2 + TANGENT_GAP / 2))
+                for off in offs:
+                    if it.type == "door":
+                        occ.append((off - width / 2 - TANGENT_GAP / 2,
+                                    off + width / 2 + TANGENT_GAP / 2))
+                for off in offs:
+                    obj, oid = _new(it.type)
+                    obj["rotation_deg"]["y"] = yaw
+                    pos = ({"x": off, "y": 0.0, "z": fixed} if tangent == "x"
+                           else {"x": fixed, "y": 0.0, "z": off})
+                    obj["position"] = pos
+                    rec = records[it.type]
+                    if rec.mount is not None:
+                        obj["mount"] = {
+                            "anchor": place, "relation": rec.mount.relation,
+                            "offset_along": round(off, 3),
+                            "height": rec.mount.height,
+                        }
+                    objects.append(obj)
+                    if it.type == "door":
+                        zones.append(_door_apron_rect(off, width, place))
+                        door_pos.append((off, width, place))
+                    if it.type in ("sconce", "torch"):
+                        nx, nz = _WALL_NORMAL[place]
+                        mh = rec.mount.height if rec.mount else 1.9
+                        _add_light(oid, (pos["x"] + nx * 0.3, mh + 0.1, pos["z"] + nz * 0.3),
+                                   1.5, "#ffcc88", "spot")
         # --- ceiling fixtures ----------------------------------------------------
         for it in ceiling_items:
             obj, oid = _new(it.type)
