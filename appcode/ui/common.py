@@ -49,3 +49,9 @@ def attr(element, name: str) -> str:
 def closest(event, selector: str):
     target = event.target
     return target.closest(selector) if target and hasattr(target, "closest") else None
+
+
+def container_of(cell):
+    """The DOM element of a wapyt layout cell (``get_cell`` returns the cell
+    object, whose container the theme foot / trays append into)."""
+    return cell.getContainer() if hasattr(cell, "getContainer") else cell

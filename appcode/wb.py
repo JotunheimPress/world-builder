@@ -45,7 +45,7 @@ from wapyt import (
     message,
 )
 
-from ui.common import attr, closest, get_el, spawn
+from ui.common import attr, closest, container_of, get_el, spawn
 from ui.plan_view import PlanView
 from ui.themes import apply as apply_theme
 from ui.themes import current as current_theme
