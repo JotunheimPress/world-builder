@@ -391,3 +391,48 @@ with Rhapsode and The Spire VR runtime.
   decisions above need settling first).
 - **Acceptance:** spec written and settled; history persists and restores;
   theme picker + auto toggle live in the top bar; suites green.
+
+
+### WB-032 - Public-facing World Builder repo (secrets-scrubbed, MIT)
+- **Priority:** P1 (unblocks the public ecosystem Brian is building)
+- **Added:** 2026-11-20 (Brian: new public repo for ai_ecosystem under MIT;
+  easier to create the public repo fresh than to scrub the existing one).
+- **Description:** Create a public-facing World Builder repo from scratch
+  (per Brian's recommendation) rather than cleaning history:
+  1. **Secrets/content audit** of everything that ships: tokens/paths
+     (127.0.0.1, /home/manticore, machine names), personal notes in specs,
+     internal cross-references, the `ref/` directory, install logs.
+  2. **LICENSE** (MIT, matching ai_ecosystem), a public **README**
+     (what World Builder is, prerequisites, quickstart), and a
+     **frontend.json** consistent with the ai_ecosystem contract.
+  3. **What ships**: engine/, models/, godot_builder/, appcode/, the
+     templates/godot_project rig, tests. What stays private: data/ (scenes,
+     learned rules, library), internal design/spec/task docs (WB-*),
+     .gitignore'd state.
+  4. **Reconciliation plan with Brian**: ai_ecosystem will get explicit
+     frontend installing and private-frontend support; World Builder is the
+     private frontend that installs from the private repo while the public
+     repo documents the integration.
+- **Cross-references:** WB-033 (wiki docs conversion). Brian's ai_ecosystem
+  repo (public, MIT) is the model to follow.
+- **Acceptance:** public repo created with scrubbed content, MIT LICENSE,
+  README + frontend.json, and a documented sync path private -> public.
+
+
+### WB-033 - Documentation conversion to public wiki format
+- **Priority:** P2 (pairs with WB-032; public repo needs its wiki)
+- **Added:** 2026-11-20 (Brian introduced wiki documentation in ai-stack;
+  World Builder should mirror it).
+- **Description:** Mirror ai-stack's `docs/wiki/` structure in World
+  Builder: a **user guide** (what World Builder does, install, generating a
+  scene, the plan view, second opinions, troubleshooting) and a **developer
+  guide** (architecture: intent->solver->catalog->placement pipeline,
+  pytincture/wapyt frontend, BFF conventions, Godot builder handoff) —
+  written for the public, derived from our internal design/spec/task docs
+  without exposing internal process (WB-* planning, cross-agent notes,
+  defect tallies). Publish via the same `publish-wiki.sh` mechanism ai-stack
+  uses (Brian's pattern).
+- **Cross-references:** WB-032 (public repo), ai-stack `docs/wiki/` (the
+  template), `docs/publish-wiki.sh` in ai-stack (the publishing mechanism).
+- **Acceptance:** wiki source in the public repo (user + developer guides),
+  published to the GitHub wiki, no internal-process content.
