@@ -361,13 +361,6 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
         # missing-object defect can be attributed to model emission vs solver.
         log.info("intent items: %s", ", ".join(
             f"{it.type}x{it.count}" for it in floor_items) or "(none)")
-        if table_pts and not any(
-            _count_per_for(records, it.type) is not None for it in floor_items
-        ):
-            warnings.append(
-                f"{len(table_pts)} table(s) placed but no seating requested — "
-                "add chairs (the intent did not emit a seating item)"
-            )
         seat_items: list[IntentItem] = []
         for it in floor_items:
             entry = CATALOG[it.type]
@@ -414,6 +407,17 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
                     placed += 1
 
         # --- count_per: seat rings around their tables (D-3: code-owned) --------
+        # WB-034 B2: the intent model intermittently omits seating (A-2: 2 of
+        # 5 tavern runs had tables with no chairs). When tables were placed
+        # and the intent emitted no seat item, default to chair rings - the
+        # chair's count_per relation decides how many per table.
+        if table_pts and not seat_items:
+            if records.get("chair") is not None and _count_per_for(records, "chair") is not None:
+                seat_items.append(IntentItem(type="chair", count=1))
+                warnings.append(
+                    "no seating requested for the table(s) — defaulting to "
+                    "chair rings (count_per)"
+                )
         for it in seat_items:
             cp = _count_per_for(records, it.type) or {}
             per_map = cp.get("by_diameter") or {}

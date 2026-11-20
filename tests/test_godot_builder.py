@@ -1306,3 +1306,61 @@ class TestAssociationCaps(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
+
+
+class WallTangentApronPushTest(unittest.TestCase):
+    """WB-034: a wall-backed hearth pushed by a floor-reaching wall mount
+    (door apron) must slide ALONG the wall - staying on it - clear of the
+    apron, not be pushed into the room (the 174926 run: fireplace 1.15 m
+    off the S wall)."""
+
+    def _scene(self):
+        from models.schema import SceneDescription
+        scene = {
+            "schema_version": "1",
+            "name": "Common Room",
+            "description": "tavern common room",
+            "rooms": [{
+                "id": "common_room", "name": "Common Room",
+                "size": {"x": 14.0, "y": 7.0, "z": 11.0},
+                "objects": [
+                    {"id": "door_01", "name": "Main Door", "kind": "primitive",
+                     "primitive": "CubeMesh", "position": {"x": 0.0, "y": 0.0, "z": 5.48},
+                     "rotation_deg": {"x": 0, "y": 0, "z": 0},
+                     "scale": {"x": 1.2, "y": 2.2, "z": 0.2}, "collision": "box",
+                     "mount": {"anchor": "wall_south", "relation": "embedded", "height": 0.0}},
+                    {"id": "sconce_01", "name": "Sconce 1", "kind": "primitive",
+                     "primitive": "CubeMesh", "position": {"x": -3.2, "y": 1.9, "z": 5.43},
+                     "rotation_deg": {"x": 0, "y": 0, "z": 0},
+                     "scale": {"x": 0.3, "y": 0.3, "z": 0.1}, "collision": "none",
+                     "mount": {"anchor": "wall_south", "relation": "adjacent", "height": 1.9}},
+                    {"id": "sconce_02", "name": "Sconce 2", "kind": "primitive",
+                     "primitive": "CubeMesh", "position": {"x": 3.2, "y": 1.9, "z": 5.43},
+                     "rotation_deg": {"x": 0, "y": 0, "z": 0},
+                     "scale": {"x": 0.3, "y": 0.3, "z": 0.1}, "collision": "none",
+                     "mount": {"anchor": "wall_south", "relation": "adjacent", "height": 1.9}},
+                    {"id": "fireplace_01", "name": "Fireplace", "kind": "primitive",
+                     "primitive": "CubeMesh", "position": {"x": 0.0, "y": 0.0, "z": 5.03},
+                     "rotation_deg": {"x": 0, "y": 180, "z": 0},
+                     "scale": {"x": 2.4, "y": 1.6, "z": 0.8}, "collision": "box",
+                     "mount": {"anchor": "floor", "relation": "on", "height": 0.0}},
+                ],
+                "lights": [],
+            }],
+            "player_spawn": {"position": {"x": 0.0, "y": 0.0, "z": 4.28}, "facing_deg": 0.0},
+        }
+        return SceneDescription.model_validate(scene)
+
+    def test_fireplace_stays_on_the_wall(self):
+        from godot_builder.build import _placement_passes
+        derived, _spawn = _placement_passes(self._scene())
+        fp = derived["fireplace_01"]
+        # stays ON the S wall (face at 5.48, depth 0.8 -> center ~5.03)
+        self.assertAlmostEqual(fp[0][2], 5.03, delta=0.3,
+                               msg=f"fireplace pushed off the wall: z={fp[0][2]}")
+        # clear of the door apron (door half 0.6 + apron 1.0)
+        fp_lo, fp_hi = fp[0][0] - 1.25, fp[0][0] + 1.25
+        self.assertFalse(fp_lo < 1.6 and -1.6 < fp_hi,
+                         msg=f"fireplace still overlaps the door apron: x={fp[0][0]}")
+        self.assertTrue(any("slid along" in w for w in fp[2]),
+                        msg=f"expected a wall-slide warning, got {fp[2]}")

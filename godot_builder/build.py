@@ -78,6 +78,9 @@ WALL_MOUNT_FLOOR_SNAP = _RULES_GLOBAL.wall_mount_floor_snap
 # floor (doors, hearths) — furniture is kept ~2 m away ("no tables next
 # to the door"), the user's rule from the 154622 walkthrough.
 DOOR_APRON = _RULES_GLOBAL.door_apron
+# WB-034: types the solver mounts wall-backed (floor anchor, back edge at
+# the wall face). Their apron pushes are constrained to the wall tangent.
+WALL_BACKED_TYPES = frozenset({"fireplace", "hearth"})
 # Amendment 4: embedded wall mounts must not be thicker than this (the
 # 154622 door was a 1.5 m block; doors sit IN the wall like windows —
 # prompt v8 teaches it, this clamp enforces it deterministically).
@@ -654,6 +657,62 @@ def _resolve_overlaps(
                 x_in = abs(nbx) + hbx <= sx / 2.0 + 1e-9
                 z_in = abs(nbz) + hbz <= sz / 2.0 + 1e-9
                 use_x = (x_in and not z_in) or (x_in == z_in and px <= pz)
+
+                # WB-034: a WALL-BACKED floor piece (a hearth) pushed by a
+                # floor-reaching wall mount (a door) must slide ALONG the
+                # wall, not into the room - the hearth's whole point is its
+                # wall. tangent_push_out (R-A2) lands it clear of the door's
+                # apron AND this wall's other mounted fixtures (sconces),
+                # which are collision-none and never push back on their own.
+                cause_wall = (cause.mount.anchor
+                              if cause.mount is not None
+                              and str(cause.mount.anchor).startswith("wall")
+                              else None)
+                mover_wall = None
+                # Wall-backed pieces only: the solver wall-backs fireplaces
+                # (hearth alias) specifically - a generic table near a wall
+                # keeps the regular shell-aware push.
+                if (mover.mount is not None and mover.mount.anchor == "floor"
+                        and mover.type in WALL_BACKED_TYPES):
+                    bx_c, bz_c = bx, bz
+                    if abs(bx_c) >= sx / 2.0 - 1.2:
+                        mover_wall = "wall_west" if bx_c < 0 else "wall_east"
+                    elif abs(bz_c) >= sz / 2.0 - 1.2:
+                        mover_wall = "wall_north" if bz_c < 0 else "wall_south"
+                if cause_wall is not None and mover_wall == cause_wall:
+                    tangent_x = cause_wall in ("wall_north", "wall_south")
+                    wall_len = sx if tangent_x else sz
+                    desired = bx if tangent_x else bz
+                    half = hbx if tangent_x else hbz
+                    occupied = []
+                    for o in objects:
+                        if o.id in (cause.id, mover.id) or o.mount is None:
+                            continue
+                        if o.mount.anchor != cause_wall:
+                            continue
+                        (ox, _, oz), oeul, _ = derived[o.id]
+                        oe = _effective_scale(o)
+                        ohx, ohz = _yaw_half_extents((oe.x, oe.y, oe.z), oeul[1])
+                        occupied.append((ox if tangent_x else oz,
+                                         ohx if tangent_x else ohz))
+                    # the cause's own apron claims its wall span too
+                    ca, _, cz2 = derived[cause.id][0]
+                    ca_eff = _effective_scale(cause)
+                    ca_hx, ca_hz = _yaw_half_extents((ca_eff.x, ca_eff.y, ca_eff.z), derived[cause.id][1][1])
+                    occupied.append((ca if tangent_x else cz2,
+                                     (ca_hx if tangent_x else ca_hz) + DOOR_APRON))
+                    new_along = tangent_push_out(desired, half, occupied,
+                                                 wall_len / 2.0)
+                    b_warns.append(
+                        f"slid along {cause_wall} clear of {cause.id} "
+                        f"({desired:.2f} -> {new_along:.2f})"
+                    )
+                    if tangent_x:
+                        derived[mover.id] = ((new_along, by, bz), b_eul, b_warns)
+                    else:
+                        derived[mover.id] = ((bx, by, new_along), b_eul, b_warns)
+                    continue
+
                 if use_x:
                     b_warns.append(
                         f"pushed out of {cause.id} along x (dx {dx:.2f} -> "

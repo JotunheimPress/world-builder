@@ -234,6 +234,23 @@ class SolverTests(unittest.TestCase):
         self.assertLessEqual(n, 24)
         SceneDescription.model_validate_json(json.dumps(result.scene_dict))
 
+    def test_default_chair_rings_when_intent_omits_seating(self):
+        """WB-034 B2: the intent model intermittently omits seating (2 of 5
+        A-2 tavern runs had tables with no chairs). Tables + no seat item
+        must still produce chair rings via the chair's count_per relation."""
+        intent = _tavern_intent()
+        # strip every seating item the fixture emitted
+        intent.items = [i for i in intent.items
+                        if getattr(i, "type", "") not in ("chair", "bench")]
+        result = solve_intent(intent)
+        chairs = [o for o in result.scene_dict["rooms"][0]["objects"]
+                  if o.get("type") == "chair"]
+        tables = [o for o in result.scene_dict["rooms"][0]["objects"]
+                  if o.get("type") in ("table", "round_table")]
+        self.assertTrue(tables, "no tables placed")
+        self.assertTrue(chairs, "tables placed but default chair rings did not fire")
+        self.assertTrue(any("defaulting to" in w for w in result.warnings))
+
     def test_fireplace_wall_backed_inside_the_room(self):
         """WB-034 fix: the solver placed wall-backed fireplaces THROUGH the
         wall (center z -5.93 on a face at -5.48; sign error against the
