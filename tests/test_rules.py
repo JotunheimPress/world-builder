@@ -259,8 +259,11 @@ class GoldenPlacementTests(unittest.TestCase):
         self.assertEqual(set(derived), set(self.golden["derived"]))
         for oid, exp in self.golden["derived"].items():
             pos, yaw, warnings = derived[oid]
-            self.assertEqual(list(pos), exp["position"], f"{oid} position")
-            self.assertEqual(list(yaw), exp["yaw"], f"{oid} yaw")
+            # WB-034: compare at 10 decimals — float noise past that point is
+            # not placement drift (pi-derived yaws, push arithmetic).
+            self.assertEqual([round(v, 10) for v in pos], exp["position"],
+                             f"{oid} position")
+            self.assertEqual([round(v, 10) for v in yaw], exp["yaw"], f"{oid} yaw")
             self.assertEqual(warnings, exp["warnings"], f"{oid} warnings")
 
     def test_spawn_override_identical(self):

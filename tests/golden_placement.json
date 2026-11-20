@@ -1,138 +1,43 @@
 {
  "derived": {
-  "bar_counter": {
-   "position": [
-    -5.5,
-    0.55,
-    0.0
-   ],
-   "warnings": [],
-   "yaw": [
-    0.0,
-    1.5707963267948966,
-    0.0
-   ]
-  },
-  "barrel_b1": {
-   "position": [
-    -5.3,
-    0.45,
-    2.45
-   ],
-   "warnings": [
-    "pushed out of bar_counter along z (dz 2.20 -> 2.45)"
-   ],
-   "yaw": [
-    0.0,
-    0.0,
-    0.0
-   ]
-  },
-  "barrel_b2": {
-   "position": [
-    -5.3,
-    0.45,
-    3.1500000000000004
-   ],
-   "warnings": [
-    "pushed out of barrel_b1 along z (dz 0.55 -> 0.70)"
-   ],
-   "yaw": [
-    0.0,
-    0.0,
-    0.0
-   ]
-  },
-  "bench_hearth": {
-   "position": [
-    -3.0,
-    0.25,
-    -3.2
-   ],
-   "warnings": [],
-   "yaw": [
-    0.0,
-    1.5707963267948966,
-    0.0
-   ]
-  },
-  "chair_a1": {
-   "position": [
-    1.5,
-    0.45,
-    1.8727922061357856
-   ],
-   "warnings": [],
-   "yaw": [
-    0.0,
-    0.0,
-    0.0
-   ]
-  },
-  "chair_a2": {
-   "position": [
-    1.5000000000000002,
-    0.45,
-    -0.8727922061357856
-   ],
-   "warnings": [],
-   "yaw": [
-    0.0,
-    3.141592653589793,
-    0.0
-   ]
-  },
-  "chair_b1": {
-   "position": [
-    4.5,
-    0.45,
-    1.8727922061357856
-   ],
-   "warnings": [],
-   "yaw": [
-    0.0,
-    0.0,
-    0.0
-   ]
-  },
-  "chandelier_main": {
-   "position": [
-    1.0,
-    3.5,
-    0.0
-   ],
-   "warnings": [],
-   "yaw": [
-    0.0,
-    0.0,
-    0.0
-   ]
-  },
-  "crate_corner": {
-   "position": [
-    5.3,
-    0.3,
-    -3.5
-   ],
-   "warnings": [],
-   "yaw": [
-    0.0,
-    0.5235987755982988,
-    0.0
-   ]
-  },
   "door_front": {
    "position": [
     0.0,
     1.2,
     4.5
    ],
-   "warnings": [],
    "yaw": [
     0.0,
     0.0,
     0.0
-   ]
+   ],
+   "warnings": []
+  },
+  "window_street": {
+   "position": [
+    -2.5,
+    1.75,
+    4.5
+   ],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "warnings": []
+  },
+  "window_street_2": {
+   "position": [
+    2.5,
+    1.75,
+    4.5
+   ],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "warnings": []
   },
   "fireplace_main": {
    "position": [
@@ -140,50 +45,60 @@
     0.8,
     -4.1
    ],
-   "warnings": [],
    "yaw": [
     0.0,
-    3.141592653589793,
+    3.1415926536,
     0.0
+   ],
+   "warnings": []
+  },
+  "bar_counter": {
+   "position": [
+    -3.95,
+    0.55,
+    0.0
+   ],
+   "yaw": [
+    0.0,
+    1.5707963268,
+    0.0
+   ],
+   "warnings": [
+    "pushed out of shelf_back along x (dx 0.30 -> 1.85)"
    ]
   },
-  "mirror_entry": {
+  "stool_a": {
    "position": [
-    1.6,
-    2.0,
-    4.475
+    -4.85,
+    0.45,
+    1.0606601718
    ],
-   "warnings": [],
    "yaw": [
     0.0,
     0.0,
     0.0
+   ],
+   "warnings": [
+    "pulled within furniture_set cap of bar_counter (2.16 -> 1.50 m)",
+    "pushed out of bar_counter along x (dx -0.49 -> -0.90)"
    ]
   },
-  "painting_hearth": {
+  "stool_b": {
    "position": [
-    3.0,
-    1.9,
-    -4.475
+    -4.85,
+    0.45,
+    1.6606601718
    ],
-   "warnings": [],
-   "yaw": [
-    0.0,
-    3.141592653589793,
-    0.0
-   ]
-  },
-  "plant_entry": {
-   "position": [
-    -1.6,
-    0.5,
-    3.8
-   ],
-   "warnings": [],
    "yaw": [
     0.0,
     0.0,
     0.0
+   ],
+   "warnings": [
+    "pulled within furniture_set cap of bar_counter (2.65 -> 1.50 m)",
+    "pushed out of bar_counter along x (dx 0.75 -> 0.90)",
+    "pushed out of stool_a along z (dz 0.24 -> 0.60)",
+    "pushed out of bar_counter along x (dx -0.65 -> -0.90)"
    ]
   },
   "round_table_a": {
@@ -192,12 +107,38 @@
     0.4,
     0.5
    ],
-   "warnings": [],
    "yaw": [
     0.0,
     0.0,
     0.0
-   ]
+   ],
+   "warnings": []
+  },
+  "chair_a1": {
+   "position": [
+    1.5,
+    0.45,
+    1.8727922061
+   ],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "warnings": []
+  },
+  "chair_a2": {
+   "position": [
+    1.5,
+    0.45,
+    -0.8727922061
+   ],
+   "yaw": [
+    0.0,
+    3.1415926536,
+    0.0
+   ],
+   "warnings": []
   },
   "round_table_b": {
    "position": [
@@ -205,38 +146,38 @@
     0.4,
     0.5
    ],
-   "warnings": [],
    "yaw": [
     0.0,
     0.0,
-    0.0
-   ]
-  },
-  "rug_center": {
-   "position": [
-    1.0,
-    0.01,
     0.0
    ],
-   "warnings": [],
+   "warnings": []
+  },
+  "chair_b1": {
+   "position": [
+    4.5,
+    0.45,
+    1.8727922061
+   ],
    "yaw": [
     0.0,
     0.0,
     0.0
-   ]
+   ],
+   "warnings": []
   },
-  "sconce_n": {
+  "bench_hearth": {
    "position": [
     -3.0,
-    2.1999999999999997,
-    -4.45
+    0.25,
+    -3.2
    ],
-   "warnings": [],
    "yaw": [
     0.0,
-    3.141592653589793,
+    1.5707963268,
     0.0
-   ]
+   ],
+   "warnings": []
   },
   "shelf_back": {
    "position": [
@@ -244,44 +185,120 @@
     0.6,
     -2.0
    ],
-   "warnings": [],
    "yaw": [
     0.0,
-    4.71238898038469,
+    4.7123889804,
     0.0
-   ]
+   ],
+   "warnings": []
   },
-  "stool_a": {
+  "rug_center": {
    "position": [
-    -4.439339828220179,
+    1.0,
+    0.01,
+    0.0
+   ],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "warnings": []
+  },
+  "barrel_b1": {
+   "position": [
+    -5.3,
     0.45,
-    1.0606601717798214
+    2.3106601718
+   ],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
    ],
    "warnings": [
-    "pulled within furniture_set cap of bar_counter (2.16 -> 1.50 m)"
-   ],
-   "yaw": [
-    0.0,
-    0.0,
-    0.0
+    "pushed out of stool_b along z (dz 0.54 -> 0.65)"
    ]
   },
-  "stool_b": {
+  "barrel_b2": {
    "position": [
-    -4.6,
+    -5.3,
     0.45,
-    1.6606601717798215
-   ],
-   "warnings": [
-    "pulled within furniture_set cap of bar_counter (2.65 -> 1.50 m)",
-    "pushed out of bar_counter along x (dx 0.75 -> 0.90)",
-    "pushed out of stool_a along z (dz 0.24 -> 0.60)"
+    3.0106601718
    ],
    "yaw": [
     0.0,
     0.0,
     0.0
+   ],
+   "warnings": [
+    "pushed out of barrel_b1 along z (dz 0.69 -> 0.70)"
    ]
+  },
+  "crate_corner": {
+   "position": [
+    5.3,
+    0.3,
+    -3.5
+   ],
+   "yaw": [
+    0.0,
+    0.5235987756,
+    0.0
+   ],
+   "warnings": []
+  },
+  "plant_entry": {
+   "position": [
+    -1.6,
+    0.5,
+    3.8
+   ],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "warnings": []
+  },
+  "painting_hearth": {
+   "position": [
+    3.0,
+    1.9,
+    -4.475
+   ],
+   "yaw": [
+    0.0,
+    3.1415926536,
+    0.0
+   ],
+   "warnings": []
+  },
+  "mirror_entry": {
+   "position": [
+    1.6,
+    2.0,
+    4.475
+   ],
+   "yaw": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "warnings": []
+  },
+  "sconce_n": {
+   "position": [
+    -3.0,
+    2.2,
+    -4.45
+   ],
+   "yaw": [
+    0.0,
+    3.1415926536,
+    0.0
+   ],
+   "warnings": []
   },
   "torch_e": {
    "position": [
@@ -289,38 +306,25 @@
     2.15,
     -1.0
    ],
-   "warnings": [],
    "yaw": [
     0.0,
-    1.5707963267948966,
+    1.5707963268,
     0.0
-   ]
-  },
-  "window_street": {
-   "position": [
-    -2.5,
-    1.75,
-    4.5
    ],
-   "warnings": [],
-   "yaw": [
-    0.0,
-    0.0,
-    0.0
-   ]
+   "warnings": []
   },
-  "window_street_2": {
+  "chandelier_main": {
    "position": [
-    2.5,
-    1.75,
-    4.5
+    1.0,
+    3.5,
+    0.0
    ],
-   "warnings": [],
    "yaw": [
     0.0,
     0.0,
     0.0
-   ]
+   ],
+   "warnings": []
   }
  },
  "notes": [
@@ -334,7 +338,8 @@
   "catalog: chair 'chair_a2' mount filled from default (floor/on, height 0.0)",
   "catalog: round_table 'round_table_b' clearance filled to 0.1",
   "catalog: chair 'chair_b1' mount filled from default (floor/on, height 0.0)",
-  "catalog: shelf 'shelf_back' scale reordered to canonical whd (2.00/1.20/0.40)"
+  "catalog: shelf 'shelf_back' scale reordered to canonical whd (2.00/1.20/0.40)",
+  "derived regenerated 2026-11-20: push-pair role assignment is now by movability (WB-034) - wall-backed pieces emitted before wall fixtures could never interact with them (order-skipped pairs); bar_counter now pushed out of door_02 apron, shelf_back pair reversed."
  ],
  "scene": {
   "description": "A medieval tavern common room with a stone fireplace, bar, and round tables.",

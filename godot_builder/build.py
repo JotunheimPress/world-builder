@@ -598,10 +598,22 @@ def _resolve_overlaps(
     # along the axis of least penetration; between two movers the
     # LATER-listed one yields (earlier = placement priority).
     def _push_pairs() -> None:
-        for i, cause in enumerate(causes):
-            for mover in causes[i + 1:]:
-                if mover not in movers:
-                    continue
+        # WB-034: roles by MOVABILITY, not list order. The solver emits
+        # wall-backed pieces (fireplaces) before wall fixtures, so a strict
+        # forward scan made the hearth the cause and the door - which is
+        # wall-anchored and never a mover - was skipped: the pair never
+        # interacted and the hearth stayed blocking the door.
+        for i, a in enumerate(causes):
+            for b in causes[i + 1:]:
+                a_mv, b_mv = a in movers, b in movers
+                if a_mv and b_mv:
+                    cause, mover = a, b          # earlier-listed yields
+                elif b_mv:
+                    cause, mover = a, b
+                elif a_mv:
+                    cause, mover = b, a
+                else:
+                    continue  # neither is movable (both wall/ceiling mounts)
                 ca_lo, ca_hi = y_span(cause)
                 mo_lo, mo_hi = y_span(mover)
                 if ca_lo >= mo_hi or mo_lo >= ca_hi:
