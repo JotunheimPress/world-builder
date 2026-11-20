@@ -8,7 +8,7 @@ talks to the server through BFF modules for request/response (WB-008's
 ``engine/scene_pipeline`` is the first target) and plain GET streams will
 follow for generation progress when WB-018 lands.
 
-Loopback-only by default (spec D-4: ``WB_HOST``/``WB_PORT``, 127.0.0.1:7867)
+Loopback-only by default (spec D-4: ``WB_HOST``/``WB_PORT``, 127.0.0.1:7880)
 — the beta exposes nothing to the LAN; pytincture refuses a BFF write that
 is not same-origin ``application/json``.
 """
@@ -42,7 +42,7 @@ from pydantic import ValidationError  # noqa: E402
 
 APPLICATION = "wb"
 HOST = os.environ.get("WB_HOST", "127.0.0.1")
-PORT = int(os.environ.get("WB_PORT", "7867"))
+PORT = int(os.environ.get("WB_PORT", "7880"))
 # WB-027 Phase 2 (spec D-1/R-6): two-stage intent+solve path, off by default
 INTENT_MODE = os.environ.get("WB_INTENT_MODE", "") == "1"
 

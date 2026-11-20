@@ -2,8 +2,8 @@
   "repo": "world-builder",
   "brand": "world_builder",
   "description": "Godot VR scene generation from a prompt",
-  "port": 7867,
-  "health": "http://localhost:7867/api/health",
+  "port": 7880,
+  "health": "http://localhost:7880/api/health",
   "container": "world-builder",
   "start": "run-podman.sh",
   "icon": "mdi-cube-outline"

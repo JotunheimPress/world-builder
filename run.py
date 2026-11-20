@@ -8,7 +8,7 @@ if __name__ == "__main__":
     uvicorn.run(
         "service:app",
         host=os.environ.get("WB_HOST", "127.0.0.1"),
-        port=int(os.environ.get("WB_PORT", "7867")),
+        port=int(os.environ.get("WB_PORT", "7880")),
         reload=True,
         reload_dirs=["appcode", "engine", "models", "godot_builder"],
     )

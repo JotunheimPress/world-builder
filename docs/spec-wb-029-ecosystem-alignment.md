@@ -197,3 +197,14 @@ probe sees — `stack status --json` reports each frontend's `up` by probing
 its registered port, and the UI banner derives the origin from
 `js.location.host` instead of a hardcoded port. Applies to: frontend.json,
 run-podman.sh, compose.yaml, service.py, run.py.
+
+
+## Amendment 2 (2026-11-20, port 7867 → 7880)
+
+The wiki (frontends.md) shows Brian's box assigns 7867 to
+companion-assistant (Cantinero) — port collisions across machines are real,
+and port-assignment routing for frontends is planned but not landed yet.
+World Builder moves to **7880**, well clear of Brian's current 786x block,
+until centralized assignment replaces hand-picked ports. Same surfaces as
+Amendment 1: frontend.json, run-podman.sh, compose.yaml, and the dev default
+(`WB_PORT`, was 5015 → 7867 → 7880).
