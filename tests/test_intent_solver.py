@@ -234,6 +234,29 @@ class SolverTests(unittest.TestCase):
         self.assertLessEqual(n, 24)
         SceneDescription.model_validate_json(json.dumps(result.scene_dict))
 
+    def test_fireplace_wall_backed_inside_the_room(self):
+        """WB-034 fix: the solver placed wall-backed fireplaces THROUGH the
+        wall (center z -5.93 on a face at -5.48; sign error against the
+        outward wall normal) and left the resolution clamp + door-apron
+        push to clean up. The center must sit just inside the face."""
+        import math
+        intent = _tavern_intent()
+        result = solve_intent(intent)
+        room = result.scene_dict["rooms"][0]
+        sz = room["size"]["z"]
+        face = sz / 2.0
+        fp = [o for o in room["objects"] if o.get("type") == "fireplace"]
+        self.assertTrue(fp, "no fireplace in the solved scene")
+        for o in fp:
+            z = o["position"]["z"]
+            depth = o["scale"]["z"]
+            # back edge at/just inside the wall face, body fully inside:
+            self.assertLessEqual(z + depth / 2, face + 1e-6,
+                                 f"{o['id']} pokes through the wall: z={z}")
+            self.assertGreaterEqual(z - depth / 2, -face,
+                                    f"{o['id']} front edge outside the room")
+            self.assertGreater(z, -face, "center must be inside the room")
+
     def test_archetype_id_sanitized(self):
         """The 20:36 fallback: archetype 'Tavern' leaked into rooms.0.id and
         failed the ^[a-z0-9_]+$ rule (isidentifier accepts uppercase)."""

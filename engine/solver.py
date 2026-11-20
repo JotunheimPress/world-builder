@@ -299,19 +299,28 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
                 obj, oid = _new("fireplace")
                 obj["rotation_deg"]["y"] = yaw
                 if tangent == "x":
-                    obj["position"] = {"x": off, "y": 0.0, "z": -fixed + nz * (depth / 2 + 0.05)}
+                    # WB-034 fix: the wall normal points OUT of the room, so the
+                    # center goes face MINUS half-depth — the old `+ nz` put the
+                    # fireplace THROUGH the wall (z -5.93 on a face at -5.48) and
+                    # left the resolution clamp + door-apron push to clean up.
+                    obj["position"] = {"x": off, "y": 0.0, "z": -fixed - nz * (depth / 2 + 0.05)}
                 else:
-                    obj["position"] = {"x": fixed + nx * (depth / 2 + 0.05), "y": 0.0, "z": off}
+                    obj["position"] = {"x": fixed - nx * (depth / 2 + 0.05), "y": 0.0, "z": off}
                 cx, cz = obj["position"]["x"], obj["position"]["z"]
                 objects.append(obj)
                 fire_centers.append((cx, cz, place))
                 w, _, _ = entry.default_scale
+                # The zone must keep furniture CENTERS away: inflate the
+                # footprint AABB by the largest floor-furniture half-extent
+                # (round_table ~0.9) plus a gap, or a table center at the zone
+                # edge still lands its footprint on the hearth (WB-034).
+                inf = w / 2 + 1.0
                 if tangent == "x":
-                    zones.append((off - w / 2 - 0.3, off + w / 2 + 0.3,
-                                  cz - SOLVER_FIRE_CLEAR, cz + SOLVER_FIRE_CLEAR))
+                    zones.append((off - inf, off + inf,
+                                  cz - SOLVER_FIRE_CLEAR - inf, cz + SOLVER_FIRE_CLEAR + inf))
                 else:
-                    zones.append((cx - SOLVER_FIRE_CLEAR, cx + SOLVER_FIRE_CLEAR,
-                                  off - w / 2 - 0.3, off + w / 2 + 0.3))
+                    zones.append((cx - SOLVER_FIRE_CLEAR - inf, cx + SOLVER_FIRE_CLEAR + inf,
+                                  off - inf, off + inf))
                 _add_light(oid, (cx + nx * 0.5, 1.0, cz + nz * 0.5), 2.5, "#ff9944")
 
         # --- ceiling fixtures ----------------------------------------------------
