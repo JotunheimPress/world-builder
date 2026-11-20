@@ -13,14 +13,17 @@ PORT="7880"   # host port; the container listens on 7860 internally
 
 # ---- Parse flags -------------------------------------------
 REBUILD=0
+BONLY=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --rebuild|-r) REBUILD=1; shift ;;
+    --build-only|-b) BONLY=1; shift ;;
     --port|-p)    PORT="$2"; shift 2 ;;
     --help|-h)
-      echo "Usage: $0 [--rebuild] [--port PORT]"
-      echo "  --rebuild   Force a fresh image build"
-      echo "  --port PORT Host port to expose (default: 7880)"
+      echo "Usage: $0 [--rebuild] [--build-only] [--port PORT]"
+      echo "  --rebuild     Force a fresh image build"
+      echo "  --build-only  Build the image and exit (stack frontend add/update runs this)"
+      echo "  --port PORT   Host port to expose (default: 7880)"
       exit 0 ;;
     *) echo "Unknown flag: $1"; exit 1 ;;
   esac
@@ -30,6 +33,13 @@ done
 if [[ "$REBUILD" -eq 1 ]] || ! podman image exists "$IMAGE"; then
   echo "==> Building image $IMAGE …"
   podman build --format docker -t "$IMAGE" -f "$SCRIPT_DIR/Containerfile" "$SCRIPT_DIR"
+elif [[ "$BONLY" -eq 1 ]]; then
+  echo "==> Rebuilding image $IMAGE (code may have changed) …"
+  podman build --format docker -t "$IMAGE" -f "$SCRIPT_DIR/Containerfile" "$SCRIPT_DIR"
+fi
+if [[ "$BONLY" -eq 1 ]]; then
+  echo "✓ image $IMAGE ready (--build-only: not starting)"
+  exit 0
 fi
 
 # ---- Stop and remove any existing container ----------------

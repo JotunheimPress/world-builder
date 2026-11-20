@@ -6,5 +6,10 @@
   "health": "http://localhost:7880/api/health",
   "container": "world-builder",
   "start": "run-podman.sh",
-  "icon": "mdi-cube-outline"
+  "icon": "mdi-cube-outline",
+  "build": "run-podman.sh --build-only",
+  "needs": [
+    "text",
+    "decision"
+  ]
 }

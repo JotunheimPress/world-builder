@@ -1,19 +1,61 @@
 # syntax=docker/dockerfile:1
-FROM python:3.12-slim
+# World Builder — pytincture + wapyt, same dependency pattern as ai_ecosystem's stack-ui:
+# pytincture needs Python 3.13+ (PyPI), and wapyt is NOT on PyPI — the first stages fetch
+# it from GitHub at a pinned commit and build the two wheels a pytincture app needs:
+#   * wapyt 0.3.1    — installed into the server's Python, where pytincture's widgetset
+#                      discovery reads it;
+#   * wapyt 99.99.99 — the development wheel the BROWSER installs from appcode/ (checked
+#                      into this repo) with its asset manifest regenerated for that version.
+FROM docker.io/library/python:3.13-slim
 
 # Metadata
 LABEL org.opencontainers.image.title="World Builder"
 LABEL org.opencontainers.image.description="World Builder — text-to-Godot-4 VR scene generation on KoboldCPP"
 
-# Install OS deps (curl for health checks)
+# ── wapyt source, from GitHub ────────────────────────────────────────────────
+FROM docker.io/library/python:3.13-slim AS wapyt-git
+ARG WAPYT_REPO=https://github.com/WAwesome-AI/wa_pytincture_widgetset.git
+# wapyt 0.3.1 (tag v0.3.1) — the commit ai_ecosystem's stack-ui pins. Bump deliberately.
+ARG WAPYT_REF=c6b8d5e8842d0a9b6f3b681c5745766431d742e2
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN git clone --filter=blob:none "$WAPYT_REPO" /src \
+    && git -C /src checkout --quiet "$WAPYT_REF" \
+    && rm -rf /src/.git
+
+FROM scratch AS wapyt-src
+COPY --from=wapyt-git /src /
+
+# ── the two wapyt wheels ─────────────────────────────────────────────────────
+FROM docker.io/library/python:3.13-slim AS wapyt-wheels
+COPY --from=wapyt-src / /wapyt
+RUN set -eu; \
+    pip wheel --no-cache-dir --no-deps /wapyt -w /wheels/server; \
+    cp -r /wapyt /dev-src; \
+    sed -i 's/^version = ".*"$/version = "99.99.99"/' /dev-src/pyproject.toml; \
+    grep -q "pytincture-assets.json" /dev-src/MANIFEST.in \
+        || sed -i '1i include wapyt/pytincture-assets.json' /dev-src/MANIFEST.in; \
+    python /wapyt/scripts/generate_assets_manifest.py /dev-src; \
+    pip wheel --no-cache-dir --no-deps /dev-src -w /wheels/browser; \
+    ls /wheels/server/wapyt-*.whl /wheels/browser/wapyt-99.99.99-py3-none-any.whl
+
+# ── the app ──────────────────────────────────────────────────────────────────
+FROM docker.io/library/python:3.13-slim
+
+LABEL org.opencontainers.image.title="World Builder"
+LABEL org.opencontainers.image.description="World Builder — text-to-Godot-4 VR scene generation on KoboldCPP"
+
+# curl for health checks
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Install Python deps first (layer caches unless requirements change)
+# Install Python deps first (layer caches unless requirements change).
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY --from=wapyt-wheels /wheels/server /wheels/server
+RUN pip install --no-cache-dir -r requirements.txt \
+    && pip install --no-cache-dir --no-deps /wheels/server/wapyt-*.whl
 
 # Copy application source. appcode/ carries the browser page (Pyodide + wapyt)
 # and its dev wheel; engine/models/godot_builder are the server-side packages.
