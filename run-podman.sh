@@ -61,6 +61,7 @@ podman run -d \
   $NET_ARG \
   -p "${PORT}:7860" \
   -e "KOBOLD_URL=${KOBOLD_URL}" \
+  -e "FORTUNA_URL=http://fortuna:8009" \
   -v "$SCRIPT_DIR/data:/app/data:z" \
   "$IMAGE"
 

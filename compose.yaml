@@ -23,6 +23,8 @@ services:
       # Container name of KoboldCPP on the shared network.
       # Override if your KoboldCPP container has a different name:
       - KOBOLD_URL=http://koboldcpp:5001
+      # Fortuna is reachable on ai-net by its facing name (spec R-5.1):
+      - FORTUNA_URL=http://fortuna:8009
     volumes:
       - ./data:/app/data:z
     networks:

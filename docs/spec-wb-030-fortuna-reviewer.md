@@ -26,12 +26,15 @@ stubbed-transport tests. The requirements below extend that baseline.
   concurrently, record `nvidia-smi` headroom; record the result in this
   spec. If q4 + KoboldCPP do not fit, mitigation is a smaller KoboldCPP
   quant — never serialization.
-- **V-1 RECORDED 2026-11-19 (4070, 12 GB):** KoboldCPP Qwen3.5-9B Q4_K_M
-  (5864 MiB) + Fortuna jevk5-4b-q4 llama-server (3348 MiB) loaded
-  concurrently — `nvidia-smi`: 11110/12288 MiB used, ~1.2 GiB headroom
-  with the desktop session also on the card. Live second-opinion round
-  trip through WB: **0.282 s** (health + ask, 2 questions). Both models
-  coexist comfortably; no serialization needed.
+- **V-1 RECORDED 2026-11-20 (RTX 3060, 12 GB — card corrected; the first
+  recording mislabeled it from the docs' reference machine):** KoboldCPP
+  Qwen3.5-9B Q4_K_M (5848 MiB) + Fortuna jevk5-4b-q4 llama-server
+  (3348 MiB) loaded concurrently — `nvidia-smi`: 11163/12288 MiB used,
+  ~1.1 GiB headroom with the desktop session also on the card. Live
+  second-opinion round trip through WB: **0.282 s** (health + ask, 2
+  questions). Both models coexist comfortably; no serialization needed.
+  Re-measured after the `stack install all` layout migration (model moved
+  to `$ECO/koboldcpp/models/`, container recreated on the new mount).
 
 ## R-2 — Advisory verdicts with an actionable threshold (D1, D2)
 
