@@ -421,7 +421,7 @@ with Rhapsode and The Spire VR runtime.
 
 ### WB-033 - Documentation conversion to public wiki format
 - **Priority:** P2 (pairs with WB-032; public repo needs its wiki)
-- **Added:** 2026-11-20 (Brian introduced wiki documentation in ai-stack;
+- **Added:** 2026-11-20 (Brian introduced wiki documentation in ai_ecosystem;
   World Builder should mirror it).
 - **Description:** Mirror ai-stack's `docs/wiki/` structure in World
   Builder: a **user guide** (what World Builder does, install, generating a
@@ -432,7 +432,7 @@ with Rhapsode and The Spire VR runtime.
   without exposing internal process (WB-* planning, cross-agent notes,
   defect tallies). Publish via the same `publish-wiki.sh` mechanism ai-stack
   uses (Brian's pattern).
-- **Cross-references:** WB-032 (public repo), ai-stack `docs/wiki/` (the
-  template), `docs/publish-wiki.sh` in ai-stack (the publishing mechanism).
+- **Cross-references:** WB-032 (public repo), ai_ecosystem `docs/wiki/` (the
+  template), `docs/publish-wiki.sh` in ai_ecosystem (the publishing mechanism).
 - **Acceptance:** wiki source in the public repo (user + developer guides),
   published to the GitHub wiki, no internal-process content.
