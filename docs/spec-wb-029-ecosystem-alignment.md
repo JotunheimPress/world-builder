@@ -182,3 +182,18 @@ the model is loaded. Host: `http://127.0.0.1:8009` (router-published;
   host loopback 127.0.0.1:8009), graceful absence (Fortuna down ⇒ skip pass,
   never block generation). Typed schema mirrors intent grammar discipline:
   hand-written, unit-tested, no runtime generation.
+
+
+---
+
+## Amendment (2026-11-19, port 7866 → 7867)
+
+`stack frontends --json` flagged a collision: **narrative_engine's
+frontend.json also claims 7866** (Rhapsode moved there when it was split out
+of ai-story-maker — the old registry's 7860 was stale). World Builder moves
+to **7867**, and the DEV default moves with it: `WB_PORT` now defaults to
+7867 (was 5015) so a running dev instance is what the dashboard's port
+probe sees — `stack status --json` reports each frontend's `up` by probing
+its registered port, and the UI banner derives the origin from
+`js.location.host` instead of a hardcoded port. Applies to: frontend.json,
+run-podman.sh, compose.yaml, service.py, run.py.

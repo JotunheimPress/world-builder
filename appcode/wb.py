@@ -382,7 +382,7 @@ class WorldBuilder(MainWindow):
             banner.innerHTML = (
                 "<div style='padding:8px 12px;border-radius:6px;"
                 "background:rgba(255,0,0,0.15);color:#e65555;font-size:13px'>"
-                "⚠ World Builder backend unreachable at 127.0.0.1:5015 — "
+                f"⚠ World Builder backend unreachable at {js.location.host} — "
                 "start it with <code>python service.py</code>. "
                 "This banner clears itself when it returns.</div>"
             )

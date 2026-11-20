@@ -18,7 +18,7 @@ services:
     container_name: world-builder
     restart: unless-stopped
     ports:
-      - "7866:7860"
+      - "7867:7860"
     environment:
       # Container name of KoboldCPP on the shared network.
       # Override if your KoboldCPP container has a different name:

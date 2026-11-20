@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
 # World Builder — Podman run script (no compose required)
-# Registered in ai-stack via ./frontend.json (port 7866).
+# Registered in ai-stack via ./frontend.json (port 7867).
 # ============================================================
 set -euo pipefail
 
@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IMAGE="localhost/world-builder:latest"
 CONTAINER="world-builder"
 NETWORK="ai-net"
-PORT="7866"   # host port; the container listens on 7860 internally
+PORT="7867"   # host port; the container listens on 7860 internally
 
 # ---- Parse flags -------------------------------------------
 REBUILD=0
@@ -20,7 +20,7 @@ while [[ $# -gt 0 ]]; do
     --help|-h)
       echo "Usage: $0 [--rebuild] [--port PORT]"
       echo "  --rebuild   Force a fresh image build"
-      echo "  --port PORT Host port to expose (default: 7866)"
+      echo "  --port PORT Host port to expose (default: 7867)"
       exit 0 ;;
     *) echo "Unknown flag: $1"; exit 1 ;;
   esac
