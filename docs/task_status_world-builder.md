@@ -395,6 +395,16 @@ with Rhapsode and The Spire VR runtime.
 
 ### WB-032 - Public-facing World Builder repo (secrets-scrubbed, MIT)
 - **Priority:** P1 (unblocks the public ecosystem Brian is building)
+- **Progress (2026-11-20):** BETA GRABBABLE — tagged **v0.1.0**; added to
+  ai_ecosystem's frontends.json catalog (port 7880, needs text+decision,
+  `stack frontend available` lists it, `stack frontend check` reports
+  v0.1.0 up to date). Image build fixed (the blocker): pytincture needs
+  Python 3.13+ (was 3.12-slim) and wapyt is not on PyPI — Containerfile now
+  mirrors stack-ui's wapyt-from-source stages; container smoke-tested on
+  ai-net (health ok, KoboldCPP by name, /wb/ 200). `run-podman.sh
+  --build-only` added for the catalog build flow; frontend.json carries
+  needs + build per the v1.3 schema. Remaining: secrets audit for PUBLIC
+  exposure, MIT LICENSE, public README, sync-path script.
 - **Added:** 2026-11-20 (Brian: new public repo for ai_ecosystem under MIT;
   easier to create the public repo fresh than to scrub the existing one).
 - **Description:** Create a public-facing World Builder repo from scratch
