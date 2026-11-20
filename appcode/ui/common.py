@@ -36,3 +36,16 @@ def get_el(el_id: str):
     if el is None or type(el).__name__ == "JsNull":
         return None
     return el
+
+
+def attr(element, name: str) -> str:
+    """``getAttribute`` as a str ('' when missing). ``dataset`` raises in Pyodide."""
+    if not element:
+        return ""
+    value = element.getAttribute(name)
+    return str(value) if value else ""
+
+
+def closest(event, selector: str):
+    target = event.target
+    return target.closest(selector) if target and hasattr(target, "closest") else None

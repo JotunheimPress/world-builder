@@ -9,9 +9,19 @@ imports ui.* and bff.generate, and bff.generate is a BFF boundary).
 """
 from __future__ import annotations
 
+import json
+import logging
+import os
+import re
+import time
+from pathlib import Path
+from typing import Optional
+
 from engine.catalog import apply_catalog
 from godot_builder.build import _placement_passes
 from models.schema import SceneDescription
+
+log = logging.getLogger(__name__)
 
 # The most recent successfully generated scene (WB-009 beta convenience:
 # lets the UI re-fetch after a reload instead of regenerating). Not persisted.
@@ -72,6 +82,9 @@ def build_payload(result, prompt: str) -> dict:
         "needs_placement": list(getattr(result, "needs_placement", None) or []),
         "resolved": resolved,
     }
+    hid = record_generated(payload)
+    if hid:
+        payload["history_id"] = hid
     global LAST
     LAST = dict(payload)
     return payload
@@ -81,3 +94,97 @@ def record_last(payload: dict) -> None:
     """Keep ``/api/scene/last`` in sync when a caller assembles elsewhere."""
     global LAST
     LAST = dict(payload)
+
+
+# --------------------------------------------------------------------------
+# WB-031 R-3: scene history. Every successful generation records its full
+# payload to data/scenes_generated/ (newest kept: RETENTION). The History
+# screen lists and restores these payloads.
+# --------------------------------------------------------------------------
+
+GENERATED_DIRNAME = "scenes_generated"
+RETENTION = 50
+_HISTORY_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,119}$")
+
+
+def _generated_dir() -> Path:
+    import os
+
+    root = Path(__file__).resolve().parent.parent
+    return Path(os.environ.get("SCENE_GENERATED")
+                or (root / "data" / GENERATED_DIRNAME))
+
+
+def _scene_slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (name or "scene").lower()).strip("-") or "scene"
+
+
+def record_generated(payload: dict) -> str:
+    """Persist one generation payload; returns its history id. Prunes the
+    oldest beyond RETENTION. Never raises into the caller's flow."""
+    try:
+        gdir = _generated_dir()
+        gdir.mkdir(parents=True, exist_ok=True)
+        name = ((payload.get("scene") or {}).get("name")) or "scene"
+        ts = time.strftime("%Y%m%d-%H%M%S")
+        hid = f"{_scene_slug(name)}-{ts}"
+        path = gdir / f"{hid}.json"
+        n = 0
+        while path.exists() and n < 20:  # clock collisions: disambiguate
+            n += 1
+            path = gdir / f"{hid}-{n}.json"
+        hid = path.stem
+        path.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
+        _prune(gdir)
+        return hid
+    except Exception as e:  # noqa: BLE001 - history must never break generation
+        log.warning("record_generated failed: %r", e)
+        return ""
+
+
+def list_generated() -> list[dict]:
+    """Newest-first history index: {id, name, timestamp, prompt}."""
+    items = []
+    try:
+        gdir = _generated_dir()
+        files = sorted(gdir.glob("*.json"), key=lambda f: f.stat().st_mtime,
+                       reverse=True)
+        for f in files[:RETENTION]:
+            try:
+                d = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001 - skip unreadable entries
+                continue
+            scene = d.get("scene") or {}
+            items.append({
+                "id": f.stem,
+                "name": scene.get("name", "Untitled scene"),
+                "timestamp": f.stem.rsplit("-", 1)[-1],
+                "prompt": (d.get("prompt") or "")[:120],
+            })
+    except Exception as e:  # noqa: BLE001
+        log.warning("list_generated failed: %r", e)
+    return items
+
+
+def load_generated(history_id: str) -> Optional[dict]:
+    """One history payload by id, or None (bad id / missing / unreadable)."""
+    if not _HISTORY_ID.match(history_id or ""):
+        return None
+    try:
+        path = _generated_dir() / f"{history_id}.json"
+        if not path.is_file():
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        log.warning("load_generated failed: %r", e)
+        return None
+
+
+def _prune(gdir) -> None:
+    files = sorted(gdir.glob("*.json"), key=lambda f: f.stat().st_mtime,
+                   reverse=True)
+    for f in files[RETENTION:]:
+        try:
+            f.unlink()
+        except OSError:
+            pass

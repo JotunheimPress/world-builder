@@ -180,6 +180,31 @@ class WB009ServiceTest(unittest.TestCase):
             worker.join(timeout=15)
             self.assertEqual(result_box["generate"]["ok"], True)
 
+    # --- WB-031 R-3: scene history --------------------------------------
+    def test_history_record_list_load(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+                "os.environ", {"SCENE_GENERATED": tmp}):
+            fake = _fake_result(self.scene)
+            with patch.object(service, "generate_scene", return_value=fake):
+                resp = self.client.post("/api/generate", json={"prompt": "a tavern"})
+            self.assertTrue(resp.json()["ok"])
+            listing = self.client.get("/api/scene/history").json()
+            self.assertEqual(len(listing["items"]), 1)
+            item = listing["items"][0]
+            self.assertEqual(item["name"], self.scene.name)
+            hid = item["id"]
+            payload = self.client.get(f"/api/scene/history/{hid}").json()
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["scene"]["name"], self.scene.name)
+            self.assertIn("needs_placement", payload)
+
+    def test_history_bad_id_rejected(self):
+        # traversal-style ids never reach the loader as a valid entry: either
+        # FastAPI 404s (decoded slash) or the loader refuses the id.
+        for bad in ("..%2Fevil", "does-not-exist", "UpCase"):
+            resp = self.client.get(f"/api/scene/history/{bad}").json()
+            self.assertFalse(resp.get("ok", False), msg=bad)
+
     def test_generate_empty_prompt_rejected(self):
         resp = self.client.post("/api/generate", json={"prompt": "   "})
         self.assertEqual(resp.json()["ok"], False)

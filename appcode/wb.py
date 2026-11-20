@@ -35,6 +35,9 @@ from wapyt import (
     DataTableConfig,
     LayoutConfig,
     MainWindow,
+    SidebarConfig,
+    SidebarHeading,
+    SidebarItem,
     ToolbarButton,
     ToolbarConfig,
     ToolbarSeparator,
@@ -42,7 +45,9 @@ from wapyt import (
     message,
 )
 
-from ui.common import get_el, spawn
+from engine.catalog import CATALOG
+from engine.solver import _WALL_NORMAL
+from ui.common import attr, closest, get_el, spawn
 from ui.plan_view import PlanView
 from ui.themes import apply as apply_theme
 from ui.themes import current as current_theme
@@ -55,8 +60,13 @@ APP_ENTRYPOINT = "WorldBuilder"
 class WorldBuilder(MainWindow):
     layout_config = LayoutConfig(rows=[
         CellConfig(id="header", height="auto"),
-        CellConfig(id="body", grow=1),
+        CellConfig(id="body", grow=1, cols=[
+            CellConfig(id="nav", width="224px"),
+            CellConfig(id="main", width="100%"),
+        ]),
     ])
+
+    SCREENS = ("scene", "plan", "confirm", "history")
 
     OBJ_COLUMNS = [
         ColumnConfig(id="id", header="ID", width="14%"),
@@ -87,11 +97,14 @@ class WorldBuilder(MainWindow):
         # WB-030 R-4.2: auto second-opinion state (toggle persists in
         # localStorage; identical prompt skips the repeat opinion)
         self._last_auto_id: str | None = None  # prompt|seed identity (WB-030)
+        self._needs_placement: list[dict] = []  # WB-031 R-2.2 (needs tray)
         # WB-026 plan view state: resolved transforms (spec R-1), drag state
         self._resolved: dict = {}
         self._drag: dict | None = None
         self._ghost: dict | None = None
         self.plan = PlanView()
+        self.confirm_view = PlanView(canvas_id="wb-confirm-canvas")
+        self.screen_id = ""
 
     def load_ui(self):
         js.document.title = "World Builder"
@@ -109,20 +122,37 @@ class WorldBuilder(MainWindow):
                           tooltip="GET /api/health — backend + KoboldCPP reachability"),
             ToolbarButton(id="diag", label="Diag",
                           tooltip="Self-check: DOM elements, plan module, scene state, plan render"),
-            ToolbarButton(id="second-opinion", label="2nd opinion", icon="mdi-check-decagram",
-                          tooltip="POST /api/scene/second-opinion — Fortuna typed-decision review of the staging scene (skips silently when Fortuna is down)"),
             ToolbarText(id="status", text="backend: unknown"),
             ToolbarSeparator(),
             ToolbarButton(id="generate", label="Generate scene", icon="mdi-auto-fix",
-                          variant="primary", tooltip="POST /api/generate — prompt -> scene JSON"),
-            ToolbarButton(id="to-builder", label="Send to builder", icon="mdi-export",
-                          tooltip="POST /api/scene/to-builder — drop scene JSON into data/scenes_inbox for the Godot builder"),
+                          variant="primary", tooltip="prompt -> intent -> solver -> catalog -> scene JSON"),
             ToolbarText(id="genstatus", text=""),
         ]))
         self.toolbar.on_click(self._on_toolbar)
 
+        # WB-031 R-1: left navigation pane (stack-ui shape) + theme foot.
+        self.sidebar = self.add_sidebar("nav", SidebarConfig(
+            collapse_button=True,
+            active="scene",
+            items=[
+                SidebarHeading(label="Builder"),
+                SidebarItem(id="scene", label="Scene", icon="mdi-text-box-edit-outline"),
+                SidebarItem(id="plan", label="Plan", icon="mdi-vector-square"),
+                SidebarItem(id="confirm", label="Confirm", icon="mdi-clipboard-check-outline"),
+                SidebarItem(id="history", label="History", icon="mdi-history"),
+            ],
+        ))
+        self.sidebar.on_select(lambda p: self.go((p or {}).get("id") or "scene"))
+        nav = container_of(self.get_cell("nav"))
+        foot = js.document.createElement("div")
+        foot.innerHTML = picker_html()
+        nav.appendChild(foot.firstElementChild)
+        self._proxies.append(create_proxy(self._on_swatch))
+        nav.addEventListener("click", self._proxies[-1])
+        apply_theme(self, current_theme())
+
         self.attach_html(
-            "body",
+            "main",
             "<div style='padding:16px;font-family:sans-serif;display:flex;"
             "flex-direction:column;gap:10px;height:100%;box-sizing:border-box'>"
             "<textarea id='wb-prompt' rows='4' style='width:100%;box-sizing:border-box;"
@@ -145,12 +175,18 @@ class WorldBuilder(MainWindow):
             "<i>prompt</i>, not just the seed.</span>"
             "<span style='flex:1'></span>"
             "<label title='Ask Fortuna (small decision model) for second opinions automatically after each generation. Skips silently when Fortuna is down.'>"
-            "<input id='wb-auto-2nd' type='checkbox' checked> auto 2nd opinion</label>"
-            "<div id='wb-theme-slot'></div></div>"
+            "<input id='wb-auto-2nd' type='checkbox' checked> auto 2nd opinion</label></div>"
             "<div id='wb-banner'></div>"
+            "<div id='wb-screen-scene'>"
             "<div id='wb-status'></div>"
             "<div id='wb-summary'></div>"
-            "<div id='wb-plan-box' style='display:none'>"
+            "</div>"
+            "<div id='wb-screen-plan' style='display:none'>"
+            "<div id='wb-needs-tray'></div>"
+            "<div style='display:flex;gap:8px;align-items:center;margin:6px 0'>"
+            "<button id='wb-apply' style='padding:6px 14px'>Apply (review)</button>"
+            "<span style='opacity:0.6'>validate the staging scene, then confirm</span></div>"
+            "<div id='wb-plan-box'>"
             "<div style='font-size:13px;display:flex;gap:8px;align-items:center;"
             "margin-top:6px'><b>Plan view</b>"
             "<span style='opacity:0.6'>drag to move (wall-mounted drag along "
@@ -175,7 +211,23 @@ class WorldBuilder(MainWindow):
             "endpoint before anything reaches the build</span></div>"
             "<pre id='wb-detail' style='font-size:12px;background:rgba(127,127,127,0.12);"
             "padding:8px;border-radius:6px;white-space:pre-wrap'></pre>"
-            "<div id='wb-json-editor' style='display:none'></div></div>",
+            "<div id='wb-json-editor' style='display:none'></div>"
+            "</div>"
+            "<div id='wb-screen-confirm' style='display:none'>"
+            "<div style='font-size:13px;display:flex;gap:8px;align-items:center;"
+            "margin:6px 0'><b>Confirm</b>"
+            "<span style='opacity:0.6'>static check of what will build</span>"
+            "<span style='flex:1'></span>"
+            "<button id='wb-build' style='padding:6px 14px'>Build</button></div>"
+            "<canvas id='wb-confirm-canvas' width='720' height='420' "
+            "style='width:100%;border:1px solid rgba(127,127,127,0.3);"
+            "border-radius:6px'></canvas>"
+            "<div id='wb-confirm-table' style='margin-top:8px'></div></div>"
+            "<div id='wb-screen-history' style='display:none'>"
+            "<div style='font-size:13px;display:flex;gap:8px;align-items:center;"
+            "margin:6px 0'><b>History</b>"
+            "<span style='opacity:0.6'>past scenes - restore into the plan view</span></div>"
+            "<div id='wb-history-list'></div></div>",
         )
 
         # Amendment A R-A1: initial lifecycle state
@@ -222,6 +274,24 @@ class WorldBuilder(MainWindow):
                 el.addEventListener("click", self._proxies[-1])
             apply_theme(self, current_theme())  # marks the active swatch
 
+        # WB-031 R-2: Apply (plan -> confirm) + Build (confirm -> builder).
+        apply_btn = get_el("wb-apply")
+        if apply_btn is not None:
+            self._proxies.append(create_proxy(
+                lambda *_: spawn(self._on_apply(), "apply")))
+            apply_btn.addEventListener("click", self._proxies[-1])
+        build_btn = get_el("wb-build")
+        if build_btn is not None:
+            self._proxies.append(create_proxy(
+                lambda *_: spawn(self._send_to_builder(), "build")))
+            build_btn.addEventListener("click", self._proxies[-1])
+
+        # WB-031 R-2.2: needs-placement tray (event delegation on the tray).
+        tray_el = get_el("wb-needs-tray")
+        if tray_el is not None:
+            self._proxies.append(create_proxy(self._on_needs_tray_click))
+            tray_el.addEventListener("click", self._proxies[-1])
+
         # WB-026: plan canvas events + rotate buttons
         canvas = js.document.getElementById("wb-plan-canvas")
         for ev, fn in (
@@ -237,6 +307,11 @@ class WorldBuilder(MainWindow):
             self._proxies.append(proxy)
             js.document.getElementById(bid).addEventListener("click", proxy)
 
+        # WB-031 R-1: hash routing + per-screen enter hooks.
+        self._proxies.append(create_proxy(self._on_hashchange))
+        js.window.addEventListener("hashchange", self._proxies[-1])
+        self.go((js.location.hash or "#/scene").lstrip("#/") or "scene")
+
         # A-3: continuous health poll — first check immediately, then 5 s.
         spawn(self._health_loop(), "health")
 
@@ -249,6 +324,39 @@ class WorldBuilder(MainWindow):
                 "wb.auto_second_opinion", "1" if cb.checked else "0")
         except Exception:  # noqa: BLE001 — storage blocked: session-only
             pass
+
+    def _on_swatch(self, ev) -> None:
+        sw = closest(ev, ".wb-swatch")
+        if sw:
+            apply_theme(self, attr(sw, "data-theme"), remember=True)
+
+    def go(self, screen_id: str) -> None:
+        """WB-031 R-2: switch the main-panel screen (hash-routed)."""
+        if screen_id not in self.SCREENS:
+            screen_id = "scene"
+        if self.screen_id == screen_id:
+            return
+        for sid in self.SCREENS:
+            el = get_el(f"wb-screen-{sid}")
+            if el is not None:
+                el.style.display = "block" if sid == screen_id else "none"
+        if self.sidebar.get_active() != screen_id:
+            self.sidebar.set_active(screen_id)
+        self.screen_id = screen_id
+        if js.location.hash != f"#/{screen_id}":
+            js.location.hash = f"#/{screen_id}"
+        if screen_id == "plan":
+            self._render_plan()
+            self._render_needs_tray()
+        elif screen_id == "confirm":
+            self._render_confirm()
+        elif screen_id == "history":
+            spawn(self._render_history(), "history")
+
+    def _on_hashchange(self, *_e) -> None:
+        target = (js.location.hash or "").lstrip("#/") or "scene"
+        if target != self.screen_id:
+            self.go(target)
 
     def _on_advanced_toggle(self, *_) -> None:
         self._advanced = bool(
@@ -264,8 +372,6 @@ class WorldBuilder(MainWindow):
             spawn(self._generate(), "generate")
         elif item == "to-builder":
             spawn(self._send_to_builder(), "to-builder")
-        elif item == "second-opinion":
-            spawn(self._second_opinion(), "second-opinion")
         elif item == "diag":
             self._diag()
 
@@ -451,6 +557,7 @@ class WorldBuilder(MainWindow):
 
         self._busy = False  # R-A3: unlock selection once the scene lands
         self._resolved = data.get("resolved") or {}  # WB-026 R-1
+        self._needs_placement = list(data.get("needs_placement") or [])
         self._set_gen("Scene generation complete")
         self._schedule_ready()
         # WB-030 R-4.2: non-blocking auto second opinion — never delays the
@@ -462,6 +569,7 @@ class WorldBuilder(MainWindow):
             spawn(self._second_opinion(auto=True), "auto-2nd-opinion")
         try:
             self._render_scene(data)
+            self.go("plan")  # WB-031 R-2: straight into the plan on completion
             notes = data.get("catalog_notes") or []
             # notes carry their own pass prefix ("catalog: ", "rules: ") —
             # strip them here so the flash doesn't read "catalog: catalog: ..."
@@ -527,6 +635,7 @@ class WorldBuilder(MainWindow):
             if ob.get("ok") and sid and sid.startswith(slug + "-") and ob.get("tscn"):
                 self.toolbar.set_text("genstatus", f"built: {sid}")
                 self._flash(f"Build complete: {ob.get('dir')}/scene_001.tscn", ok=True)
+                self.go("history")  # WB-031 R-2: the flow lands on History
                 message(
                     f"Builder wrote {ob.get('dir')}/scene_001.tscn — copy that "
                     "folder into the Godot template's scenes/ to walk it."
@@ -941,13 +1050,14 @@ class WorldBuilder(MainWindow):
         self._flash("applying…", ok=None)
         spawn(self._review(), "review")
 
-    async def _review(self):
+    async def _review(self) -> bool:
         """POST the staging scene for validation + catalog application —
-        the live "will build" state (spec R-5)."""
+        the live "will build" state (spec R-5). Returns success (WB-031:
+        Apply gates the Confirm screen on it)."""
         from pyodide.http import pyfetch
 
         if not self._scene:
-            return
+            return False
         try:
             resp = await pyfetch(
                 "/api/scene/review", method="POST",
@@ -958,14 +1068,14 @@ class WorldBuilder(MainWindow):
         except Exception as e:  # noqa: BLE001 — transport failures surface
             self._set_status(f"review failed: {e}", bad=True)
             self._flash(f"review failed: {e}", ok=False)
-            return
+            return False
         if not resp.ok or data.get("ok") is not True:
             issues = data.get("issues") or [data.get("error", f"HTTP {resp.status}")]
             self._set_status("WILL NOT BUILD: " + "; ".join(issues[:4]), bad=True)
             self._flash(
                 "WILL NOT BUILD: " + "; ".join(issues[:4]), ok=False,
             )
-            return
+            return False
         self._scene = data["scene"]  # adopt the catalog-applied scene
         self._resolved = data.get("resolved") or {}  # WB-026 R-1
         self._render_scene({"scene": self._scene})
@@ -973,6 +1083,176 @@ class WorldBuilder(MainWindow):
         summary = "will build ✓" + (f" · {'; '.join(notes[:3])}" if notes else "")
         self._set_status(summary)
         self._flash(summary, ok=True)
+        return True
+
+    # ---- WB-031: screens (needs tray, confirm, history) -------------------
+
+    def _render_needs_tray(self) -> None:
+        """WB-031 R-2.2: unplaceable objects awaiting manual placement."""
+        tray = get_el("wb-needs-tray")
+        if tray is None:
+            return
+        rows = []
+        for i, entry in enumerate(self._needs_placement):
+            n = entry.get("count", 0)
+            if n <= 0:
+                continue
+            rows.append(
+                f"<div style='display:flex;gap:8px;align-items:center;"
+                f"padding:4px 0;font-size:13px'>"
+                f"<span><b>{entry.get('type')}</b> × {n}</span>"
+                f"<span style='opacity:0.6'>{entry.get('reason', '')}</span>"
+                f"<span style='flex:1'></span>"
+                f"<button data-np-idx='{i}' class='wb-np-add'>Add to plan</button>"
+                f"</div>"
+            )
+        tray.innerHTML = (
+            "<div style='border:1px solid rgba(230,170,0,0.5);border-radius:6px;"
+            "padding:8px;margin:6px 0'>"
+            "<div style='font-size:13px'><b>Needs placement</b> — the resolver "
+            "could not place these. Add each one, then drag it into position."
+            "</div>" + "".join(rows) + "</div>"
+        ) if rows else ""
+
+    def _on_needs_tray_click(self, ev) -> None:
+        btn = closest(ev, ".wb-np-add")
+        if not btn:
+            return
+        idx = attr(btn, "data-np-idx")
+        try:
+            i = int(idx)
+        except (TypeError, ValueError):
+            return
+        if 0 <= i < len(self._needs_placement):
+            spawn(self._add_needs_object(i), "add-needs-placement")
+
+    def _add_needs_object(self, entry_idx: int) -> None:
+        """R-2.2: drop one deferred object at a default spot; the review pass
+        then positions/validates it and it joins the plan for dragging."""
+        entry = self._needs_placement[entry_idx]
+        t = entry.get("type")
+        rec = CATALOG.get(t)
+        if rec is None or not self._scene:
+            return
+        room = (self._scene.get("rooms") or [{}])[0]
+        size = room.get("size") or {}
+        sx, sz = size.get("x", 8.0), size.get("z", 8.0)
+        count = int(entry.get("count", 1))
+        obj = {
+            "id": f"{t}_manual_{count}",
+            "name": f"{t.title()} (manual {count})",
+            "kind": "primitive", "primitive": "CubeMesh",
+            "position": {"x": 0.0, "y": 0.0, "z": 0.0},
+            "rotation_deg": {"x": 0, "y": 0, "z": 0},
+            "scale": {"x": rec.default_scale[0], "y": rec.default_scale[1],
+                      "z": rec.default_scale[2]},
+            "collision": rec.collision,
+        }
+        anchor = rec.mount.anchor if rec.mount else "floor"
+        if anchor.startswith("wall"):
+            nx, nz = _WALL_NORMAL.get(anchor, (0.0, 1.0))
+            obj["position"] = {"x": nx * sx / 2, "y": 0.0, "z": nz * sz / 2}
+        entry["count"] = max(0, count - 1)
+        if entry["count"] <= 0:
+            self._needs_placement.pop(entry_idx)
+        room.setdefault("objects", []).append(obj)
+        self._render_needs_tray()
+        spawn(self._review(), "review")  # re-resolves; the plan re-renders
+
+    # ---- WB-031: confirm + history screens --------------------------------
+
+    def _render_confirm(self) -> None:
+        """WB-031 R-2.3: static plan + read-only object table."""
+        if not self._scene:
+            return
+        room = (self._scene.get("rooms") or [{}])[0]
+        size = room.get("size") or {}
+        entries = self._plan_entries()
+        self.confirm_view.render(
+            [size.get("x", 8.0), size.get("y", 3.0), size.get("z", 8.0)],
+            entries, room.get("lights") or [],
+            (self._scene.get("player_spawn") or {}))
+        host = get_el("wb-confirm-table")
+        if host is None:
+            return
+        rows = []
+        for o in room.get("objects") or []:
+            pos = o.get("position") or {}
+            rows.append(
+                f"<tr><td style='padding:3px 8px'>{o.get('id', '')}</td>"
+                f"<td style='padding:3px 8px'>{o.get('type', '')}</td>"
+                f"<td style='padding:3px 8px'>{pos.get('x', 0):.2f}, "
+                f"{pos.get('z', 0):.2f}</td></tr>"
+            )
+        host.innerHTML = (
+            "<table style='width:100%;font-size:12px;border-collapse:collapse'>"
+            "<tr style='text-align:left;opacity:0.7'><th style='padding:3px 8px'>ID"
+            "</th><th style='padding:3px 8px'>Type</th>"
+            "<th style='padding:3px 8px'>Position (x, z)</th></tr>"
+            + "".join(rows) + "</table>"
+        )
+
+    async def _render_history(self) -> None:
+        """WB-031 R-2.4: past scenes, newest first."""
+        from pyodide.http import pyfetch
+
+        host = get_el("wb-history-list")
+        if host is None:
+            return
+        try:
+            resp = await pyfetch("/api/scene/history")
+            data = await resp.json()
+        except Exception as e:  # noqa: BLE001
+            host.innerHTML = f"<div style='opacity:0.6'>history unavailable: {e}</div>"
+            return
+        items = data.get("items") or []
+        if not items:
+            host.innerHTML = ("<div style='opacity:0.6'>No scenes yet — "
+                              "generate one.</div>")
+            return
+        rows = []
+        for item in items:
+            hid = item.get("id", "")
+            rows.append(
+                f"<div style='display:flex;gap:10px;align-items:center;"
+                f"padding:6px 0;border-bottom:1px solid rgba(127,127,127,0.2)'>"
+                f"<div><b>{item.get('name', '')}</b>"
+                f"<div style='opacity:0.6;font-size:12px'>{item.get('timestamp', '')}"
+                f" · {item.get('prompt', '')[:80]}</div></div>"
+                f"<span style='flex:1'></span>"
+                f"<button data-h-id='{hid}' class='wb-history-restore'>Restore"
+                f"</button></div>"
+            )
+        host.innerHTML = "".join(rows)
+        for btn in js.document.querySelectorAll(".wb-history-restore"):
+            hid = attr(btn, "data-h-id")
+            self._proxies.append(create_proxy(
+                lambda *_e, h=hid: spawn(self._restore_history(h), "restore")))
+            btn.addEventListener("click", self._proxies[-1])
+
+    async def _restore_history(self, history_id: str) -> None:
+        """R-2.4: stage a past scene and return to the Plan view."""
+        from pyodide.http import pyfetch
+
+        try:
+            resp = await pyfetch(f"/api/scene/history/{history_id}")
+            data = await resp.json()
+        except Exception as e:  # noqa: BLE001
+            self._flash(f"restore failed: {e}", ok=False)
+            return
+        if not data.get("ok"):
+            self._flash(f"restore failed: {data.get('error', 'not found')}", ok=False)
+            return
+        self._render_scene({
+            "scene": data.get("scene") or {},
+            "resolved": data.get("resolved") or {},
+            "catalog_notes": data.get("catalog_notes") or [],
+        })
+        self._needs_placement = list(data.get("needs_placement") or [])
+        self._last_auto_id = None
+        self.go("plan")
+        self._flash(f"Restored {data.get('scene', {}).get('name', 'scene')} "
+                    "— adjust in the plan view, then Apply.", ok=True)
 
     # ---- WB-026 plan view (spec R-2..R-5) ---------------------------------
 

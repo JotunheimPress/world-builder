@@ -157,6 +157,18 @@ def build_app():
             "resolved": scenestate.resolved_map(applied_model),
         }
 
+    @application.get("/api/scene/history")
+    def scene_history():
+        """WB-031 R-3: past generations, newest first (History screen)."""
+        return {"ok": True, "items": scenestate.list_generated()}
+
+    @application.get("/api/scene/history/{history_id}")
+    def scene_history_item(history_id: str):
+        payload = scenestate.load_generated(history_id)
+        if payload is None:
+            return {"ok": False, "error": "history entry not found"}
+        return {"ok": True, **payload}
+
     @application.post("/api/scene/second-opinion")
     def second_opinion(body: dict):
         """WB-029 slice 5: Fortuna second opinions on the staging scene.
