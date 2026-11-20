@@ -386,11 +386,49 @@ with Rhapsode and The Spire VR runtime.
      is buried in the seed row; fold it into the "2nd Opinion" control in
      the main info bar (e.g. the toolbar button toggles auto mode, pressed
      state = on, with ask-now as the click action - design to confirm).
+  4. **Layout mimic of the newest AI Ecosystem UI (Bill, 2026-11-20):** top
+     navigation pane (toolbar), LEFT navigation pane (wapyt SidebarConfig
+     with screens), main panel - exactly the stack-ui shape (stackui.py:
+     add_sidebar + SidebarHeading/SidebarItem, hash-routed screens). WB's
+     single-column body becomes sidebar screens.
+  5. **Theme widget at the bottom of the LEFT navigation pane** (supersedes
+     the earlier dropdown idea) - swatches at the sidebar foot, the way
+     stack-ui does it.
+  6. **Needs-placement column in the object table** (pairs with WB-034
+     follow-up 2): a placed/needs-placement column; rows that need manual
+     placement get an ADD button to drop the object into the plan view,
+     plus clear UI guidance on completing its placement.
 - **Cross-references:** WB-028 (plan-view UI, #15), WB-029 (appcode/ui
   structure), WB-030 (auto second opinion). Spec: to be written (design
   decisions above need settling first).
 - **Acceptance:** spec written and settled; history persists and restores;
   theme picker + auto toggle live in the top bar; suites green.
+
+
+### WB-034 - Placement fixes: hearth wall-backing, wall-slot allocation (SHIPPED) + follow-ups
+- **Priority:** P1
+- **Added:** 2026-11-20 (A-2 defect cycle: fireplace/sconce/door interactions).
+- **Shipped:** fireplace sign fix (inside the wall face); hearth clear-zone
+  inflation; wall-slot allocation (per-wall occupied-span registry, greedy
+  largest-free-span-center); wall-tangent apron push (hearth slides along
+  the wall, never into the room); push-pair role assignment by movability.
+- **Follow-ups (Bill-approved direction, 2026-11-20):**
+  1. **Opposite-wall rule**: the prompt says the fireplace is on the wall
+     OPPOSITE the main door - the solver must enforce it (fireplaces never
+     share a wall with a door; place on the opposite wall when the intent's
+     wall conflicts). This removes the hearth/door conflict class entirely.
+  2. **Unplaceable objects are not placed**: when the resolver cannot find
+     a feasible spot, OMIT the object from the scene and surface it to the
+     user (needs-placement list in the payload + object-table column +
+     ADD button + guidance) - see WB-031 UI items. Decision: stop
+     auto-juggling; fine placement is the human's job in the plan editor
+     (the sconce-over-hearth plan projection is ACCEPTED as-is).
+  3. Parked: interval-based fitting-gap resolver (place the hearth in the
+     nearest span that actually fits) - only if the opposite-wall rule +
+     human placement prove insufficient.
+- **Cross-references:** A-2 tally on #13 (fix cycle closed 2026-11-20).
+- **Acceptance:** opposite-wall rule tested (fireplace + door never share a
+  wall); unplaceable objects omitted + surfaced; suites green.
 
 
 ### WB-032 - Public-facing World Builder repo (secrets-scrubbed, MIT)
