@@ -399,10 +399,11 @@ with Rhapsode and The Spire VR runtime.
      placement get an ADD button to drop the object into the plan view,
      plus clear UI guidance on completing its placement.
 - **Cross-references:** WB-028 (plan-view UI, #15), WB-029 (appcode/ui
-  structure), WB-030 (auto second opinion). Spec: to be written (design
-  decisions above need settling first).
-- **Acceptance:** spec written and settled; history persists and restores;
-  theme picker + auto toggle live in the top bar; suites green.
+  structure), WB-030 (auto second opinion). Spec: `spec-wb-031-ui-flow.md` (R-1..R-6; flow + screens + history +
+  Fortuna visibility settled with Bill 2026-11-20).
+- **Acceptance:** per spec acceptance - flow auto-navigation live-checked,
+  history persists/restores, theme at the sidebar foot, Fortuna as
+  notification strings only, suites green.
 
 
 ### WB-034 - Placement fixes: hearth wall-backing, wall-slot allocation (SHIPPED) + follow-ups
