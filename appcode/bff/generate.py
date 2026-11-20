@@ -32,7 +32,7 @@ class Generate:
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
         t0 = time.monotonic()
-        intent_mode = os.environ.get("WB_INTENT_MODE", "") == "1"
+        intent_mode = os.environ.get("WB_INTENT_MODE", "1") != "0"
 
         def progress(message: str) -> None:
             # Runs on the executor thread; never let a UI hiccup fail the run.

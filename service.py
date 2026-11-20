@@ -8,7 +8,8 @@ talks to the server through BFF modules for request/response (WB-008's
 ``engine/scene_pipeline`` is the first target) and plain GET streams will
 follow for generation progress when WB-018 lands.
 
-Loopback-only by default (spec D-4: ``WB_HOST``/``WB_PORT``, 127.0.0.1:7880)
+Loopback-only by default (spec D-4: ``WB_HOST``/``WB_PORT``, 127.0.0.1:7880;
+intent mode is the default — ``WB_INTENT_MODE=0`` selects the v1 one-shot path)
 — the beta exposes nothing to the LAN; pytincture refuses a BFF write that
 is not same-origin ``application/json``.
 """
@@ -44,7 +45,9 @@ APPLICATION = "wb"
 HOST = os.environ.get("WB_HOST", "127.0.0.1")
 PORT = int(os.environ.get("WB_PORT", "7880"))
 # WB-027 Phase 2 (spec D-1/R-6): two-stage intent+solve path, off by default
-INTENT_MODE = os.environ.get("WB_INTENT_MODE", "") == "1"
+# WB-027: intent mode is the tested default — two-stage intent+solver.
+# Set WB_INTENT_MODE=0 explicitly for v1 one-shot runs (the A/B fallback).
+INTENT_MODE = os.environ.get("WB_INTENT_MODE", "1") != "0"
 
 # Payload assembly + last-scene state live in appcode/scenestate.py (WB-029
 # slice 4 R-15): shared by /api/generate and the bff.generate stream so both

@@ -91,6 +91,10 @@ class PlanView:
         self._tx(room_size, W, H)
         sx, _, sz = room_size
 
+        # WB-030 fix: clear the canvas first. The old wash was translucent
+        # (fillRect 0.08 alpha) and only DARKENED what was there — previous
+        # runs' objects stayed baked into the canvas across generations.
+        ctx.clearRect(0, 0, W, H)
         ctx.fillStyle = "rgba(127,127,127,0.08)"
         ctx.fillRect(0, 0, W, H)
 

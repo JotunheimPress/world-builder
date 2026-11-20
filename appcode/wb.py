@@ -86,7 +86,7 @@ class WorldBuilder(MainWindow):
         self._ready_timer = None
         # WB-030 R-4.2: auto second-opinion state (toggle persists in
         # localStorage; identical prompt skips the repeat opinion)
-        self._last_auto_prompt: str | None = None
+        self._last_auto_id: str | None = None  # prompt|seed identity (WB-030)
         # WB-026 plan view state: resolved transforms (spec R-1), drag state
         self._resolved: dict = {}
         self._drag: dict | None = None
@@ -456,8 +456,9 @@ class WorldBuilder(MainWindow):
         # WB-030 R-4.2: non-blocking auto second opinion — never delays the
         # reveal; identical prompt skips (same scene, no new opinion needed).
         auto_cb = get_el("wb-auto-2nd")
-        if auto_cb is not None and auto_cb.checked and prompt != self._last_auto_prompt:
-            self._last_auto_prompt = prompt
+        auto_id = f"{prompt}|{seed}"
+        if auto_cb is not None and auto_cb.checked and auto_id != self._last_auto_id:
+            self._last_auto_id = auto_id
             spawn(self._second_opinion(auto=True), "auto-2nd-opinion")
         try:
             self._render_scene(data)
@@ -585,6 +586,11 @@ class WorldBuilder(MainWindow):
     def _render_scene(self, result: dict) -> None:
         self._has_scene = True
         scene = result["scene"]
+        # WB-030 fix: a new generation replaces the staging scene — stale
+        # selection/drag state points at ids that no longer exist.
+        self._selected = None
+        self._drag = None
+        self._ghost = None
         self._scene = scene  # WB-025: staging state — edits mutate this
         self._scene_name = scene.get("name") or ""
         room = (scene.get("rooms") or [{}])[0]
