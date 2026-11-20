@@ -45,8 +45,6 @@ from wapyt import (
     message,
 )
 
-from engine.catalog import CATALOG
-from engine.solver import _WALL_NORMAL
 from ui.common import attr, closest, get_el, spawn
 from ui.plan_view import PlanView
 from ui.themes import apply as apply_theme
@@ -1128,30 +1126,43 @@ class WorldBuilder(MainWindow):
 
     def _add_needs_object(self, entry_idx: int) -> None:
         """R-2.2: drop one deferred object at a default spot; the review pass
-        then positions/validates it and it joins the plan for dragging."""
+        then positions/validates it and it joins the plan for dragging.
+
+        Uses the /api/catalog type data (self._catalog, fetched at load) —
+        wb.py is browser code and must not import engine modules (the
+        appcode archive only carries appcode-local packages)."""
         entry = self._needs_placement[entry_idx]
         t = entry.get("type")
-        rec = CATALOG.get(t)
+        rec = (self._catalog or {}).get(t)
         if rec is None or not self._scene:
+            self._flash(f"cannot add '{t}': type data not loaded", ok=False)
             return
         room = (self._scene.get("rooms") or [{}])[0]
         size = room.get("size") or {}
         sx, sz = size.get("x", 8.0), size.get("z", 8.0)
         count = int(entry.get("count", 1))
+        scale = rec.get("default_scale") or [1.0, 1.0, 1.0]
+        mount = rec.get("default_mount") or ["floor", "on", 0.0]
+        anchor = mount[0] if isinstance(mount, list) else "floor"
+        # face-direction map: where each named wall sits on the room axes
+        face = {"wall_north": (0.0, -1.0), "wall_south": (0.0, 1.0),
+                "wall_east": (1.0, 0.0), "wall_west": (-1.0, 0.0)}.get(
+            anchor, (0.0, 0.0))
         obj = {
             "id": f"{t}_manual_{count}",
             "name": f"{t.title()} (manual {count})",
             "kind": "primitive", "primitive": "CubeMesh",
-            "position": {"x": 0.0, "y": 0.0, "z": 0.0},
+            "position": {"x": face[0] * sx / 2, "y": 0.0, "z": face[1] * sz / 2},
             "rotation_deg": {"x": 0, "y": 0, "z": 0},
-            "scale": {"x": rec.default_scale[0], "y": rec.default_scale[1],
-                      "z": rec.default_scale[2]},
-            "collision": rec.collision,
+            "scale": {"x": scale[0], "y": scale[1], "z": scale[2]},
+            "collision": rec.get("collision", "box"),
         }
-        anchor = rec.mount.anchor if rec.mount else "floor"
         if anchor.startswith("wall"):
-            nx, nz = _WALL_NORMAL.get(anchor, (0.0, 1.0))
-            obj["position"] = {"x": nx * sx / 2, "y": 0.0, "z": nz * sz / 2}
+            obj["mount"] = {"anchor": anchor, "relation": mount[1],
+                            "offset_along": 0.0, "height": mount[2]}
+        else:
+            obj["mount"] = {"anchor": "floor", "relation": "on",
+                            "offset_along": 0.0, "height": 0.0}
         entry["count"] = max(0, count - 1)
         if entry["count"] <= 0:
             self._needs_placement.pop(entry_idx)
