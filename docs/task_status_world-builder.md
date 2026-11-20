@@ -364,3 +364,30 @@ with Rhapsode and The Spire VR runtime.
 - **Description:** Promote the WB-029 slice-5 spike into the feature: ai-stack's Fortuna (JevK5 4B on llama.cpp, `/v1/systemone`) answers hand-written, subject-gated yes/no + score questions about compact scene facts in ~0.4 s — a semantic review layer the deterministic catalog (WB-025) cannot provide. Concurrent operation is first-class: KoboldCPP and Fortuna run simultaneously (ai-stack already defaults fortuna-q4 2.7 GB on the 4070 sharing VRAM with KoboldCPP); WB never serializes them. Advisory verdicts with an actionable threshold (D2, p >= 0.75, env-tunable); on-demand button + non-blocking auto post-generate; no calls on review edits.
 - **Cross-references:** Design: `design-wb-030-fortuna-reviewer.md` (decisions D1-D4). Spec: `spec-wb-030-fortuna-reviewer.md` (R-1 concurrency incl. V-1 VRAM verification, R-2 thresholds, R-3 question-set discipline, R-4 pipeline position, R-5 config, R-6 tests). Baseline: WB-029 slice 5 (`engine/fortuna_review.py`). GitHub: type:requirement issue.
 - **Acceptance:** Suites green incl. concurrency/threshold/auto tests; V-1 VRAM numbers recorded; live check on a stack with Fortuna up (auto verdicts in the notes area; Fortuna down = one quiet line).
+
+
+### WB-031 - Scene history + control-bar rework (UI)
+- **Priority:** P2
+- **Added:** 2026-11-20 (Bill, after the first intent-mode test runs).
+- **Description:** Three UI changes from live use:
+  1. **Scene history** - a user should be able to get back to a scene worked
+     on in the past. Generation currently holds exactly one scene (`_LAST`);
+     going back requires re-generating. Needs: per-generation persistence
+     (scene JSON + prompt + seed + timestamp + Fortuna verdicts + solver
+     warnings - the full payload), a `GET /api/scene/history` list endpoint,
+     and a UI picker that restores a past scene as the staging scene
+     (recomputing the resolved map). Design decisions: storage location
+     (`data/scenes_generated/`?), retention count, and whether restoring
+     re-asks Fortuna.
+  2. **Theme widget to the top bar** - the theme swatches are buried in the
+     middle of the page (seed row). Move to the info bar's right side -
+     likely a dropdown-style widget; wapyt toolbar constraints to verify.
+  3. **Auto 2nd opinion toggle into the 2nd Opinion button** - the checkbox
+     is buried in the seed row; fold it into the "2nd Opinion" control in
+     the main info bar (e.g. the toolbar button toggles auto mode, pressed
+     state = on, with ask-now as the click action - design to confirm).
+- **Cross-references:** WB-028 (plan-view UI, #15), WB-029 (appcode/ui
+  structure), WB-030 (auto second opinion). Spec: to be written (design
+  decisions above need settling first).
+- **Acceptance:** spec written and settled; history persists and restores;
+  theme picker + auto toggle live in the top bar; suites green.
