@@ -506,6 +506,13 @@ with Rhapsode and The Spire VR runtime.
   --build-only` added for the catalog build flow; frontend.json carries
   needs + build per the v1.3 schema. Remaining: secrets audit for PUBLIC
   exposure, MIT LICENSE, public README, sync-path script.
+- **Progress (2026-11-22):** beta release head tagged **v0.2.0** (on the
+  WB-031 round-3 head) and pushed — `stack frontend check` reports v0.2.0
+  up to date. Repo-boundary policy recorded in `.clinerules/standards.md`
+  and jp-parent's `type:decision` issue: ai_ecosystem is tracked (never
+  tagged; contributions go through Issues), jp-parent is a coordination
+  workspace and never a release artifact — release markers live on the
+  product repos.
 - **Added:** 2026-11-20 (Brian: new public repo for ai_ecosystem under MIT;
   easier to create the public repo fresh than to scrub the existing one).
 - **Description:** Create a public-facing World Builder repo from scratch
