@@ -106,4 +106,39 @@ On intent failure: automatic fallback to the v1 path with a logged note
 - **A-2:** live A/B on the tavern prompt — defects per scene (overlap,
   apron, sliver, floating), tokens, latency, recorded on #13 (WB-018).
 
+## Amendment 1 — inventory completeness (OPEN design item, 2026-11-22)
+
+**Observed live** (WB-031 browser testing; payload
+`data/scenes_generated/tavern-20261122-220138.json`, intent seed
+`1872164262`, reproduced deterministically off the same seed): the user
+prompt explicitly asked for "round wooden tables and 2-3 wooden chairs at
+each", but the intent model's inventory contained **only wall/ceiling
+items** (2 doors, fireplace, 2 windows, 2 sconces, chandelier) — no
+furniture at all. The solver never received it, so nothing was placed,
+nothing was deferred to needs-placement, and the only warning was the
+room-size expansion (whose "~20 m2 of furniture" text is misleading — that
+footprint is the fireplace's clear zone, not furniture). The WB-034 B2
+chair-ring mitigation did not fire because there were no tables either.
+
+**Not a solver bug** — the solver faithfully placed what the inventory
+had. The defect is intent-stage completeness: the model drops furniture
+mentioned in the prompt.
+
+**Candidate directions (decision needed before code):**
+1. **Intent-prompt completeness instruction** — add an explicit rule to the
+   intent prompt: transcribe EVERY furniture item the user mentions into
+   inventory items; never omit furniture (cheapest; prompt-version bump).
+2. **Completeness repair trigger** — after parsing, check the user prompt
+   for furniture keywords absent from the inventory and run the existing
+   repair round with that feedback (uses machinery that exists; fuzzy
+   keyword matching is the risk).
+3. **Solver-side cross-check warning** — surface "the prompt mentions
+   tables/chairs but the inventory has none" to the user (visibility only;
+   does not fix generation).
+
+Also noted: the room-size warning's "furniture" wording overstates — it
+counts clear-zone footprints (a fireplace alone reads as ~14 m2). Reword
+when touching this area.
+
+
 
