@@ -39,7 +39,6 @@ from wapyt import (
     ToolbarConfig,
     ToolbarSeparator,
     ToolbarText,
-    message,
 )
 
 from ui.common import attr, closest, container_of, get_el, spawn
@@ -48,6 +47,11 @@ from ui.themes import apply as apply_theme
 from ui.themes import current as current_theme
 from ui.themes import picker_html
 from bff.generate import Generate
+
+# NB: wapyt ships notifications as the SUBPACKAGE wapyt.message; the
+# package root does NOT re-export the callables (and `from wapyt import
+# message` binds the subpackage, not a function — the WB-031 bug class).
+from wapyt.message import toast
 
 APP_ENTRYPOINT = "WorldBuilder"
 
@@ -138,12 +142,16 @@ class WorldBuilder(MainWindow):
             ],
         ))
         self.sidebar.on_select(lambda p: self.go((p or {}).get("id") or "scene"))
-        nav = container_of(self.get_cell("nav"))
-        foot = js.document.createElement("div")
-        foot.innerHTML = picker_html()
-        nav.appendChild(foot.firstElementChild)
-        self._proxies.append(create_proxy(self._on_swatch))
-        nav.addEventListener("click", self._proxies[-1])
+        # WB-031 amendment (user feedback 2026-11-22): theme swatches live at
+        # the FAR RIGHT of the header toolbar row — the sidebar foot clipped
+        # them (only four of the six swatches were visible). The toolbar's
+        # JS widget may not have mounted its .wapyt-toolbar host yet when
+        # load_ui runs, and a missed querySelector comes back as JsNull (the
+        # WB-026 crash class) — so mount with a proper guard and retry.
+        self._mount_theme_picker()
+        self._proxies.append(create_proxy(self._mount_theme_picker))
+        for delay in (150, 500, 1500):
+            js.setTimeout(self._proxies[-1], delay)
         apply_theme(self, current_theme())
 
         self.attach_html(
@@ -339,6 +347,37 @@ class WorldBuilder(MainWindow):
         except Exception:  # noqa: BLE001 — storage blocked: session-only
             pass
 
+    def _mount_theme_picker(self, *_args) -> bool:
+        """WB-031 amendment: mount the theme picker at the far right of the
+        header toolbar row. Returns False (and retries later, via the
+        setTimeout chain in load_ui) while the toolbar's JS widget has not
+        mounted its host yet — a missed querySelector comes back as JsNull,
+        never None (the WB-026 crash class). NB: the toolbar host IS the
+        header cell's container (div.wapyt-cell-body.wapyt-toolbar), so
+        querySelector on the cell never matches it — query the document.
+        Idempotent: a second call sees the picker already in place."""
+
+        def _real(el) -> bool:
+            return el is not None and type(el).__name__ != "JsNull"
+
+        host = js.document.querySelector(".wapyt-toolbar")
+        if not _real(host):
+            return False
+        if _real(host.querySelector(".wb-themes")):
+            return True  # already mounted
+        picker = js.document.createElement("div")
+        picker.innerHTML = picker_html()
+        themes_el = picker.firstElementChild
+        themes_el.style.marginLeft = "auto"
+        themes_el.style.flex = "0 0 auto"
+        host.appendChild(themes_el)
+        if not getattr(self, "_theme_click_wired", False):
+            self._theme_click_wired = True
+            self._proxies.append(create_proxy(self._on_swatch))
+            host.addEventListener("click", self._proxies[-1])
+        apply_theme(self, current_theme())
+        return True
+
     def _on_swatch(self, ev) -> None:
         sw = closest(ev, ".wb-swatch")
         if sw:
@@ -418,7 +457,7 @@ class WorldBuilder(MainWindow):
                 results.append(f"render FAILED: {e!r}")
         msg = "DIAG | " + " | ".join(results)
         js.console.info(msg)
-        message(msg)
+        toast(msg)
         self._flash(msg, ok=None)
 
     def _set_gen(self, text: str) -> None:
@@ -483,9 +522,9 @@ class WorldBuilder(MainWindow):
         )
         self._render_banner(ok, kobold_ok)
         if report:
-            message(json.dumps(data) if ok else f"ping failed: {data}")
+            toast(json.dumps(data) if ok else f"ping failed: {data}")
         elif was_kobold_ok is False and kobold_ok:
-            message("KoboldCPP is back — Generate re-enabled (no reload needed).")
+            toast("KoboldCPP is back — Generate re-enabled (no reload needed).")
 
     def _render_banner(self, ok: bool, kobold_ok: bool) -> None:
         banner = js.document.getElementById("wb-banner")
@@ -511,12 +550,12 @@ class WorldBuilder(MainWindow):
 
     async def _generate(self):
         if self._backend_ok is False:
-            message("KoboldCPP is down — Generate is disabled. It will "
+            toast("KoboldCPP is down — Generate is disabled. It will "
                     "re-enable automatically when the backend returns.")
             return
         prompt = (js.document.getElementById("wb-prompt").value or "").strip()
         if not prompt:
-            message("Enter a scene description first.")
+            toast("Enter a scene description first.")
             return
         seed_raw = js.document.getElementById("wb-seed").value
         seed = int(seed_raw) if seed_raw else None
@@ -546,7 +585,7 @@ class WorldBuilder(MainWindow):
                     self._flash(f"generate failed: {ev.get('error')}", ok=False)
                     detail_pre.textContent = str(ev.get("error"))
                     js.console.error(f"generate: {ev!r}")
-                    message("generate failed: see details")
+                    toast("generate failed: see details")
                     return
                 elif kind == "result":
                     data = ev
@@ -556,7 +595,7 @@ class WorldBuilder(MainWindow):
             self._schedule_ready()
             self._flash(f"generate failed: {e}", ok=False)
             js.console.error(f"generate: {e!r}")
-            message(f"generate failed: {e}")
+            toast(f"generate failed: {e}")
             return
 
         if data is None or data.get("ok") is not True:
@@ -566,7 +605,7 @@ class WorldBuilder(MainWindow):
             err = (data or {}).get("error", "stream ended without a result")
             self._flash(f"generate failed: {err}", ok=False)
             detail_pre.textContent = str(err)
-            message("generate failed: see details")
+            toast("generate failed: see details")
             return
 
         self._busy = False  # R-A3: unlock selection once the scene lands
@@ -611,7 +650,7 @@ class WorldBuilder(MainWindow):
         from pyodide.http import pyfetch
 
         if not self._has_scene:
-            message("No scene to send — generate one first.")
+            toast("No scene to send — generate one first.")
             return
         # WB-025 R-5: the EDITED staging scene is what builds — not _LAST.
         # WB-031 R-3: history_id rides along so the backend can mark_built
@@ -630,7 +669,7 @@ class WorldBuilder(MainWindow):
         except Exception as e:  # noqa: BLE001 — transport failures surface in UI
             js.console.error(f"to-builder: {e!r}")
             self._flash(f"send to builder failed: {e}", ok=False)
-            message(f"send to builder failed: {e}")
+            toast(f"send to builder failed: {e}")
             return
         if not resp.ok or data.get("ok") is not True:
             js.console.error(f"to-builder: {data!r}")
@@ -638,7 +677,7 @@ class WorldBuilder(MainWindow):
                 f"send to builder failed: {data.get('error', resp.status)}",
                 ok=False,
             )
-            message(f"send to builder failed: {data.get('error', resp.status)}")
+            toast(f"send to builder failed: {data.get('error', resp.status)}")
             return
         self.toolbar.set_text("genstatus", f"sent: {data['file']} — waiting for build…")
         self._flash(f"Sent to builder: {data['file']} — waiting for build…", ok=None)
@@ -659,7 +698,7 @@ class WorldBuilder(MainWindow):
                 self.toolbar.set_text("genstatus", f"built: {sid}")
                 self._flash(f"Build complete: {ob.get('dir')}/scene_001.tscn", ok=True)
                 self.go("history")  # WB-031 R-2: the flow lands on History
-                message(
+                toast(
                     f"Builder wrote {ob.get('dir')}/scene_001.tscn — copy that "
                     "folder into the Godot template's scenes/ to walk it."
                 )
@@ -667,7 +706,7 @@ class WorldBuilder(MainWindow):
         self.toolbar.set_text("genstatus", "sent (no .tscn within 15 s)")
         self._flash("Scene sent, but no .tscn within 15 s — check the watcher "
                     "and data/scenes_failed/", ok=False)
-        message(
+        toast(
             "Scene sent to the inbox, but the builder produced no .tscn "
             "within 15 s — check that `python -m godot_builder watch` is "
             "running and data/scenes_failed/ for rejects."
@@ -683,7 +722,7 @@ class WorldBuilder(MainWindow):
 
         if not self._has_scene:
             if not auto:
-                message("No scene to review — generate one first.")
+                toast("No scene to review — generate one first.")
             return
         if not auto:
             self._flash("asking Fortuna…", ok=None)
@@ -1054,7 +1093,7 @@ class WorldBuilder(MainWindow):
                 f"cannot remove '{oid}' — referenced by: "
                 f"{', '.join(dependents)}. Remove those first.", ok=False,
             )
-            message(
+            toast(
                 f"Cannot remove '{oid}' — referenced by: "
                 f"{', '.join(dependents)}. Remove those first."
             )
@@ -1071,12 +1110,12 @@ class WorldBuilder(MainWindow):
         t = (js.document.getElementById("wb-add-type-top").value or "").strip()
         entry = self._catalog.get(t)
         if entry is None:
-            message("Catalog not loaded yet — cannot prefill an object.")
+            toast("Catalog not loaded yet — cannot prefill an object.")
             return
         room = self._scene["rooms"][0]
         objects = room.setdefault("objects", [])
         if len(objects) >= 24:
-            message("Scene is at the 24-object cap — remove something first.")
+            toast("Scene is at the 24-object cap — remove something first.")
             return
         base = re.sub(r"[^a-z0-9_]+", "_", t.lower()).strip("_") or "object"
         oid, n = base, 2
@@ -1156,7 +1195,7 @@ class WorldBuilder(MainWindow):
         method that was never defined — a silent no-op). Persist the drag
         edits by running the review pass, then advance to Confirm."""
         if not self._has_scene:
-            message("Nothing to apply — generate a scene first.")
+            toast("Nothing to apply — generate a scene first.")
             return
         self._flash("validating staging scene…", ok=None)
         if await self._review():

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -66,7 +67,12 @@ def _validate(text: str) -> SceneDescription:
         raise ValueError("schema: " + (first[1].strip() if len(first) > 1 else first[0])) from e
 
 
-DEFAULT_BASE_URL = "http://127.0.0.1:5001"
+# The container reaches KoboldCPP by its ai-net name (KOBOLD_URL, set in the
+# Containerfile); a bare `service.py` run on the dev host uses the default.
+# WB-031 fix: this was hardcoded to 127.0.0.1, which is unreachable from
+# inside the container — every generation failed there (the UI masked the
+# real error; see the message/toast fix in wb.py).
+DEFAULT_BASE_URL = os.environ.get("KOBOLD_URL", "http://127.0.0.1:5001")
 
 
 def generate_scene(

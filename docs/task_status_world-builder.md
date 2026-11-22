@@ -383,6 +383,29 @@ with Rhapsode and The Spire VR runtime.
   Remaining: live browser check per spec acceptance (flow auto-navigation,
   prompt always visible, Fortuna as notification strings, history restore
   into Plan).
+- **Progress (2026-11-22, round 2 — live browser feedback, Manticore side):**
+  Generate failed in the container with a masked error. Two root causes, both
+  fixed and verified live end-to-end (intent → solver → catalog → scene in
+  8.7 s inside the container):
+  1. `engine/scene_pipeline.py` hardcoded `DEFAULT_BASE_URL =
+     127.0.0.1:5001` — unreachable from inside the container (KoboldCPP is
+     `koboldcpp:5001` on ai-net); now reads `KOBOLD_URL` like `engine/llm.py`.
+     The WB-032 container smoke test never exercised a real generation, so
+     this shipped latent.
+  2. `wb.py`/`ui/common.py` imported wapyt's `message` **subpackage** as a
+     callable — every notification raised `'module' object is not callable`,
+     and the failure toast overwrote the real backend error. Converted to
+     `toast(...)` (wapyt 0.3.1 API); `pytincture-api-cheatsheet.md` corrected.
+  Also per live feedback: theme picker moved from the sidebar foot (clipped —
+  only 4 of 6 swatches visible) to the far right of the header toolbar row
+  (spec R-1.4 amended). Two crash classes hit while mounting it: (a) the
+  toolbar's `.wapyt-toolbar` host IS the header cell's container, so a cell
+  querySelector never matches it — query the document; (b) a missed
+  querySelector returns JsNull, never None (WB-026 class) — the mount is
+  JsNull-guarded with a setTimeout retry chain and is idempotent. Verified
+  in headless Chrome: entrypoint clean, 6 swatches in the toolbar, theme
+  click applies + persists. The delete-all vs `data/scenes_outbox/` storage
+  question is opened for discussion as jp-parent#47. Suites 223/223 green.
 - **Description:** Three UI changes from live use:
   1. **Scene history** - a user should be able to get back to a scene worked
      on in the past. Generation currently holds exactly one scene (`_LAST`);

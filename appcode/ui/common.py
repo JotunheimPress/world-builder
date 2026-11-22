@@ -9,7 +9,7 @@ import asyncio
 
 import js
 
-from wapyt import message
+from wapyt.message import toast
 
 
 def spawn(coro, label: str):
@@ -19,7 +19,7 @@ def spawn(coro, label: str):
             await coro
         except Exception as e:  # noqa: BLE001 — browser console must see it
             js.console.error(f"spawn[{label}]: {e!r}")
-            message(f"{label} failed: {e}")
+            toast(f"{label} failed: {e}")
     return asyncio.ensure_future(_guarded())
 
 

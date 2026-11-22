@@ -19,6 +19,9 @@ object and surface it) — both spec'd in `task_status_world-builder.md`
   can also click entries directly.
 - **R-1.4** Theme swatches at the **bottom of the left navigation pane**
   (the stack-ui `picker_html` pattern), replacing the seed-row placement.
+  *Amended 2026-11-22 (user feedback): the sidebar foot clipped the picker
+  (only four of six swatches visible) — the picker now sits at the **far
+  right of the header toolbar row** instead.*
 
 ## 2. Screens and the automated flow (R-2, R-3)
 

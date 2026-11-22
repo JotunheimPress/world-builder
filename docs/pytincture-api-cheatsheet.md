@@ -60,5 +60,11 @@ class WorldBuilder(MainWindow):
 - Theme: `self.set_theme("dark"/"light")`; toolbar:
   `self.add_toolbar("header", ToolbarConfig(label=..., items=[ToolbarText(...),
   ToolbarButton(id=..., label=..., icon="mdi-*", variant="primary")]))`.
-- `message(...)` for toasts; `ProgressBar`/`ProgressBarConfig` for
-  long-running generation progress.
+- Notifications: `toast(...)` (wapyt 0.3.1 — `from wapyt.message import
+  toast`; `alert`/`confirm`/`prompt`/`dismiss` also live in that subpackage
+  and the package root does NOT re-export them). NB: the subpackage
+  `wapyt.message` SHADOWS any callable of the same name — `from wapyt import
+  message` binds the module and `message(...)` raises ``'module' object is
+  not callable`` (WB-031 bug: it silently overwrote the real error in every
+  failure toast). `ProgressBar`/`ProgressBarConfig` for long-running
+  generation progress.
