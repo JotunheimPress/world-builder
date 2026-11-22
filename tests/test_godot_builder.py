@@ -1343,9 +1343,11 @@ class WallTangentApronPushTest(unittest.TestCase):
                      "primitive": "CubeMesh", "position": {"x": 0.0, "y": 0.0, "z": 5.03},
                      "rotation_deg": {"x": 0, "y": 180, "z": 0},
                      "scale": {"x": 2.4, "y": 1.6, "z": 0.8}, "collision": "box",
+                     "type": "fireplace",
                      "mount": {"anchor": "floor", "relation": "on", "height": 0.0}},
                 ],
                 "lights": [],
+                "navmesh_hint": {"floor_y": 0.0, "walkable_area": "full_floor"},
             }],
             "player_spawn": {"position": {"x": 0.0, "y": 0.0, "z": 4.28}, "facing_deg": 0.0},
         }

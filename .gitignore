@@ -12,3 +12,5 @@ templates/godot_project/.godot/
 data/scenes_inbox/
 data/scenes_outbox/
 data/scenes_failed/
+# WB-031 R-4.3: generation history payloads (state, not source)
+data/scenes_generated/

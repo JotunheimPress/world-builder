@@ -169,6 +169,18 @@ def build_app():
             return {"ok": False, "error": "history entry not found"}
         return {"ok": True, **payload}
 
+    @application.delete("/api/scene/history/{history_id}")
+    def scene_history_delete(history_id: str):
+        """WB-031 R-3 (user feedback): per-row delete on the History screen."""
+        if not scenestate.delete_generated(history_id):
+            return {"ok": False, "error": "history entry not found"}
+        return {"ok": True, "deleted": history_id}
+
+    @application.delete("/api/scene/history")
+    def scene_history_clear():
+        """WB-031 R-3 (user feedback): delete-all button on the History screen."""
+        return {"ok": True, "deleted": scenestate.clear_generated()}
+
     @application.post("/api/scene/second-opinion")
     def second_opinion(body: dict):
         """WB-029 slice 5: Fortuna second opinions on the staging scene.
@@ -230,6 +242,11 @@ def build_app():
         target.write_text(
             json.dumps(scenestate.LAST["scene"], indent=2) + "\n", encoding="utf-8"
         )
+        # WB-031 (user feedback): if the handoff came from a history restore,
+        # record where the builder wrote the scene — the History row shows it.
+        hid = (body or {}).get("history_id") if body else None
+        if isinstance(hid, str):
+            scenestate.mark_built(hid, target.name)
         return {"ok": True, "file": target.name, "inbox": str(inbox)}
 
     @application.get("/api/scene/outbox")

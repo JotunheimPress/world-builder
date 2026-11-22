@@ -30,9 +30,6 @@ from pyodide.ffi import create_proxy
 
 from wapyt import (
     CellConfig,
-    ColumnConfig,
-    DataTable,
-    DataTableConfig,
     LayoutConfig,
     MainWindow,
     SidebarConfig,
@@ -66,15 +63,6 @@ class WorldBuilder(MainWindow):
 
     SCREENS = ("scene", "plan", "confirm", "history")
 
-    OBJ_COLUMNS = [
-        ColumnConfig(id="id", header="ID", width="14%"),
-        ColumnConfig(id="name", header="Name", width="26%"),
-        ColumnConfig(id="kind", header="Kind", width="12%"),
-        ColumnConfig(id="detail", header="Primitive / Meshy prompt", width="30%"),
-        ColumnConfig(id="pos", header="Position (m)", align="right", width="11%"),
-        ColumnConfig(id="collision", header="Collision", width="7%"),
-    ]
-
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._backend_ok: bool | None = None  # None = not probed yet
@@ -96,6 +84,15 @@ class WorldBuilder(MainWindow):
         # localStorage; identical prompt skips the repeat opinion)
         self._last_auto_id: str | None = None  # prompt|seed identity (WB-030)
         self._needs_placement: list[dict] = []  # WB-031 R-2.2 (needs tray)
+        # WB-031 R-3 (user feedback): history screen state — the generation
+        # this staging scene came from (sent to the builder with Build so the
+        # history row can show where the scene was written), the current
+        # page, expanded row ids, and cached full payloads for expansion.
+        self._current_history_id: str | None = None
+        self._history_page = 0
+        self._history_expanded: set[str] = set()
+        self._history_items: list[dict] = []
+        self._history_full: dict[str, dict] = {}
         # WB-026 plan view state: resolved transforms (spec R-1), drag state
         self._resolved: dict = {}
         self._drag: dict | None = None
@@ -181,9 +178,16 @@ class WorldBuilder(MainWindow):
             "</div>"
             "<div id='wb-screen-plan' style='display:none'>"
             "<div id='wb-needs-tray'></div>"
-            "<div style='display:flex;gap:8px;align-items:center;margin:6px 0'>"
+            "<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap;"
+            "margin:6px 0'>"
             "<button id='wb-apply' style='padding:6px 14px'>Apply (review)</button>"
-            "<span style='opacity:0.6'>validate the staging scene, then confirm</span></div>"
+            "<span style='opacity:0.6'>validate the staging scene, then confirm</span>"
+            "<span style='flex:1'></span>"
+            "<span style='opacity:0.6;font-size:12px'>add object:</span>"
+            "<select id='wb-add-type-top' style='font-size:12px'></select>"
+            "<input id='wb-add-name' placeholder='name (optional)' "
+            "style='width:140px;font-size:12px'>"
+            "<button id='wb-add-top'>+ Add</button></div>"
             "<div id='wb-plan-box'>"
             "<div style='font-size:13px;display:flex;gap:8px;align-items:center;"
             "margin-top:6px'><b>Plan view</b>"
@@ -231,16 +235,28 @@ class WorldBuilder(MainWindow):
         # Amendment A R-A1: initial lifecycle state
         self._set_gen("Ready (local LLM, 30-60s)")
 
-        self.table = DataTable(
-            DataTableConfig(
-                columns=self.OBJ_COLUMNS,
-                id_field="id",
-                selection="single",
-                empty_text="No scene yet — describe one above and hit Generate scene.",
-            ),
-            container=js.document.getElementById("wb-objects"),
-        )
-        self.table.on_select(self._on_select_object)
+        # WB-031 (user feedback): the object table is plain HTML with
+        # delegated row clicks — the wapyt DataTable's on_select never fired
+        # for rows rendered inside a hidden screen container.
+        objects_host = get_el("wb-objects")
+        if objects_host is not None:
+            self._proxies.append(create_proxy(self._on_objects_click))
+            objects_host.addEventListener("click", self._proxies[-1])
+
+        # WB-031 (user feedback): delegated clicks on the history list
+        # (per-row Delete / Restore / Delete all). _on_history_click is
+        # defined below — registering a missing method here is the same
+        # browser-entrypoint crash class as the _on_apply bug.
+        history_host = get_el("wb-history-list")
+        if history_host is not None:
+            self._proxies.append(create_proxy(self._on_history_click))
+            history_host.addEventListener("click", self._proxies[-1])
+
+        # WB-031 (user feedback): add-object control moved to the plan header.
+        add_top = get_el("wb-add-top")
+        if add_top is not None:
+            self._proxies.append(create_proxy(self._add_object))
+            add_top.addEventListener("click", self._proxies[-1])
 
         # Amendment A R-A5: the Advanced toggle lives in the detail-pane
         # header (user review: it's an editing tool, not a generation tool)
@@ -556,6 +572,10 @@ class WorldBuilder(MainWindow):
         self._busy = False  # R-A3: unlock selection once the scene lands
         self._resolved = data.get("resolved") or {}  # WB-026 R-1
         self._needs_placement = list(data.get("needs_placement") or [])
+        # WB-031 R-3: remember which history entry this generation recorded,
+        # so Build can mark the row with where the builder wrote the scene.
+        if data.get("history_id"):
+            self._current_history_id = data["history_id"]
         self._set_gen("Scene generation complete")
         self._schedule_ready()
         # WB-030 R-4.2: non-blocking auto second opinion — never delays the
@@ -594,7 +614,12 @@ class WorldBuilder(MainWindow):
             message("No scene to send — generate one first.")
             return
         # WB-025 R-5: the EDITED staging scene is what builds — not _LAST.
-        body = json.dumps({"scene": self._scene}) if self._scene else "{}"
+        # WB-031 R-3: history_id rides along so the backend can mark_built
+        # on the History row that produced this scene.
+        body = json.dumps({
+            "scene": self._scene,
+            "history_id": self._current_history_id,
+        }) if self._scene else "{}"
         try:
             resp = await pyfetch(
                 "/api/scene/to-builder", method="POST",
@@ -723,7 +748,7 @@ class WorldBuilder(MainWindow):
             + "<br>".join(b for b in bits if b) + "</div>")
 
         rows = self._build_rows(objects)
-        self.table.set_rows(rows)
+        self._render_object_table(rows)
 
         lines = []
         sp_all = scene.get("player_spawn") or {}
@@ -770,10 +795,49 @@ class WorldBuilder(MainWindow):
             })
         return rows
 
-    def _on_select_object(self, row) -> None:
+    def _on_objects_click(self, ev) -> None:
+        """WB-031: delegated row click on the plain-HTML object table."""
+        tr = closest(ev, "tr[data-oid]")
+        if tr:
+            self._select_object(attr(tr, "data-oid"))
+
+    def _render_object_table(self, rows: list[dict]) -> None:
+        """WB-031 (user feedback): plain-HTML object table — replaced the
+        wapyt DataTable whose on_select was unreliable inside a hidden
+        screen container. Clicking a row fills the details pane."""
+        host = get_el("wb-objects")
+        if host is None:
+            return
+        if not rows:
+            host.innerHTML = ("<div style='opacity:0.6;font-size:13px'>"
+                              "No scene yet — describe one above and hit "
+                              "Generate scene.</div>")
+            return
+        head = ("<tr style='text-align:left;opacity:0.7'>"
+                "<th style='padding:3px 8px'>ID</th>"
+                "<th style='padding:3px 8px'>Name</th>"
+                "<th style='padding:3px 8px'>Kind</th>"
+                "<th style='padding:3px 8px'>Primitive / Meshy prompt</th>"
+                "<th style='padding:3px 8px'>Position (m)</th>"
+                "<th style='padding:3px 8px'>Collision</th></tr>")
+        trs = []
+        for r in rows:
+            sel = ("background:rgba(90,140,255,0.18);"
+                   if r["id"] == self._selected else "")
+            trs.append(
+                f"<tr data-oid='{r['id']}' style='cursor:pointer;{sel}'>"
+                f"<td style='padding:3px 8px'><code>{r['id']}</code></td>"
+                f"<td style='padding:3px 8px'>{r['name']}</td>"
+                f"<td style='padding:3px 8px'>{r['kind']}</td>"
+                f"<td style='padding:3px 8px'>{r['detail']}</td>"
+                f"<td style='padding:3px 8px;text-align:right'>{r['pos']}</td>"
+                f"<td style='padding:3px 8px'>{r['collision']}</td></tr>")
+        host.innerHTML = ("<table style='border-collapse:collapse;width:100%;"
+                          "font-size:12px'>" + head + "".join(trs) + "</table>")
+
+    def _select_object(self, oid: str | None) -> None:
         if self._busy:
             return  # R-A3: selection locked during generation/reveal
-        oid = row.get("id") if isinstance(row, dict) else row
         if not oid or not getattr(self, "_objects", None):
             return
         obj = next((o for o in self._objects if o.get("id") == oid), None)
@@ -781,6 +845,9 @@ class WorldBuilder(MainWindow):
             self._selected = oid  # WB-025: selection drives the editor
             self._render_editor()
             self._render_json_pane()
+            self._render_object_table(
+                self._build_rows(getattr(self, "_objects", [])))
+            self._render_plan()  # canvas highlights the selected object
             js.document.getElementById("wb-detail").textContent = json.dumps(
                 obj, indent=2)
 
@@ -848,19 +915,20 @@ class WorldBuilder(MainWindow):
             "<div style='font-size:13px;display:flex;gap:10px;align-items:"
             "center;flex-wrap:wrap'>"
             + fields
-            + "<span style='opacity:0.6'>| add object:</span>"
-            + f"<select id='wb-add-type'>{options}</select>"
-            + "<input id='wb-add-name' placeholder='name (optional)' "
-            "style='width:150px'>"
-            + "<button id='wb-add'>Add</button></div>"
+            + "</div>"
             + "<div id='wb-review-status' style='font-size:12px;opacity:0.8'>"
             "</div>"
         )
+        # WB-031 (user feedback): populate the plan-header add-object select
+        # (the control moved out of the editor pane so it works with or
+        # without a selected row).
+        top_sel = js.document.getElementById("wb-add-type-top")
+        if top_sel is not None and not str(top_sel.innerHTML or ""):
+            top_sel.innerHTML = options
         self._proxies = []
         for bid, fn in (
             ("wb-apply", self._apply_edit),
             ("wb-remove", self._remove_selected),
-            ("wb-add", self._add_object),
         ):
             # wb-apply/wb-remove only exist when an object is selected —
             # get_el() treats JsNull as None (the WB-026 crash class)
@@ -1000,7 +1068,7 @@ class WorldBuilder(MainWindow):
     def _add_object(self, *_) -> None:
         if not self._scene:
             return
-        t = js.document.getElementById("wb-add-type").value
+        t = (js.document.getElementById("wb-add-type-top").value or "").strip()
         entry = self._catalog.get(t)
         if entry is None:
             message("Catalog not loaded yet — cannot prefill an object.")
@@ -1082,6 +1150,17 @@ class WorldBuilder(MainWindow):
         self._set_status(summary)
         self._flash(summary, ok=True)
         return True
+
+    async def _on_apply(self) -> None:
+        """WB-031 R-2.3 (user feedback: the Apply button was wired to a
+        method that was never defined — a silent no-op). Persist the drag
+        edits by running the review pass, then advance to Confirm."""
+        if not self._has_scene:
+            message("Nothing to apply — generate a scene first.")
+            return
+        self._flash("validating staging scene…", ok=None)
+        if await self._review():
+            self.go("confirm")
 
     # ---- WB-031: screens (needs tray, confirm, history) -------------------
 
@@ -1224,22 +1303,32 @@ class WorldBuilder(MainWindow):
         rows = []
         for item in items:
             hid = item.get("id", "")
+            built = item.get("built") or ""
+            built_bit = (f" · built <code>{built}</code>" if built else "")
             rows.append(
                 f"<div style='display:flex;gap:10px;align-items:center;"
                 f"padding:6px 0;border-bottom:1px solid rgba(127,127,127,0.2)'>"
                 f"<div><b>{item.get('name', '')}</b>"
                 f"<div style='opacity:0.6;font-size:12px'>{item.get('timestamp', '')}"
-                f" · {item.get('prompt', '')[:80]}</div></div>"
+                f" · {item.get('prompt', '')[:80]}{built_bit}</div></div>"
                 f"<span style='flex:1'></span>"
                 f"<button data-h-id='{hid}' class='wb-history-restore'>Restore"
+                f"</button>"
+                f"<button data-h-id='{hid}' class='wb-history-delete'>Delete"
                 f"</button></div>"
             )
-        host.innerHTML = "".join(rows)
-        for btn in js.document.querySelectorAll(".wb-history-restore"):
-            hid = attr(btn, "data-h-id")
-            self._proxies.append(create_proxy(
-                lambda *_e, h=hid: spawn(self._restore_history(h), "restore")))
-            btn.addEventListener("click", self._proxies[-1])
+        # WB-031 R-3 (user feedback): delete-all sits atop the list; every
+        # history click is handled by the delegated _on_history_click, so
+        # re-rendered buttons need no per-button listeners.
+        host.innerHTML = (
+            "<div style='display:flex;gap:8px;align-items:center;"
+            "font-size:12px;padding:4px 0'>"
+            f"<span style='opacity:0.6'>{len(items)} scene"
+            f"{'s' if len(items) != 1 else ''}</span>"
+            "<span style='flex:1'></span>"
+            "<button class='wb-history-clear'>Delete all</button></div>"
+            + "".join(rows)
+        )
 
     async def _restore_history(self, history_id: str) -> None:
         """R-2.4: stage a past scene and return to the Plan view."""
@@ -1260,10 +1349,60 @@ class WorldBuilder(MainWindow):
             "catalog_notes": data.get("catalog_notes") or [],
         })
         self._needs_placement = list(data.get("needs_placement") or [])
+        self._current_history_id = history_id  # Build marks this row 'built'
         self._last_auto_id = None
         self.go("plan")
         self._flash(f"Restored {data.get('scene', {}).get('name', 'scene')} "
                     "— adjust in the plan view, then Apply.", ok=True)
+
+    def _on_history_click(self, ev) -> None:
+        """WB-031 R-3 (user feedback): delegated clicks on the history list —
+        per-row Delete, Restore, and the Delete-all control."""
+        btn = closest(ev, ".wb-history-delete")
+        if btn is not None:
+            spawn(self._delete_history(attr(btn, "data-h-id")),
+                  "history delete")
+            return
+        if closest(ev, ".wb-history-clear") is not None:
+            spawn(self._clear_history(), "history clear")
+            return
+        btn = closest(ev, ".wb-history-restore")
+        if btn is not None:
+            spawn(self._restore_history(attr(btn, "data-h-id")), "restore")
+
+    async def _delete_history(self, history_id: str) -> None:
+        """WB-031 R-3: remove one history row, then refresh the screen."""
+        from pyodide.http import pyfetch
+
+        try:
+            resp = await pyfetch(
+                f"/api/scene/history/{history_id}", method="DELETE")
+            data = await resp.json()
+        except Exception as e:  # noqa: BLE001
+            self._flash(f"delete failed: {e}", ok=False)
+            return
+        if not data.get("ok"):
+            self._flash(f"delete failed: {data.get('error', 'not found')}",
+                        ok=False)
+            return
+        if self._current_history_id == history_id:
+            # the staging scene's row is gone — Build no longer marks it
+            self._current_history_id = None
+        await self._render_history()
+
+    async def _clear_history(self) -> None:
+        """WB-031 R-3: remove every history row, then refresh the screen."""
+        from pyodide.http import pyfetch
+
+        try:
+            resp = await pyfetch("/api/scene/history", method="DELETE")
+            data = await resp.json()
+        except Exception as e:  # noqa: BLE001
+            self._flash(f"clear failed: {e}", ok=False)
+            return
+        self._current_history_id = None
+        self._flash(f"cleared {data.get('deleted', 0)} history rows", ok=True)
+        await self._render_history()
 
     # ---- WB-026 plan view (spec R-2..R-5) ---------------------------------
 

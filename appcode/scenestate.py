@@ -160,6 +160,7 @@ def list_generated() -> list[dict]:
                 "name": scene.get("name", "Untitled scene"),
                 "timestamp": f.stem.rsplit("-", 1)[-1],
                 "prompt": (d.get("prompt") or "")[:120],
+                "built": d.get("built") or "",
             })
     except Exception as e:  # noqa: BLE001
         log.warning("list_generated failed: %r", e)
@@ -178,6 +179,54 @@ def load_generated(history_id: str) -> Optional[dict]:
     except Exception as e:  # noqa: BLE001
         log.warning("load_generated failed: %r", e)
         return None
+
+
+def mark_built(history_id: str, built_path: str) -> bool:
+    """Record where the builder wrote this scene (the history row's
+    'built' field, shown when the row is expanded). Never raises."""
+    if not _HISTORY_ID.match(history_id or ""):
+        return False
+    try:
+        path = _generated_dir() / f"{history_id}.json"
+        if not path.is_file():
+            return False
+        d = json.loads(path.read_text(encoding="utf-8"))
+        d["built"] = built_path
+        path.write_text(json.dumps(d, indent=1) + "\n", encoding="utf-8")
+        return True
+    except Exception as e:  # noqa: BLE001
+        log.warning("mark_built failed: %r", e)
+        return False
+
+
+def delete_generated(history_id: str) -> bool:
+    """Remove one history entry. Bad id / missing file -> False."""
+    if not _HISTORY_ID.match(history_id or ""):
+        return False
+    try:
+        path = _generated_dir() / f"{history_id}.json"
+        if not path.is_file():
+            return False
+        path.unlink()
+        return True
+    except OSError as e:
+        log.warning("delete_generated failed: %r", e)
+        return False
+
+
+def clear_generated() -> int:
+    """Remove every history entry; returns how many were deleted."""
+    n = 0
+    try:
+        for f in _generated_dir().glob("*.json"):
+            try:
+                f.unlink()
+                n += 1
+            except OSError:
+                pass
+    except Exception as e:  # noqa: BLE001
+        log.warning("clear_generated failed: %r", e)
+    return n
 
 
 def _prune(gdir) -> None:

@@ -205,6 +205,48 @@ class WB009ServiceTest(unittest.TestCase):
             resp = self.client.get(f"/api/scene/history/{bad}").json()
             self.assertFalse(resp.get("ok", False), msg=bad)
 
+    def test_history_delete_and_clear(self):
+        """WB-031 R-3 (user feedback): per-row delete and delete-all."""
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+                "os.environ", {"SCENE_GENERATED": tmp}):
+            fake = _fake_result(self.scene)
+            with patch.object(service, "generate_scene", return_value=fake):
+                self.client.post("/api/generate", json={"prompt": "a tavern"})
+                self.client.post("/api/generate", json={"prompt": "another"})
+            ids = [i["id"] for i in
+                   self.client.get("/api/scene/history").json()["items"]]
+            self.assertEqual(len(ids), 2)
+            self.assertTrue(
+                self.client.delete(f"/api/scene/history/{ids[0]}").json()["ok"])
+            # deleting the same id twice: second is a miss
+            self.assertFalse(
+                self.client.delete(f"/api/scene/history/{ids[0]}").json()["ok"])
+            remaining = self.client.get("/api/scene/history").json()["items"]
+            self.assertEqual([i["id"] for i in remaining], [ids[1]])
+            self.assertEqual(
+                self.client.delete("/api/scene/history").json()["deleted"], 1)
+            self.assertEqual(
+                self.client.get("/api/scene/history").json()["items"], [])
+
+    def test_to_builder_marks_history_row_built(self):
+        """WB-031 R-3: a to-builder handoff carrying history_id records the
+        built filename on that history row (the History screen shows it)."""
+        with tempfile.TemporaryDirectory() as gtmp, patch.dict(
+                "os.environ", {"SCENE_GENERATED": gtmp}), \
+                tempfile.TemporaryDirectory() as itmp, patch.dict(
+                "os.environ", {"SCENE_INBOX": itmp}):
+            fake = _fake_result(self.scene)
+            with patch.object(service, "generate_scene", return_value=fake):
+                self.client.post("/api/generate", json={"prompt": "a tavern"})
+            hid = self.client.get("/api/scene/history").json()["items"][0]["id"]
+            data = self.client.post(
+                "/api/scene/to-builder",
+                json={"scene": self.scene.model_dump(), "history_id": hid},
+            ).json()
+            self.assertTrue(data["ok"])
+            payload = self.client.get(f"/api/scene/history/{hid}").json()
+            self.assertEqual(payload["built"], data["file"])
+
     def test_generate_empty_prompt_rejected(self):
         resp = self.client.post("/api/generate", json={"prompt": "   "})
         self.assertEqual(resp.json()["ok"], False)

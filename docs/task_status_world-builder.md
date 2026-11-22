@@ -369,6 +369,20 @@ with Rhapsode and The Spire VR runtime.
 ### WB-031 - Scene history + control-bar rework (UI)
 - **Priority:** P2
 - **Added:** 2026-11-20 (Bill, after the first intent-mode test runs).
+- **Progress (2026-11-22, Manticore side):** user-feedback round implemented;
+  suites 223/223 green. Fixed `WallTangentApronPushTest` (WB-034 A-2) which
+  had never run green — its fixture lacked the required `navmesh_hint` and
+  the fireplace `type` tag, so the wall-tangent slide never engaged (the
+  hearth was pushed 1.13 m into the room). Defined the missing `_on_apply`
+  and `_on_history_click` handlers (both were registered in `__init__`
+  without definitions — the browser-entrypoint crash class). History screen
+  now renders per-row Delete + Delete-all + the `built` path, wired to the
+  new `DELETE /api/scene/history[/{id}]` endpoints (service tests added);
+  `data/scenes_generated/` git-ignored (R-4.3); solver seating falls back to
+  any table when the LLM's `count_per` target type mismatches the scene.
+  Remaining: live browser check per spec acceptance (flow auto-navigation,
+  prompt always visible, Fortuna as notification strings, history restore
+  into Plan).
 - **Description:** Three UI changes from live use:
   1. **Scene history** - a user should be able to get back to a scene worked
      on in the past. Generation currently holds exactly one scene (`_LAST`);

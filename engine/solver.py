@@ -548,8 +548,16 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
             pmap = {float(k): int(v) for k, v in per_map.items()}
             usable = [(tid, tpt, tw) for (tid, tpt, tw, ttype) in table_pts
                       if target is None or ttype == target]
+            if not usable and target is not None and table_pts:
+                # LLM target/type mismatch (e.g. count_per.target=round_table
+                # but the scene's tables are type "table") — seat around ANY
+                # table rather than dropping the seating item entirely.
+                warnings.append(
+                    f"no {target} in the scene — seating around the tables")
+                usable = [(tid, tpt, tw) for (tid, tpt, tw, _t) in table_pts]
             if not usable:
-                warnings.append(f"{it.type} requested but no {target or 'table'} in the scene")
+                warnings.append(
+                    f"{it.type} requested but no table in the scene")
                 continue
             # round-robin: every table gets its share before any gets a second
             caps = []
