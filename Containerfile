@@ -74,6 +74,11 @@ RUN mkdir -p /app/data
 # the KoboldCPP container is named "koboldcpp".
 ENV KOBOLD_URL=http://koboldcpp:5001
 
+# WB-031: run the WB-010 inbox watcher inside the container (in-process
+# daemon thread in service.py) so Build produces a .tscn without a
+# separately-started `python -m godot_builder watch`.
+ENV WB_BUILDER_WATCH=1
+
 EXPOSE 7860
 
 # HEALTHCHECK is a docker-format field with no OCI slot, so podman drops it unless the build

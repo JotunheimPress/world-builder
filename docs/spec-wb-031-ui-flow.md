@@ -37,6 +37,11 @@ Flow: prompt → Generate → **Plan** → Apply → **Confirm** → Build →
   dragging), and an **Apply** button. Apply runs the current review flow
   (schema → catalog-apply → re-validate) and auto-navigates to Confirm on
   success; failures stay on Plan with the issues shown.
+  *Amended 2026-11-22 (user feedback): the plan-screen button is renamed
+  **Accept** (tooltip "accept the current scene"); the per-object editor
+  keeps its own Apply under the unique id `wb-obj-apply` — the old
+  duplicate `wb-apply` id made the editor's handler bind to the
+  plan-header button.*
 - **R-2.3 Confirm screen**: a **static** (non-editable) plan rendering +
   **read-only** object table for confirmation. Long-term this screen
   shrinks as trust grows ("all decisions should have already been made").

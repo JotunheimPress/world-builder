@@ -406,6 +406,31 @@ with Rhapsode and The Spire VR runtime.
   in headless Chrome: entrypoint clean, 6 swatches in the toolbar, theme
   click applies + persists. The delete-all vs `data/scenes_outbox/` storage
   question is opened for discussion as jp-parent#47. Suites 223/223 green.
+- **Progress (2026-11-22, round 3 — live browser feedback, Manticore side):**
+  1. **Auto 2nd opinion always on** (WB-030 R-4.2 amended): the checkbox and
+     its localStorage toggle are removed; auto opinions run after every new
+     generation (identical prompt still skips).
+  2. **Plan "Accept" button** (R-2.2 amended): the plan-screen button is now
+     **Accept** ("accept the current scene") → review → Confirm. Fixed the
+     duplicate-id bug: the editor pane's per-object Apply had the SAME
+     `wb-apply` id as the plan button, so `get_el` bound the editor handler
+     to the wrong element; the editor's is now `wb-obj-apply`.
+  3. **Build produced no .tscn**: the WB-010 inbox watcher was never running
+     in the container — scenes piled up un-consumed in `data/scenes_inbox/`.
+     `service.py` now runs the watcher in-process as a daemon thread, gated
+     behind `WB_BUILDER_WATCH=1` (set in the Containerfile; tests and bare
+     `python service.py` keep the explicit CLI flow). Success auto-navigates
+     to History (already spec'd R-2.3 — it just never got a successful build
+     to fire).
+  4. **History storage** (answered live): `world-builder/data/scenes_generated/`
+     on the host, volume-mounted to `/app/data`, git-ignored (R-4.3).
+     Delete-all clears it at that moment; every new generation writes a new
+     payload, so rows reappear as you generate (retention = 50, R-4.3).
+  5. **Parked (future improvement):** a freshly added object drops at a
+     default spot and gets lost in the clutter of an existing scene — needs
+     a placement affordance (highlight/flash on add, or add-at-spawn view).
+- **Playwright:** Brian's browser-test bed is landing in ai_ecosystem (wiki
+  documents it) — adoption tracked under WB-031 acceptance tooling.
 - **Description:** Three UI changes from live use:
   1. **Scene history** - a user should be able to get back to a scene worked
      on in the past. Generation currently holds exactly one scene (`_LAST`);

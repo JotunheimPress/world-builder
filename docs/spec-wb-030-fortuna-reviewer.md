@@ -64,9 +64,10 @@ stubbed-transport tests. The requirements below extend that baseline.
 - **R-4.2** Auto post-generate: after a successful generation the page
   issues one second-opinion call **without blocking the scene reveal**;
   verdicts append to the notes area as they arrive. Failures/skips render
-  at most one quiet line. The call is skipped when the auto-run toggle is
-  off (a persisted UI setting, default on) and when the prompt is identical
+  at most one quiet line. The call is skipped when the prompt is identical
   to the previous auto-run's (same scene, no new opinion needed).
+  *Amended 2026-11-22 (user feedback): the auto-run toggle and its
+  checkbox are REMOVED — auto second opinions are always on.*
 - **R-4.3** No second-opinion call on review edits (per-drag chatter).
   The button covers on-demand re-review.
 

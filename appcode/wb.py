@@ -84,8 +84,9 @@ class WorldBuilder(MainWindow):
         self._advanced = False  # Advanced Toolset toggle (raw JSON editing)
         self._json_backup: str | None = None  # pre-edit textarea content
         self._ready_timer = None
-        # WB-030 R-4.2: auto second-opinion state (toggle persists in
-        # localStorage; identical prompt skips the repeat opinion)
+        # WB-030 R-4.2 (amended 2026-11-22, user feedback): auto second
+        # opinions are ALWAYS ON — the checkbox is gone. Identical prompt
+        # skips the repeat opinion (same scene, no new opinion needed).
         self._last_auto_id: str | None = None  # prompt|seed identity (WB-030)
         self._needs_placement: list[dict] = []  # WB-031 R-2.2 (needs tray)
         # WB-031 R-3 (user feedback): history screen state — the generation
@@ -176,9 +177,7 @@ class WorldBuilder(MainWindow):
             "the same scene; blank = random each run; negative/positive behave the same. "
             "The layout solver is deterministic, so for a genuinely different room change the "
             "<i>prompt</i>, not just the seed.</span>"
-            "<span style='flex:1'></span>"
-            "<label title='Ask Fortuna (small decision model) for second opinions automatically after each generation. Skips silently when Fortuna is down.'>"
-            "<input id='wb-auto-2nd' type='checkbox' checked> auto 2nd opinion</label></div>"
+            "<span style='flex:1'></span></div>"
             "<div id='wb-banner'></div>"
             "<div id='wb-screen-scene'>"
             "<div id='wb-status'></div>"
@@ -188,7 +187,8 @@ class WorldBuilder(MainWindow):
             "<div id='wb-needs-tray'></div>"
             "<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap;"
             "margin:6px 0'>"
-            "<button id='wb-apply' style='padding:6px 14px'>Apply (review)</button>"
+            "<button id='wb-accept' title='accept the current scene' "
+            "style='padding:6px 14px'>Accept</button>"
             "<span style='opacity:0.6'>validate the staging scene, then confirm</span>"
             "<span style='flex:1'></span>"
             "<span style='opacity:0.6;font-size:12px'>add object:</span>"
@@ -273,17 +273,6 @@ class WorldBuilder(MainWindow):
             self._proxies.append(create_proxy(self._on_advanced_toggle))
             advanced_cb.addEventListener("change", self._proxies[-1])
 
-        # WB-030 R-4.2: auto second-opinion toggle — persisted in localStorage.
-        auto_cb = get_el("wb-auto-2nd")
-        if auto_cb is not None:
-            try:
-                stored = js.window.localStorage.getItem("wb.auto_second_opinion")
-                auto_cb.checked = stored != "0"
-            except Exception:  # noqa: BLE001 — storage blocked: default on
-                pass
-            self._proxies.append(create_proxy(self._on_auto_toggle))
-            auto_cb.addEventListener("change", self._proxies[-1])
-
         # WB-029 R-12: mount the theme picker; swatches apply + remember.
         slot = get_el("wb-theme-slot")
         if slot is not None:
@@ -296,12 +285,16 @@ class WorldBuilder(MainWindow):
                 el.addEventListener("click", self._proxies[-1])
             apply_theme(self, current_theme())  # marks the active swatch
 
-        # WB-031 R-2: Apply (plan -> confirm) + Build (confirm -> builder).
-        apply_btn = get_el("wb-apply")
-        if apply_btn is not None:
+        # WB-031 R-2: Accept (plan -> confirm) + Build (confirm -> builder).
+        # (User feedback 2026-11-22: the plan-screen button is "Accept" —
+        # accept the current scene and advance. The per-object editor keeps
+        # its own Apply under a UNIQUE id: the old duplicate wb-apply id made
+        # get_el bind the editor handler to the plan-header button.)
+        accept_btn = get_el("wb-accept")
+        if accept_btn is not None:
             self._proxies.append(create_proxy(
                 lambda *_: spawn(self._on_apply(), "apply")))
-            apply_btn.addEventListener("click", self._proxies[-1])
+            accept_btn.addEventListener("click", self._proxies[-1])
         build_btn = get_el("wb-build")
         if build_btn is not None:
             self._proxies.append(create_proxy(
@@ -336,16 +329,6 @@ class WorldBuilder(MainWindow):
 
         # A-3: continuous health poll — first check immediately, then 5 s.
         spawn(self._health_loop(), "health")
-
-    def _on_auto_toggle(self, *_) -> None:
-        cb = get_el("wb-auto-2nd")
-        if cb is None:
-            return
-        try:
-            js.window.localStorage.setItem(
-                "wb.auto_second_opinion", "1" if cb.checked else "0")
-        except Exception:  # noqa: BLE001 — storage blocked: session-only
-            pass
 
     def _mount_theme_picker(self, *_args) -> bool:
         """WB-031 amendment: mount the theme picker at the far right of the
@@ -617,11 +600,11 @@ class WorldBuilder(MainWindow):
             self._current_history_id = data["history_id"]
         self._set_gen("Scene generation complete")
         self._schedule_ready()
-        # WB-030 R-4.2: non-blocking auto second opinion — never delays the
-        # reveal; identical prompt skips (same scene, no new opinion needed).
-        auto_cb = get_el("wb-auto-2nd")
+        # WB-030 R-4.2 (amended 2026-11-22): auto second opinions are ALWAYS
+        # on — never delays the reveal; an identical prompt skips the repeat
+        # opinion (same scene, no new opinion needed).
         auto_id = f"{prompt}|{seed}"
-        if auto_cb is not None and auto_cb.checked and auto_id != self._last_auto_id:
+        if auto_id != self._last_auto_id:
             self._last_auto_id = auto_id
             spawn(self._second_opinion(auto=True), "auto-2nd-opinion")
         try:
@@ -945,7 +928,7 @@ class WorldBuilder(MainWindow):
                 + f"<label>mount h <input id='wb-h' type='number' step='0.1' value='{mount.get('height', '')}' style='width:70px'"
                 + (" disabled title='object has no mount'" if not mount else "")
                 + "></label>"
-                + "<button id='wb-apply'>Apply</button>"
+                + "<button id='wb-obj-apply'>Apply</button>"
                 + "<button id='wb-remove'>Remove</button></div>"
             )
         else:
@@ -966,7 +949,7 @@ class WorldBuilder(MainWindow):
             top_sel.innerHTML = options
         self._proxies = []
         for bid, fn in (
-            ("wb-apply", self._apply_edit),
+            ("wb-obj-apply", self._apply_edit),
             ("wb-remove", self._remove_selected),
         ):
             # wb-apply/wb-remove only exist when an object is selected —

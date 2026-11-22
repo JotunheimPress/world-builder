@@ -16,6 +16,7 @@ is not same-origin ``application/json``.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sys
@@ -55,7 +56,44 @@ INTENT_MODE = os.environ.get("WB_INTENT_MODE", "1") != "0"
 import scenestate  # noqa: E402  (appcode is on sys.path above)
 
 
+def _start_builder_watch() -> None:
+    """WB-031 (user feedback 2026-11-22): run the WB-010 inbox watcher
+    in-process. In the container NOTHING consumed ``data/scenes_inbox`` —
+    the CLI watcher (``python -m godot_builder watch``) was never started —
+    so every Build reported "no .tscn within 15 s" and scenes piled up
+    un-built in the inbox. Gated behind ``WB_BUILDER_WATCH=1`` (set in the
+    Containerfile) so unit tests and a bare dev ``python service.py`` keep
+    their explicit watcher flow unchanged."""
+    if os.environ.get("WB_BUILDER_WATCH", "0") != "1":
+        return
+    import threading
+    import time as _time
+
+    from godot_builder.watch import FAILED_DIR, POLL_SECONDS, watch_inbox
+
+    def _loop() -> None:
+        log = logging.getLogger("wb.builder_watch")
+        inbox = Path(os.environ.get("SCENE_INBOX", "data/scenes_inbox"))
+        outbox = Path(os.environ.get("SCENE_OUTBOX", "data/scenes_outbox"))
+        # WB-021 harness sync only where it is explicitly configured — the
+        # container default (~/scene_check under $HOME=/root) is write-only noise.
+        check = os.environ.get("SCENE_CHECK_DIR")
+        while True:
+            try:
+                log.info("builder watcher: polling %s", inbox)
+                watch_inbox(
+                    inbox, outbox, FAILED_DIR, POLL_SECONDS,
+                    sync_dir=Path(check) if check else None,
+                )
+            except Exception as exc:  # noqa: BLE001 — never take the service down
+                log.warning("builder watcher crashed: %r — restarting in 5 s", exc)
+                _time.sleep(5.0)
+
+    threading.Thread(target=_loop, name="wb-builder-watch", daemon=True).start()
+
+
 def build_app():
+    _start_builder_watch()
     application = create_app(
         PytinctureConfig(
             modules_path=str(APPCODE),
