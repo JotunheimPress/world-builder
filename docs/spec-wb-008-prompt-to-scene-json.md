@@ -119,6 +119,24 @@ to reinterpret).
   container story is settled. Rationale: keeps WB-008 testable from the dev
   checkout today; avoids adding a cross-repo build dependency to the
   critical path.
+- **D-1 Amendment 1 (decided 2026-12-03, approved by the owner)** — **Retire
+  the vendored copies; `engine/budget.py` becomes a thin re-export of
+  muninn.** The blockers D-1 was written around are gone: muninn is public,
+  packaged (pyproject/setuptools), and installable from a jp-parent checkout
+  via `muninn @ git+https://github.com/JotunheimPress/muninn@v0.1.0a2`
+  (requirements.txt). Memory behaviour is prompt behaviour, so the pin is
+  deliberate: the module keeps WB's call-site surface
+  (`budget.reply_reserve`, `budget.max_prompt_tokens`,
+  `budget.strip_reasoning`) but the logic lives in muninn, the canonical
+  implementation. **Semantic change, intentional:** `reply_reserve` now uses
+  muninn's real math `max_tokens + CONTINUE_TOKENS * rounds + SAFETY_TOKENS`
+  (768 + 80·1 + 64 = **912** for the beta defaults) instead of the vendored
+  linear `reserve_tokens * (1 + rounds)` (**1536**). More prompt room per
+  generation at the same context window. The reserve constants live in
+  muninn (`muninn.context.CONTINUE_TOKENS`, `SAFETY_TOKENS`); WB keeps only
+  its own beta answer budget (768) and repair-round count (1, decision D-2)
+  as module defaults. Covered by `tests/test_budget.py`, which binds the
+  wrapper to muninn's implementation rather than to copied constants.
 - **B-1** — `budget = context_window − reply_reserve`, where
   `context_window` comes from KoboldCPP (`/api/v1/config` or the launch
   config) and **must not be hardcoded**.
