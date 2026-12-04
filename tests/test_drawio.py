@@ -253,6 +253,27 @@ class LayerClassificationTests(unittest.TestCase):
         self.assertEqual(dw._style_key(cell.get("style") or "", "data-wall"),
                          "wall_west")
 
+    def test_untyped_objects_marked_unassigned(self) -> None:
+        """R-1.5 addendum: no catalog type → Furniture + data-class marker."""
+        scene = _fixture_scene()  # all objects untyped
+        xml = dw.to_drawio(scene)
+        root = _root(xml)
+        furn = next(l for l in root.findall("mxCell")
+                    if l.get("value") == dw.LAYER_FURNITURE)
+        untyped = _cells(root, parent=furn.get("id"))
+        self.assertTrue(untyped, "fixture objects are untyped → Furniture")
+        for cell in untyped:
+            self.assertEqual(
+                dw._style_key(cell.get("style") or "", "data-class"),
+                "unassigned", cell.get("id"))
+        # typed objects never carry the marker (LayerClassificationTests
+        # scene has typed objects on non-Furniture layers; a typed object
+        # on Furniture must still be clean):
+        scene.rooms[0].objects[0].type = "table"
+        cell = next(c for c in _root(dw.to_drawio(scene)).findall("mxCell")
+                    if c.get("id") == scene.rooms[0].objects[0].id)
+        self.assertIsNone(dw._style_key(cell.get("style") or "", "data-class"))
+
 class ImportMergeTests(unittest.TestCase):
     """R-3.1: transform updates, new catalog objects, unknown shapes."""
 

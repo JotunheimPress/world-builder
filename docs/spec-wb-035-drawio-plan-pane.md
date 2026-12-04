@@ -57,7 +57,13 @@ acceptance at the end mirrors the design note's A-1..A-5.
   (fallback: re-lock on every export). **User-created layers that reach
   Build are classified**: v1 default treats any unknown layer as decoration
   (no Build semantics, included in print); the Associations step (R-6)
-  provides the explicit classification UI.
+  provides the explicit classification UI. **Addendum (2026-12-03, from
+  owner review of the first layered file):** objects with **no catalog
+  type** default to the Furniture layer but are emitted with a
+  `data-class=unassigned` style marker — the pane highlights them and the
+  R-6.2 Accept audit lists them for rule-record assignment. Typed objects
+  classify normally (`sconce` → Wall Decorations, `rug` → Floor
+  Decorations, …). Never silently classified.
 - **R-1.7 (assemblies and associations, owner-directed)** — same-layer
   object clusters (a sconce and its fire) are emitted as **drawio groups**
   labeled with the parent object's name; cross-layer associations (a light

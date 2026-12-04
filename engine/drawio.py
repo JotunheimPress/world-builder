@@ -244,7 +244,10 @@ def to_drawio(scene: SceneDescription) -> str:
     ))
 
     # Objects: Structural / Floor Decorations / Furniture / Wall Decorations
-    # / Ceiling Decorations per the kind→layer table (R-1.5).
+    # / Ceiling Decorations per the kind→layer table (R-1.5). Objects with
+    # NO catalog type cannot be classified: they default to Furniture but
+    # carry data-class=unassigned (R-6.2 — never silently classified; the
+    # pane highlights them and the Accept audit lists them).
     for obj in room.objects:
         kind = obj.type
         anchor = obj.mount.anchor if obj.mount else None
@@ -252,6 +255,8 @@ def to_drawio(scene: SceneDescription) -> str:
         data_kind = kind or ("custom_model" if obj.kind == "custom_model"
                              else (obj.primitive or "object"))
         style = f"{_shape_for(kind, obj.kind)}data-kind={data_kind};"
+        if kind is None:
+            style += "data-class=unassigned;"
         if anchor in WALL_ANCHORS + ("ceiling",):
             style += f"data-wall={anchor};"   # R-1.8 wall metadata
         w = _px(obj.scale.x)
