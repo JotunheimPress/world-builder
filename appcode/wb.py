@@ -1607,6 +1607,15 @@ class WorldBuilder(MainWindow):
         else:
             self._flash("plan applied", ok=True)
         self._render_scene({"scene": self._scene})
+        # Clear the editor's "modified" flag (drawio embed {action:"status"}):
+        # its beforeunload handler otherwise confirms every page reload,
+        # even though our autosave pipeline already persisted the change
+        # server-side (caught live by the owner, 2026-12-03).
+        frame = js.document.getElementById("wb-drawio-frame")
+        if frame is not None and self._drawio_ready:
+            frame.contentWindow.postMessage(
+                json.dumps({"action": "status", "modified": False,
+                            "message": "applied to the staging scene"}), "*")
 
     def _canvas_pos(self, event) -> tuple[float, float]:
         canvas = js.document.getElementById("wb-plan-canvas")
