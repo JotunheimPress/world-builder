@@ -123,7 +123,20 @@ def build_app():
     @application.middleware("http")
     async def revalidate_static(request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith("/static/"):
+        if request.url.path.startswith("/static/drawio"):
+            # WB-035 R-2.2: the drawio webapp is embedded SAME-ORIGIN in the
+            # plan pane, but pytincture's global CSP carries
+            # `frame-ancestors 'none'` — which forbids framing even from
+            # our own origin (caught live in LibreWolf, 2026-12-03). The
+            # pane's pages get their own policy: frameable by us only,
+            # with the inline/eval/blob headroom the editor needs.
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; "
+                "frame-ancestors 'self'"
+            )
+            if "x-frame-options" in response.headers:
+                del response.headers["x-frame-options"]
+        elif request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-cache"
         return response
 
