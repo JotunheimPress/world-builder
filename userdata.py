@@ -56,10 +56,12 @@ def mint_project_dir(title: str, fallback: str = "") -> str:
     return f"{slug}-{datetime.now().strftime('%Y%m%d')}"
 
 
-def ensure_godot_scaffold(project_dir: str) -> Path:
+def ensure_godot_scaffold(project_dir: str, title: str = "") -> Path:
     """The project's ``godot/`` folder as a complete Godot project root:
     the WB-010 template (main.gd auto-discovers ``scenes/<build-id>/``)
-    copied in on first use, then the scenes dir."""
+    copied in on first use, then the scenes dir. The template's generic
+    project name is rewritten to the user's Title so the Godot editor and
+    window title show the project, not "World Builder Scene Viewer"."""
     dest = project_path(project_dir) / "godot"
     dest.mkdir(parents=True, exist_ok=True)
     template = Path(__file__).resolve().parent / "templates" / "godot_project"
@@ -80,17 +82,26 @@ def ensure_godot_scaffold(project_dir: str) -> Path:
                 shutil.copytree(item, target)
             else:
                 shutil.copy(item, target)
+        project_godot = dest / "project.godot"
+        if title and project_godot.is_file():
+            text = project_godot.read_text(encoding="utf-8")
+            named = 'config/name="World Builder Scene Viewer"'
+            if named in text:
+                project_godot.write_text(
+                    text.replace(named, f'config/name="{title}"'),
+                    encoding="utf-8")
     (dest / "scenes").mkdir(exist_ok=True)
     return dest
 
 
-def export_build(project_dir: str, outbox_scene_dir: Path) -> Path:
+def export_build(project_dir: str, outbox_scene_dir: Path,
+                 title: str = "") -> Path:
     """Copy one built scene (outbox dir with ``scene_001.tscn``) into the
     project's godot root. Idempotent — existing builds are never
     overwritten. Returns the destination dir."""
     if not (outbox_scene_dir / SCENE_TSCN).is_file():
         raise ValueError(f"{outbox_scene_dir.name} has no {SCENE_TSCN}")
-    godot = ensure_godot_scaffold(project_dir)
+    godot = ensure_godot_scaffold(project_dir, title)
     dest = godot / "scenes" / outbox_scene_dir.name
     if not dest.exists():
         shutil.copytree(outbox_scene_dir, dest)

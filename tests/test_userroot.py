@@ -102,16 +102,20 @@ class UserRootTests(unittest.TestCase):
         outbox = Path(os.environ["SCENE_OUTBOX"]) / "tavern-20261204-999999"
         outbox.mkdir(parents=True)
         (outbox / "scene_001.tscn").write_text("[gd_scene format=3]\n")
-        r = client.post("/api/project/export", json={"dir": outbox.name})
+        r = client.post("/api/project/export",
+                        json={"dir": outbox.name,
+                              "project_title": "Test Tavern"})
         data = r.json()
         self.assertTrue(data["ok"], r.text)
         self.assertEqual(data["project_dir"], project_dir)  # NO duplicate
         dest = Path(_TMP) / "world-builder" / project_dir / "godot" \
             / "scenes" / outbox.name / "scene_001.tscn"
         self.assertTrue(dest.is_file())
-        # the WB-010 template scaffolding landed beside it
-        self.assertTrue((Path(_TMP) / "world-builder" / project_dir
-                         / "godot" / "project.godot").is_file())
+        # the WB-010 template scaffolding landed beside it, named for the
+        # project (not the generic "World Builder Scene Viewer")
+        pg_text = (Path(_TMP) / "world-builder" / project_dir
+                   / "godot" / "project.godot").read_text()
+        self.assertIn('config/name="Test Tavern"', pg_text)
 
     def test_title_reuse_survives_index_loss(self) -> None:
         """Clear-index + recovery loses the recorded identity — the user

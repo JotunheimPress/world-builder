@@ -470,7 +470,10 @@ def build_app():
             if scenestate.LAST is not None:
                 scenestate.LAST["project_dir"] = project_dir
         try:
-            dest = userdata.export_build(project_dir, scene_dir)
+            dest = userdata.export_build(
+                project_dir, scene_dir,
+                (body or {}).get("project_title")
+                or (scenestate.LAST or {}).get("project_title") or "")
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "project_dir": project_dir, "path": str(dest)}

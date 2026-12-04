@@ -158,6 +158,7 @@ def list_generated() -> list[dict]:
             items.append({
                 "id": f.stem,
                 "name": scene.get("name", "Untitled scene"),
+                "project_title": d.get("project_title") or "",
                 "timestamp": f.stem.rsplit("-", 1)[-1],
                 "prompt": (d.get("prompt") or "")[:120],
                 "built": d.get("built") or "",
