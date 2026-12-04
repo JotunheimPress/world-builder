@@ -41,21 +41,19 @@ def slugify(title: str) -> str:
 
 
 def mint_project_dir(title: str, fallback: str = "") -> str:
-    """``slug(title)-YYYYMMDD``; on collision fall back to the full
-    timestamp, then a sequence suffix. Pure naming — no filesystem writes
-    (the caller creates folders on save)."""
+    """Reuse-or-mint the project folder name. Same title slug = the same
+    project — the datestamp disambiguates same-titled projects at first
+    mint, it does not version (iterations version inside via artifact
+    names). Reusing by slug keeps identity stable even when the history
+    index is cleared: the user root is the durable store."""
     slug = slugify(title or fallback or "scene")
-    day = datetime.now().strftime("%Y%m%d")
-    candidate = f"{slug}-{day}"
-    if not (user_root() / candidate).exists():
-        return candidate
-    full = f"{slug}-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-    if not (user_root() / full).exists():
-        return full
-    n = 2
-    while (user_root() / f"{full}-{n}").exists():
-        n += 1
-    return f"{full}-{n}"
+    root = user_root()
+    if root.is_dir():
+        candidates = sorted(root.glob(f"{slug}-*"),
+                            key=lambda p: p.stat().st_mtime, reverse=True)
+        if candidates:
+            return candidates[0].name
+    return f"{slug}-{datetime.now().strftime('%Y%m%d')}"
 
 
 def ensure_godot_scaffold(project_dir: str) -> Path:

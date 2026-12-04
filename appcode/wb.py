@@ -734,7 +734,9 @@ class WorldBuilder(MainWindow):
                         "/api/project/export", method="POST",
                         headers={"Content-Type": "application/json"},
                         body=json.dumps({"dir": ob.get("scene_id")
-                                         or ob.get("dir")}),
+                                         or ob.get("dir"),
+                                         "project_title":
+                                             self._project_title}),
                     )
                     expd = await exp.json()
                 except Exception as e:  # noqa: BLE001 — transport surfaces

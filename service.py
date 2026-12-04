@@ -465,7 +465,8 @@ def build_app():
                 except Exception:  # noqa: BLE001 — naming fallback below
                     name = ""
             project_dir = userdata.mint_project_dir(
-                (scenestate.LAST or {}).get("project_title") or name)
+                (body or {}).get("project_title")
+                or (scenestate.LAST or {}).get("project_title") or name)
             if scenestate.LAST is not None:
                 scenestate.LAST["project_dir"] = project_dir
         try:

@@ -113,6 +113,23 @@ class UserRootTests(unittest.TestCase):
         self.assertTrue((Path(_TMP) / "world-builder" / project_dir
                          / "godot" / "project.godot").is_file())
 
+    def test_title_reuse_survives_index_loss(self) -> None:
+        """Clear-index + recovery loses the recorded identity — the user
+        root itself is the durable store: same title slug = same project."""
+        first = client.post("/api/plan/save", json=_SAVE).json()["project_dir"]
+        (Path(os.environ["SCENE_GENERATED"]) / f"{HID}.json").unlink()
+        scenestate.LAST = None  # restart simulation, identity record gone
+        again = client.post("/api/plan/save", json=_SAVE).json()["project_dir"]
+        self.assertEqual(first, again)
+        # the export path reuses it too, via the client's Title
+        outbox = Path(os.environ["SCENE_OUTBOX"]) / "tavern-20261204-888888"
+        outbox.mkdir(parents=True)
+        (outbox / "scene_001.tscn").write_text("[gd_scene format=3]\n")
+        r = client.post("/api/project/export",
+                        json={"dir": outbox.name,
+                              "project_title": "Test Tavern"})
+        self.assertEqual(r.json()["project_dir"], first, r.text)
+
     def test_restore_hydrates_last(self) -> None:
         scenestate.LAST = None
         r = client.get(f"/api/scene/history/{HID}")
