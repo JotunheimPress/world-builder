@@ -1383,9 +1383,11 @@ class WorldBuilder(MainWindow):
             data = await resp.json()
         except Exception as e:  # noqa: BLE001
             self._flash(f"restore failed: {e}", ok=False)
+            toast(f"restore failed: {e}")
             return
         if not data.get("ok"):
             self._flash(f"restore failed: {data.get('error', 'not found')}", ok=False)
+            toast(f"restore failed: {data.get('error', 'not found')}")
             return
         self._render_scene({
             "scene": data.get("scene") or {},
@@ -1402,17 +1404,29 @@ class WorldBuilder(MainWindow):
     def _on_history_click(self, ev) -> None:
         """WB-031 R-3 (user feedback): delegated clicks on the history list —
         per-row Delete, Restore, and the Delete-all control."""
-        btn = closest(ev, ".wb-history-delete")
-        if btn is not None:
-            spawn(self._delete_history(attr(btn, "data-h-id")),
-                  "history delete")
-            return
-        if closest(ev, ".wb-history-clear") is not None:
-            spawn(self._clear_history(), "history clear")
-            return
-        btn = closest(ev, ".wb-history-restore")
-        if btn is not None:
-            spawn(self._restore_history(attr(btn, "data-h-id")), "restore")
+        try:
+            target = ev.target
+            js.console.info(
+                "wb: history click on", str(target.tagName),
+                "classes:", str(target.className))
+            btn = closest(ev, ".wb-history-delete")
+            if btn is not None:
+                spawn(self._delete_history(attr(btn, "data-h-id")),
+                      "history delete")
+                return
+            if closest(ev, ".wb-history-clear") is not None:
+                spawn(self._clear_history(), "history clear")
+                return
+            btn = closest(ev, ".wb-history-restore")
+            if btn is not None:
+                hid = attr(btn, "data-h-id")
+                js.console.info("wb: restoring history id", hid)
+                spawn(self._restore_history(hid), "restore")
+                return
+            js.console.info("wb: history click matched no action")
+        except Exception as e:  # noqa: BLE001 — handler errors must be VISIBLE
+            js.console.error(f"wb: history click handler failed: {e!r}")
+            toast(f"history click failed: {e}")
 
     async def _delete_history(self, history_id: str) -> None:
         """WB-031 R-3: remove one history row, then refresh the screen."""
@@ -1536,11 +1550,13 @@ class WorldBuilder(MainWindow):
             data = await resp.json()
         except Exception as e:  # noqa: BLE001 — transport failures surface
             self._flash(f"plan pane render failed: {e}", ok=False)
+            toast(f"plan pane render failed: {e}")
             return
         if not resp.ok or data.get("ok") is not True:
             issues = data.get("issues") or [data.get("error",
                                                     f"HTTP {resp.status}")]
             self._flash("plan pane: " + "; ".join(issues[:4]), ok=False)
+            toast("plan pane: " + "; ".join(issues[:4]))
             return
         self._drawio_xml = data["xml"]
         unassigned = data.get("unassigned") or []
