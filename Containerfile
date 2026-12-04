@@ -39,6 +39,26 @@ RUN set -eu; \
     pip wheel --no-cache-dir --no-deps /dev-src -w /wheels/browser; \
     ls /wheels/server/wapyt-*.whl /wheels/browser/wapyt-99.99.99-py3-none-any.whl
 
+# ── muninn wheel (WB-008 D-1 Amendment 1) ────────────────────────────────────
+# requirements.txt pins `muninn @ git+https://...` for dev checkouts, but the
+# build container has no git: the wheel is built here from the pinned tag and
+# installed into the app stage BEFORE requirements.txt resolves (pip sees
+# muninn 0.1.0a2 already installed and skips the git URL).
+FROM docker.io/library/python:3.13-slim AS muninn-git
+ARG MUNINN_REPO=https://github.com/JotunheimPress/muninn.git
+# muninn v0.1.0a2 — the commit world-builder's requirements.txt pins. Bump deliberately.
+ARG MUNINN_REF=00a015009ee71c8dddeca51a27c8fdac0119a09c
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN git clone --filter=blob:none "$MUNINN_REPO" /muninn \
+    && git -C /muninn checkout --quiet "$MUNINN_REF" \
+    && rm -rf /muninn/.git
+
+FROM docker.io/library/python:3.13-slim AS muninn-wheels
+COPY --from=muninn-git /muninn /muninn
+RUN pip wheel --no-cache-dir --no-deps /muninn -w /wheels/server \
+    && ls /wheels/server/muninn-*.whl
+
 # ── the app ──────────────────────────────────────────────────────────────────
 FROM docker.io/library/python:3.13-slim
 
@@ -52,10 +72,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
 WORKDIR /app
 
 # Install Python deps first (layer caches unless requirements change).
+# requirements.txt's `muninn @ git+...` pin is for dev checkouts — pip
+# ALWAYS re-fetches direct-URL requirements and this stage has no git, so
+# the line is stripped here: the container gets the SAME pinned version
+# (v0.1.0a2) from the wheel built in the muninn stage above.
 COPY requirements.txt ./
+RUN sed -i '/^muninn @ git+/d' requirements.txt
 COPY --from=wapyt-wheels /wheels/server /wheels/server
-RUN pip install --no-cache-dir -r requirements.txt \
-    && pip install --no-cache-dir --no-deps /wheels/server/wapyt-*.whl
+COPY --from=muninn-wheels /wheels/server /wheels/server-muninn
+RUN pip install --no-cache-dir --no-deps /wheels/server-muninn/muninn-*.whl \
+        /wheels/server/wapyt-*.whl \
+    && pip install --no-cache-dir -r requirements.txt
 
 # Copy application source. appcode/ carries the browser page (Pyodide + wapyt)
 # and its dev wheel; engine/models/godot_builder are the server-side packages.
