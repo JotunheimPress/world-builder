@@ -58,14 +58,34 @@ grammar to maintain (the GBNF-grammar rule: hand-written, small, reviewed).
   passes generate the *initial* layout, serialized into the pane. The pane
   is where the user validates and corrects it; the passes stop needing to
   be perfect.
-- **D-5 (open)** — px→meters scale convention. Proposal: fixed mapping
-  (e.g. 50 px = 1 m) recorded in the generated file as an mxGraphModel
-  attribute and a wall-rectangle reference, so hand-edited files keep their
-  meaning. Settle at spec time.
-- **D-6 (open)** — unknown-label shapes on import (user draws something the
-  catalog doesn't know): reject, warn-and-skip, or import as a generic
-  boxed object. Lean warn-and-skip with an explicit needs-placement-style
-  list; settle at spec time.
+- **D-5 (grid-anchored scale; revised 2026-12-03 from owner input)** — the
+  scale constant is defined by the **battle grid, not meters**: indoor maps
+  use a **5-ft square grid**, outdoor maps a **5-ft hex grid**. One grid
+  cell = a fixed pixel size (proposed 100 px per 5-ft square/hex — a round
+  multiple of drawio's default 10-px grid; exact number settled at spec).
+  All object footprints are drawn through that same constant, so
+  measurements read true off the grid. The grid itself is a dedicated
+  **overlay layer at the top of the layer stack** in every generated file
+  (drawio's background-grid view setting is not portable; the grid is real
+  line geometry on its own layer, so it survives round-trips and can be
+  hidden, styled, or included in player-map export). Map kind
+  (indoor-square vs outdoor-hex) is a **new scene-schema flag** that picks
+  the grid geometry — the first schema change this ticket asks for, and the
+  point where the multi-floor horizon starts to touch the schema. Hex
+  orientation (pointy- vs flat-top) settles at spec time.
+- **D-6 (growing internal shape library; revised 2026-12-03 from owner
+  input)** — unknown drawio shapes are **never rejected or skipped**: they
+  are routed into an interactive assignment flow and added to a **growing
+  internal library** of valid shapes (a persistent, version-controlled
+  mapping of drawio shape → catalog kind + footprint). The library is
+  **seeded by adopting stock drawio stencil shapes** — for the common
+  catalog kinds we "steal" the closest built-in shapes and fix their
+  mapping, so day one already has a usable library. **Freehand user-drawn
+  shapes are the open complexity**: arbitrary geometry has no natural
+  footprint, so the assignment flow for those (trace/silhouette match,
+  manual footprint box + semantic label, or a draw-to-catalog prompt) is a
+  spec-time decision. Until the library covers a shape, the pane shows it
+  as unassigned and build treats it per the warning rules.
 
 ## Shape convention (v1, formalized from `docs/room_diagram.drawio`)
 
@@ -80,13 +100,21 @@ grammar to maintain (the GBNF-grammar rule: hand-written, small, reviewed).
 | chair | small `ellipse` | |
 | light | small circle, `fillColor` by light kind | |
 | player spawn | distinct marker shape | |
+| **grid overlay** | line geometry, dedicated top layer | 5-ft squares (indoor) or hexes (outdoor); never an object |
+
+Layers, top to bottom in every generated file: **grid overlay →
+wall-mounted → furniture → floor/room** (terrain joins for outdoor maps
+later). Every generated cell carries `id` = the scene JSON object id and
+`data-kind` style metadata, so the round-trip is identity-stable. The full
+mapping table (all catalog kinds, not just the sketch's) is a spec artifact.
 
 
 ## Validation on import (R-3)
 
 Schema validation runs after every pane edit — same contract as WB-026
 ("this stage only adds a spatial view of what Review 1 manages"). Import
-rules: unknown labels warn-and-skip (per D-6), off-floor shapes clamp with
+rules: unknown shapes route into the library-assignment flow (per D-6),
+off-floor shapes clamp with
 a warning, overlaps are *reported* (the solver passes run in
 check-only mode post-edit), never silently resolved. Failure produces an
 explicit error list in the UI, per WB-008 B-4's no-silent-corruption rule.
@@ -127,7 +155,8 @@ explicit error list in the UI, per WB-008 B-4's no-silent-corruption rule.
 
 ## Out of scope
 
-Multi-floor schema changes, the icon library, PDF pipeline polish beyond
+The multi-room/multi-floor schema extension (the `map_kind` flag itself is
+in, per D-5), the icon library, PDF pipeline polish beyond
 draw.io's own export, Godot `.pack` round-trip (WB-002 endgame), live 3D
 preview, and any cloud-hosted drawio.
 
@@ -138,7 +167,12 @@ preview, and any cloud-hosted drawio.
 - A-2: pane edit round-trip: drag a table clear of a door in the pane,
   build, and the Godot scene honors the new position; schema validation
   runs on every pane return.
-- A-3: import warnings: an unknown shape and an off-floor shape produce
-  explicit warnings, not silent drops.
+- A-3: unknown shapes: a stock shape not yet mapped and a freehand shape
+  both route into the library-assignment flow (D-6) — nothing is silently
+  dropped; a library assignment persists and appears on the next round-trip.
 - A-4: no network: the pane works with the container's external interfaces
   down (grep-able guarantee: no `embed.diagrams.net` reference anywhere).
+- A-5: grid truth: the indoor-square and outdoor-hex grid overlay layers
+  render at the fixed 5-ft pixel pitch, object footprints sit true on that
+  scale (a 5-ft table spans one grid cell), and hiding the grid layer
+  doesn't shift any object.
