@@ -1212,10 +1212,25 @@ class WorldBuilder(MainWindow):
         room = (self._scene.get("rooms") or [{}])[0]
         size = room.get("size") or {}
         entries = self._plan_entries()
+        # PlanView.render wants FLAT lights/spawn ({x, z, ...}) — the raw
+        # scene dicts nest position (KeyError('x'), live-caught 2026-12-04;
+        # the old _render_plan flattened these, the confirm path never did).
+        lights = [
+            {"x": (lt.get("position") or {}).get("x", 0.0),
+             "z": (lt.get("position") or {}).get("z", 0.0),
+             "color": lt.get("color") or "#ffddaa"}
+            for lt in room.get("lights") or []
+        ]
+        sp_all = self._scene.get("player_spawn") or {}
+        sp = sp_all.get("position") or {}
+        spawn_marker = {
+            "x": sp.get("x", 0.0),
+            "z": sp.get("z", 0.0),
+            "facing": sp_all.get("facing_deg", 0.0),
+        }
         self.confirm_view.render(
             [size.get("x", 8.0), size.get("y", 3.0), size.get("z", 8.0)],
-            entries, room.get("lights") or [],
-            (self._scene.get("player_spawn") or {}))
+            entries, lights, spawn_marker)
         host = get_el("wb-confirm-table")
         if host is None:
             return
