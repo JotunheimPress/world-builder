@@ -221,11 +221,10 @@ def to_drawio(scene: SceneDescription) -> str:
         f'      <root>\n'
         f'        <mxCell id="0" />\n'
         # drawio layers are the CHILDREN OF THE MODEL ROOT (parent="0"):
-        # cell "1" is the default layer (our Background), further layers are
-        # its siblings. Layer cells inside "1" are NOT layers — that was the
-        # bug the owner caught on the first generated file.
+        # cell "1" is the default layer (our Background, locked — nothing
+        # should ever be drawn on it), further layers are its siblings.
         f'        <mxCell id="1" value={quoteattr(LAYER_BACKGROUND)} '
-        f'parent="0" />\n'
+        f'style="locked=1;" parent="0" />\n'
     )
     for name in LAYER_ORDER:
         if name == LAYER_BACKGROUND:
@@ -251,6 +250,7 @@ def to_drawio(scene: SceneDescription) -> str:
     # NO catalog type cannot be classified: they default to Furniture but
     # carry data-class=unassigned (R-6.2 — never silently classified; the
     # pane highlights them and the Accept audit lists them).
+    specs: dict[str, dict] = {}
     for obj in room.objects:
         kind = obj.type
         anchor = obj.mount.anchor if obj.mount else None
@@ -264,12 +264,62 @@ def to_drawio(scene: SceneDescription) -> str:
             style += f"data-wall={anchor};"   # R-1.8 wall metadata
         w = _px(obj.scale.x)
         h = _px(obj.scale.z)
+        specs[obj.id] = {
+            "label": obj.name, "style": style, "layer": LAYER_IDS[layer],
+            "x": px(obj.position.x) - w / 2.0,
+            "y": py(obj.position.z) - h / 2.0,
+            "w": w, "h": h, "rot": obj.rotation_deg.y,
+        }
+
+    # R-1.7: same-layer assemblies (parent + association children) become
+    # drawio GROUPS — dragging the group moves the whole set. Groups are
+    # layer-bound, so cross-layer associations (lights, decor spanning
+    # layers) become data-assoc EDGES instead.
+    children_by_parent: dict[str, list] = {}
+    for obj in room.objects:
+        if obj.parent_id and obj.association:
+            children_by_parent.setdefault(obj.parent_id, []).append(obj)
+
+    emitted: set[str] = set()
+    for parent_id, children in children_by_parent.items():
+        parent = next((o for o in room.objects if o.id == parent_id), None)
+        if parent is None or parent.id not in specs:
+            continue
+        members = [parent] + children
+        if not all(o.id in specs for o in members):
+            continue
+        member_layers = {specs[o.id]["layer"] for o in members}
+        if len(member_layers) != 1:
+            continue  # cross-layer: falls through to edges below
+        layer_id = member_layers.pop()
+        geoms = [(specs[o.id]["x"], specs[o.id]["y"],
+                  specs[o.id]["w"], specs[o.id]["h"]) for o in members]
+        gx = min(g[0] for g in geoms)
+        gy = min(g[1] for g in geoms)
+        gw = max(g[0] + g[2] for g in geoms) - gx
+        gh = max(g[1] + g[3] for g in geoms) - gy
+        assoc = children[0].association or "furniture_set"
+        group_id = f"grp_{parent_id}"
         out.append(_cell(
-            obj.id, obj.name,
-            style,
-            LAYER_IDS[layer],
-            px(obj.position.x) - w / 2.0, py(obj.position.z) - h / 2.0,
-            w, h, rotation=obj.rotation_deg.y,
+            group_id, parent.name,
+            f"rounded=0;html=1;fillColor=none;data-kind=assembly;"
+            f"data-parent={parent_id};data-assoc={assoc};",
+            layer_id, gx, gy, gw, gh,
+        ))
+        for o in members:
+            s = specs[o.id]
+            out.append(_cell(
+                o.id, s["label"], s["style"], group_id,
+                s["x"] - gx, s["y"] - gy, s["w"], s["h"], s["rot"],
+            ))
+            emitted.add(o.id)
+    for obj in room.objects:
+        if obj.id in emitted:
+            continue
+        s = specs[obj.id]
+        out.append(_cell(
+            obj.id, s["label"], s["style"], s["layer"],
+            s["x"], s["y"], s["w"], s["h"], s["rot"],
         ))
 
     # Lights: small circles in the light's own color — 3D Game Objects
@@ -301,6 +351,39 @@ def to_drawio(scene: SceneDescription) -> str:
         LAYER_IDS[LAYER_3D], sx_px, sy_px,
         sx_px + math.sin(f_rad) * 30, sy_px - math.cos(f_rad) * 30,
     ))
+
+    # R-1.7 cross-layer associations: lights parented to fixtures become
+    # data-assoc edges (groups are layer-bound and cannot span layers).
+    for light in room.lights:
+        if light.parent_id and any(o.id == light.parent_id
+                                   for o in room.objects):
+            out.append(
+                f'      <mxCell id={quoteattr(f"assoc_{light.id}")} '
+                f'style={quoteattr("data-assoc=light_of;endArrow=none;"
+                                   "strokeColor=#9a9ab8;dashed=1;")} '
+                f'edge="1" source={quoteattr(light.id)} '
+                f'target={quoteattr(light.parent_id)} '
+                f'parent={quoteattr(LAYER_IDS[LAYER_3D])}>\n'
+                f'        <mxGeometry relative="1" as="geometry" />\n'
+                f'      </mxCell>\n'
+            )
+    # cross-layer OBJECT families (e.g. a rug associated with a table):
+    # same mechanism — the association survives as an edge
+    for child in room.objects:
+        if (child.parent_id and child.association
+                and child.id not in emitted
+                and any(o.id == child.parent_id for o in room.objects)):
+            out.append(
+                f'      <mxCell id={quoteattr(f"assoc_{child.id}")} '
+                f'style={quoteattr(f"data-assoc={child.association};"
+                                   "endArrow=none;strokeColor=#9a9ab8;"
+                                   "dashed=1;")} '
+                f'edge="1" source={quoteattr(child.id)} '
+                f'target={quoteattr(child.parent_id)} '
+                f'parent={quoteattr(specs[child.id]["layer"])}>\n'
+                f'        <mxGeometry relative="1" as="geometry" />\n'
+                f'      </mxCell>\n'
+            )
 
     # Grid layer, topmost (R-1.4).
     if scene.map_kind == GRID_INDOOR:
@@ -424,6 +507,8 @@ def from_drawio(
                        if name == LAYER_GRID), None)
     floor_layer = next((lid for lid, name in layers.items()
                         if name == LAYER_ROOM), None)
+    cells_by_id = {c.get("id") or "": c for c in root.findall("mxCell")}
+    layer_ids = set(layers)
 
     grid_cells = root.findall(
         f"mxCell[@parent='{grid_layer}']") if grid_layer else []
@@ -452,10 +537,33 @@ def from_drawio(
 
     sx_m, sz_m = scene.rooms[0].size.x, scene.rooms[0].size.z
 
-    def world(geom: ET.Element) -> tuple[float, float]:
-        cx, cy = _center(geom)
+    def world(cell: ET.Element) -> tuple[float, float]:
+        """World meters for a cell's center. Geometry is RELATIVE to the
+        parent's origin (drawio groups nest), so walk the parent chain to
+        absolute page space; layers have no geometry (origin 0,0)."""
+        x = y = 0.0
+        cur = cell
+        while True:
+            g = cur.find("mxGeometry")
+            if g is not None:
+                x += float(g.get("x") or 0.0)
+                y += float(g.get("y") or 0.0)
+            pid = cur.get("parent") or ""
+            if pid not in cells_by_id or pid in layer_ids:
+                break
+            cur = cells_by_id[pid]
+        g = cell.find("mxGeometry")
+        assert g is not None
+        cx = x + float(g.get("width") or 0.0) / 2.0
+        cy = y + float(g.get("height") or 0.0) / 2.0
         return (round(_m(cx - floor_x) - sx_m / 2.0, 3),
                 round(_m(cy - floor_y) - sz_m / 2.0, 3))
+
+    # R-1.7 reconstruction state: assembly groups (drawio container cells),
+    # the drawio parent of each object cell, and association edges.
+    groups: dict[str, tuple[str, str]] = {}      # group id -> (parent, assoc)
+    obj_parent_cell: dict[str, str] = {}         # object id -> cell parent id
+    assoc_edges: dict[str, tuple[str, str]] = {}  # source id -> (target, kind)
 
     spawn_updated = False
     for cell in root.findall("mxCell"):
@@ -483,14 +591,28 @@ def from_drawio(
                     scene.player_spawn.facing_deg = round(
                         math.degrees(math.atan2(dx, -dy)) % 360.0, 2)
                 continue
+            assoc = _style_key(style, "data-assoc")
+            if assoc and cell.get("source") and cell.get("target"):
+                # R-1.7: association edge (light_of / furniture_set / …)
+                assoc_edges[cell.get("source")] = (
+                    cell.get("target"), assoc)
+                continue
             warnings.append(DrawioWarning(
                 "ignored_edge", cid,
-                "connector ignored (edge associations are a WB-035 horizon "
-                "feature)"))
+                "connector ignored (only data-assoc edges are meaningful)"))
+            continue
+
+        if data_kind == "assembly":
+            # a drawio group container — never an object; its data-parent
+            # drives association reconstruction for the cells inside it
+            dp = _style_key(style, "data-parent")
+            if dp:
+                groups[cid] = (dp, _style_key(style, "data-assoc")
+                               or "furniture_set")
             continue
 
         if data_kind == "player_spawn":
-            x_m, z_m = world(geom)
+            x_m, z_m = world(cell)
             scene.player_spawn.position.x = x_m
             scene.player_spawn.position.z = z_m
             spawn_updated = True
@@ -502,7 +624,7 @@ def from_drawio(
                 warnings.append(DrawioWarning(
                     "unknown_light", cid, "light id not in base scene"))
                 continue
-            x_m, z_m = world(geom)
+            x_m, z_m = world(cell)
             light.position.x = x_m
             light.position.z = z_m
             color = _style_key(style, "fillColor")
@@ -515,9 +637,10 @@ def from_drawio(
 
         # object cell: existing id → transform update; else new object
         obj = next((o for o in room.objects if o.id == cid), None)
+        obj_parent_cell[cid] = parent
         rotation = float(_style_key(style, "rotation") or 0.0)
         if obj is not None:
-            x_m, z_m = world(geom)
+            x_m, z_m = world(cell)
             obj.position.x = x_m
             obj.position.z = z_m
             obj.rotation_deg.y = round(rotation, 2)
@@ -532,7 +655,7 @@ def from_drawio(
                 continue
             entry = CATALOG[data_kind]
             w, h, d = entry.default_scale
-            x_m, z_m = world(geom)
+            x_m, z_m = world(cell)
             new_id = "".join(ch if (ch.isalnum() or ch == "_")
                              else "_" for ch in cid)
             if not new_id or new_id[0].isdigit():
@@ -554,6 +677,57 @@ def from_drawio(
                 "unknown_shape", cid,
                 f"shape {cid!r} has no library mapping (data_kind="
                 f"{data_kind!r}); skipped — assign it in the pane"))
+
+    # R-1.7: reconstruct associations from group membership + assoc edges.
+    # An object inside an assembly group adopts the group's parent; an
+    # associated object with NO group/edge evidence was ungrouped by the
+    # user — the association is cleared (with a warning, never silent).
+    for obj in room.objects:
+        grp = groups.get(obj_parent_cell.get(obj.id, ""))
+        if grp and obj.id != grp[0]:
+            # children adopt the assembly's parent; the parent object itself
+            # is a group member only structurally and must not self-parent
+            new_parent, assoc = grp
+            if obj.parent_id != new_parent:
+                if obj.parent_id:
+                    warnings.append(DrawioWarning(
+                        "association_changed", obj.id,
+                        f"association moved {obj.parent_id!r} -> "
+                        f"{new_parent!r}"))
+                obj.parent_id = new_parent
+                obj.association = assoc
+            continue
+        edge = assoc_edges.get(obj.id)
+        if edge and edge[1] in ("furniture_set", "decor_group") \
+                and any(o.id == edge[0] for o in room.objects):
+            if obj.parent_id != edge[0]:
+                if obj.parent_id:
+                    warnings.append(DrawioWarning(
+                        "association_changed", obj.id,
+                        f"association moved {obj.parent_id!r} -> "
+                        f"{edge[0]!r}"))
+                obj.parent_id = edge[0]
+                obj.association = edge[1]
+            continue
+        if obj.parent_id:
+            warnings.append(DrawioWarning(
+                "association_removed", obj.id,
+                f"no longer grouped with {obj.parent_id!r} — association "
+                "cleared"))
+            obj.parent_id = None
+            obj.association = None
+    for light in room.lights:
+        edge = assoc_edges.get(light.id)
+        if edge and edge[1] == "light_of" \
+                and any(o.id == edge[0] for o in room.objects):
+            if light.parent_id != edge[0]:
+                light.parent_id = edge[0]
+        elif light.parent_id:
+            warnings.append(DrawioWarning(
+                "association_removed", light.id,
+                f"no edge to {light.parent_id!r} — light association "
+                "cleared"))
+            light.parent_id = None
 
     out = SceneDescription(**scene.model_dump())
     return out, warnings

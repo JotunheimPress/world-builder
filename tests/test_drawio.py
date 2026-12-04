@@ -241,9 +241,11 @@ class LayerClassificationTests(unittest.TestCase):
         # XML attribute — the attribute variant was ignored live.
         self.assertEqual(dw._style_key(layer.get("style") or "", "locked"),
                          "1")
-        # nothing else in the layer stack is locked
+        # nothing else in the layer stack is locked (Background is: it is
+        # the default layer, renamed — nothing should ever be drawn on it)
         for c in _root(xml).findall("mxCell"):
-            if c.get("parent") == "0" and c.get("id") != layer.get("id"):
+            if (c.get("parent") == "0"
+                    and c.get("id") not in (layer.get("id"), "1")):
                 self.assertIsNone(dw._style_key(c.get("style") or "", "locked"),
                                   c.get("value"))
 
@@ -359,6 +361,125 @@ class ImportMergeTests(unittest.TestCase):
         back, _ = dw.from_drawio(edited, base=self.scene)
         self.assertAlmostEqual(back.rooms[0].size.x, 12.0, places=2)
         self.assertAlmostEqual(back.rooms[0].size.z, 9.0, places=2)
+
+
+class AssociationTests(unittest.TestCase):
+    """R-1.7: same-layer assemblies as groups, cross-layer as edges."""
+
+    def _scene(self) -> SceneDescription:
+        base = json.loads(_FIXTURE.read_text())
+        room = base["rooms"][0]
+        room["objects"] = [
+            {"id": "table_01", "name": "Round Table", "kind": "primitive",
+             "primitive": "CylinderMesh",
+             "position": {"x": -1.0, "y": 0.0, "z": 1.0},
+             "rotation_deg": {"x": 0, "y": 0, "z": 0},
+             "scale": {"x": 1.5, "y": 0.75, "z": 1.5}, "collision": "cylinder",
+             "type": "round_table"},
+            {"id": "chair_01", "name": "Chair A", "kind": "primitive",
+             "primitive": "CubeMesh",
+             "position": {"x": -1.9, "y": 0.0, "z": 1.0},
+             "rotation_deg": {"x": 0, "y": 90, "z": 0},
+             "scale": {"x": 0.5, "y": 0.9, "z": 0.5}, "collision": "box",
+             "parent_id": "table_01", "association": "furniture_set",
+             "type": "chair"},
+            {"id": "chair_02", "name": "Chair B", "kind": "primitive",
+             "primitive": "CubeMesh",
+             "position": {"x": -0.1, "y": 0.0, "z": 1.0},
+             "rotation_deg": {"x": 0, "y": 270, "z": 0},
+             "scale": {"x": 0.5, "y": 0.9, "z": 0.5}, "collision": "box",
+             "parent_id": "table_01", "association": "furniture_set",
+             "type": "chair"},
+            {"id": "sconce_01", "name": "Sconce", "kind": "primitive",
+             "primitive": "CubeMesh",
+             "position": {"x": -4.0, "y": 1.8, "z": 0.0},
+             "rotation_deg": {"x": 0, "y": 90, "z": 0},
+             "scale": {"x": 0.3, "y": 0.3, "z": 0.3}, "collision": "none",
+             "type": "sconce"},
+        ]
+        room["lights"] = [
+            {"id": "lamp_sconce", "kind": "spot",
+             "position": {"x": -3.8, "y": 1.8, "z": 0.0},
+             "energy": 3.0, "color": "#ffcc88",
+             "parent_id": "sconce_01"},
+        ]
+        return SceneDescription(**base)
+
+    def test_group_emitted_for_same_layer_family(self) -> None:
+        root = _root(dw.to_drawio(self._scene()))
+        grp = next(c for c in root.findall("mxCell")
+                   if c.get("id") == "grp_table_01")
+        self.assertEqual(dw._style_key(grp.get("style") or "", "data-parent"),
+                         "table_01")
+        members = {c.get("id") for c in root.findall("mxCell")
+                   if c.get("parent") == "grp_table_01"}
+        self.assertEqual(members, {"table_01", "chair_01", "chair_02"})
+
+    def test_light_assoc_edge_emitted(self) -> None:
+        root = _root(dw.to_drawio(self._scene()))
+        edge = next(c for c in root.findall("mxCell")
+                    if c.get("id") == "assoc_lamp_sconce")
+        self.assertEqual(edge.get("source"), "lamp_sconce")
+        self.assertEqual(edge.get("target"), "sconce_01")
+        self.assertEqual(dw._style_key(edge.get("style") or "", "data-assoc"),
+                         "light_of")
+
+    def test_round_trip_preserves_associations(self) -> None:
+        scene = self._scene()
+        back, warns = dw.from_drawio(dw.to_drawio(scene), base=scene)
+        self.assertEqual(warns, [])
+        for oid, pid, assoc in (("chair_01", "table_01", "furniture_set"),
+                                ("chair_02", "table_01", "furniture_set")):
+            o = next(o for o in back.rooms[0].objects if o.id == oid)
+            self.assertEqual((o.parent_id, o.association), (pid, assoc))
+        light = next(l for l in back.rooms[0].lights
+                     if l.id == "lamp_sconce")
+        self.assertEqual(light.parent_id, "sconce_01")
+
+    def test_dragging_the_group_moves_the_members(self) -> None:
+        """The owner's scenario: move the table — the chairs follow."""
+        scene = self._scene()
+        doc = ET.fromstring(dw.to_drawio(scene))
+        grp = next(c for c in doc.find("diagram/mxGraphModel/root")  # type: ignore[arg-type]
+                   .findall("mxCell") if c.get("id") == "grp_table_01")
+        g = grp.find("mxGeometry")
+        assert g is not None
+        dx_m = 130.0 / dw.PX_PER_METER   # two grid cells right
+        g.set("x", str(float(g.get("x")) + 130.0))
+        edited = ET.tostring(doc, encoding="unicode")
+        back, warns = dw.from_drawio(edited, base=scene)
+        self.assertEqual(warns, [])
+        table = next(o for o in back.rooms[0].objects if o.id == "table_01")
+        chair = next(o for o in back.rooms[0].objects if o.id == "chair_01")
+        self.assertAlmostEqual(table.position.x - (-1.0), dx_m, places=2)
+        self.assertAlmostEqual(chair.position.x - (-1.9), dx_m, places=2)
+
+    def test_ungrouping_clears_the_association_with_a_warning(self) -> None:
+        scene = self._scene()
+        doc = ET.fromstring(dw.to_drawio(scene))
+        root = doc.find("diagram/mxGraphModel/root")  # type: ignore[arg-type]
+        grp = next(c for c in root.findall("mxCell")
+                   if c.get("id") == "grp_table_01")
+        # ungroup: members re-parented to the layer, group geometry folded in
+        layer_id = grp.get("parent")
+        gx = float(grp.find("mxGeometry").get("x"))   # type: ignore[union-attr]
+        gy = float(grp.find("mxGeometry").get("y"))   # type: ignore[union-attr]
+        for c in root.findall("mxCell"):
+            if c.get("parent") == "grp_table_01":
+                c.set("parent", layer_id)
+                g = c.find("mxGeometry")
+                assert g is not None
+                g.set("x", str(float(g.get("x")) + gx))
+                g.set("y", str(float(g.get("y")) + gy))
+        root.remove(grp)
+        edited = ET.tostring(doc, encoding="unicode")
+        back, warns = dw.from_drawio(edited, base=scene)
+        self.assertEqual([w.code for w in warns],
+                         ["association_removed", "association_removed"])
+        for o in back.rooms[0].objects:
+            if o.id in ("chair_01", "chair_02"):
+                self.assertIsNone(o.parent_id)
+                self.assertIsNone(o.association)
 
 
 if __name__ == "__main__":
