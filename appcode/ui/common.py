@@ -13,12 +13,18 @@ from wapyt.message import toast
 
 
 def spawn(coro, label: str):
-    """Run a coroutine detached, but never silently (stack-ui's ui/common.py pattern)."""
+    """Run a coroutine detached, but never silently (stack-ui's ui/common.py pattern).
+
+    Failures log the FULL traceback — a bare repr hid the frame of the
+    JsNull failures during the WB-035 live checks."""
+    import traceback
+
     async def _guarded():
         try:
             await coro
         except Exception as e:  # noqa: BLE001 — browser console must see it
-            js.console.error(f"spawn[{label}]: {e!r}")
+            js.console.error(
+                f"spawn[{label}]: {e!r}\n" + traceback.format_exc())
             toast(f"{label} failed: {e}")
     return asyncio.ensure_future(_guarded())
 
