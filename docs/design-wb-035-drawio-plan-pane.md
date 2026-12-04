@@ -1,0 +1,144 @@
+# WB-035 — Draw.io plan pane: scene ⇄ `.drawio` round-trip
+
+**Status:** draft design note, 2026-12-03 — awaiting owner approval before
+scoping. Supersedes the WB-026 plan-view **canvas implementation** (the
+WB-026 design rationale — top-down plan editing between manifest and build —
+carries forward; its delivery mechanism changes).
+
+**Origin:** 2026-12-03 session (Bill). The user already thinks in draw.io
+(see the hand-drawn tavern plan `docs/room_diagram.drawio`, committed
+`b0aa84d`): *"the text prompt is used by the LLM to create a `.drawio`
+representation of the scene which is then displayed on the WB web UI, using
+Drawio itself, so the user can then validate within a Drawio pane."*
+
+## Purpose
+
+Replace WB-026's custom pytincture canvas with an embedded, **self-hosted
+draw.io editor pane**. The scene stays schema-validated scene JSON
+end-to-end; `.drawio` XML is an interchange *render* of it, edited in a
+mature graphical surface, and converted back before the build. World Builder
+is the GM-at-the-table map tool — the pane is also where multi-floor
+dungeon/outdoor maps and player-map export will grow from (see Horizon).
+
+## Pipeline
+
+    prompt ──WB-008 (LLM, GBNF)──▶ scene JSON (canonical, schema-validated)
+              │                       │
+              │                       ├── R-1 serializer ──▶ .drawio XML
+              │                       │                        │
+              │                       │            drawio pane in WB UI
+              │                       │            (vendored static webapp,
+              │                       │             iframe + postMessage)
+              │                       │                        │ user edits
+              │                       ▼                        ▼
+              └── solver passes ── initial layout      R-3 parser ──▶ scene JSON
+                (WB-027/WB-034, unchanged)                        │
+                                                     R-4 Build ──▶ godot_builder
+                                                                  (WB-010, unchanged)
+
+Key structural choice (**D-2**): the LLM never writes drawio XML. It keeps
+emitting scene JSON through the existing GBNF grammar. `.drawio` files are
+produced by a deterministic serializer and consumed by a deterministic
+parser, so there is exactly one source of truth and no XML-generating
+grammar to maintain (the GBNF-grammar rule: hand-written, small, reviewed).
+
+## Decisions
+
+- **D-1 (no cloud, decided)** — the pane embeds a **vendored static drawio
+  webapp** at `appcode/static/drawio/` (same-origin, served by `service.py`
+  at `/static/drawio/`). No `embed.diagrams.net`, no `jgraph/drawio`
+  container, no external network dependency at runtime. Version-pinned
+  in-repo, matching the WB-017 vendored-wheels pattern. The iframe talks to
+  the pane exclusively via the draw.io embed postMessage protocol.
+- **D-2 (LLM emits scene JSON, not XML, decided)** — see Pipeline.
+- **D-3 (convert back to scene JSON, not directly to Godot, decided)** —
+  the parser produces canonical scene JSON; the existing WB-010 builder is
+  untouched. Drawio XML is interchange, never a build input.
+- **D-4 (solver keeps its job, decided)** — WB-027 intent + WB-034 placement
+  passes generate the *initial* layout, serialized into the pane. The pane
+  is where the user validates and corrects it; the passes stop needing to
+  be perfect.
+- **D-5 (open)** — px→meters scale convention. Proposal: fixed mapping
+  (e.g. 50 px = 1 m) recorded in the generated file as an mxGraphModel
+  attribute and a wall-rectangle reference, so hand-edited files keep their
+  meaning. Settle at spec time.
+- **D-6 (open)** — unknown-label shapes on import (user draws something the
+  catalog doesn't know): reject, warn-and-skip, or import as a generic
+  boxed object. Lean warn-and-skip with an explicit needs-placement-style
+  list; settle at spec time.
+
+## Shape convention (v1, formalized from `docs/room_diagram.drawio`)
+
+| Catalog kind | mxCell shape | Notes |
+|---|---|---|
+| room floor | rounded rect (`Floor`) | sized from `room.size` (XZ) |
+| door | rounded rect, wall-tangent | rotation = wall normal |
+| window | `shape=process`, wall-tangent | |
+| wall-mounted (sconce, torch…) | `shape=hexagon` | |
+| round table | `ellipse`, `aspect=fixed` | diameter = footprint |
+| rect table / bed / chest… | plain rect | yaw via mxGeometry `rotation` |
+| chair | small `ellipse` | |
+| light | small circle, `fillColor` by light kind | |
+| player spawn | distinct marker shape | |
+
+
+## Validation on import (R-3)
+
+Schema validation runs after every pane edit — same contract as WB-026
+("this stage only adds a spatial view of what Review 1 manages"). Import
+rules: unknown labels warn-and-skip (per D-6), off-floor shapes clamp with
+a warning, overlaps are *reported* (the solver passes run in
+check-only mode post-edit), never silently resolved. Failure produces an
+explicit error list in the UI, per WB-008 B-4's no-silent-corruption rule.
+
+## Retirement / impact on existing tickets
+
+- **WB-026 canvas** — retired by this ticket (render math lives on inside
+  R-1; drag/hit-test/pytincture wiring is deleted). WB-026's design
+  rationale and its issue record stay as history.
+- **WB-027 Amendment 1** — re-scope, don't fix: the pane makes
+  inventory-vs-prompt mismatches *visible and user-fixable* (drag the
+  missing table in). Keep only the cheap intent-prompt completeness rule;
+  drop the repair-trigger candidate.
+- **WB-034** — unchanged; its passes are the initial-layout generator and
+  the check-only validator.
+- **WB-002** — the 2D-editor question is answered: draw.io pane for
+  planning/validation, Godot for 3D. The `.pack`-back round trip stays a
+  separate future ticket.
+
+## Horizon (kept in mind, not in scope)
+
+- **GM-at-the-table maps**: prompts like *"a tavern … two floors, so I will
+  need multiple maps"* → draw.io's **page-per-floor** structure maps
+  naturally onto a multi-room/multi-floor schema extension; the current
+  single-room beta schema is the only blocker and the pane design must not
+  preclude it. Player-facing map export (PDF/PNG/SVG) is **native draw.io
+  functionality** — decorating and prettifying the player map happens in
+  the tool GMs already know.
+- **Drawio-native features worth adopting as they pay off** (the "free
+  benefits" watchlist): layers (walls / furniture / lighting on separate
+  layers), edges/links between cells (door ↔ room association, chair
+  grouped to its table), mxCell attribute metadata, per-kind styles, and
+  the native export formats. Any of these can deepen the Godot scene
+  (e.g. an edge from door cells to room cells carries adjacency for free)
+  — adopt opportunistically, record each adoption in the spec.
+- **Icon library** for pretty player maps — later; the convention table
+  leaves `style` per kind open for it.
+
+## Out of scope
+
+Multi-floor schema changes, the icon library, PDF pipeline polish beyond
+draw.io's own export, Godot `.pack` round-trip (WB-002 endgame), live 3D
+preview, and any cloud-hosted drawio.
+
+## Acceptance (draft)
+
+- A-1: prompt → scene → pane: the generated `.drawio` renders in the
+  vendored pane and matches emitted transforms for a fixture scene.
+- A-2: pane edit round-trip: drag a table clear of a door in the pane,
+  build, and the Godot scene honors the new position; schema validation
+  runs on every pane return.
+- A-3: import warnings: an unknown shape and an off-floor shape produce
+  explicit warnings, not silent drops.
+- A-4: no network: the pane works with the container's external interfaces
+  down (grep-able guarantee: no `embed.diagrams.net` reference anywhere).
