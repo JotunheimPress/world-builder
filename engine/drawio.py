@@ -40,15 +40,31 @@ PX_PER_METER = PX_PER_FOOT * FT_PER_METER
 PAGE_MARGIN = 40                # px padding around the room on the page
 
 # Layers, emitted bottom→top (grid last = top of the stack; live order gets
-# confirmed against the real drawio UI in R-2's live check).
-LAYER_FLOOR = "Floor"
+# confirmed against the real drawio UI in R-2's live check). Nine layers per
+# R-1.5 (revised 2026-12-03): Background stays empty at drawio defaults; the
+# layer a kind lands on IS its rule class (R-3.5 layer-pair checks).
+LAYER_BACKGROUND = "Background"
+LAYER_ROOM = "Room Boundary"        # locked — the floor cell
+LAYER_STRUCTURAL = "Structural"     # part of the wall itself
+LAYER_FLOORDECOR = "Floor Decorations"
 LAYER_FURNITURE = "Furniture"
-LAYER_WALLMOUNT = "Wall-mounted"
+LAYER_WALLDECOR = "Wall Decorations"
+LAYER_CEILING = "Ceiling Decorations"
+LAYER_3D = "3D Game Objects"        # lights + spawn: Godot machinery
 LAYER_GRID = "Grid"
+LAYER_ORDER = (
+    LAYER_BACKGROUND, LAYER_ROOM, LAYER_STRUCTURAL, LAYER_FLOORDECOR,
+    LAYER_FURNITURE, LAYER_WALLDECOR, LAYER_CEILING, LAYER_3D, LAYER_GRID,
+)
 LAYER_IDS = {
-    LAYER_FLOOR: "layer_floor",
+    LAYER_BACKGROUND: "layer_background",
+    LAYER_ROOM: "layer_room",
+    LAYER_STRUCTURAL: "layer_structural",
+    LAYER_FLOORDECOR: "layer_floordecor",
     LAYER_FURNITURE: "layer_furniture",
-    LAYER_WALLMOUNT: "layer_wallmount",
+    LAYER_WALLDECOR: "layer_walldecor",
+    LAYER_CEILING: "layer_ceiling",
+    LAYER_3D: "layer_3d",
     LAYER_GRID: "layer_grid",
 }
 
@@ -86,8 +102,17 @@ SHAPE_TABLE: dict[str, str] = {
     "chandelier": _STYLE_BOX,
 }
 
-WALL_KINDS = {"door", "window", "sconce", "torch", "mirror", "painting",
-              "fireplace", "shelf"}
+STRUCTURAL_KINDS = {"door", "window", "fireplace"}   # part of the wall itself
+WALLDECOR_KINDS = {"sconce", "torch", "mirror", "painting"}
+FLOORDECOR_KINDS = {"rug"}
+CEILING_KINDS = {"chandelier"}
+
+# R-3.5 layer-pair overlap rules (enforced with the check-only passes):
+#  * Wall Decorations × Structural  — always a defect
+#  * 3D Game Objects               — overlap-exempt (a light on its fixture
+#                                    is correct, not a defect)
+#  * Furniture × Room Boundary     — the wall clamp (applied pre-render)
+WALL_ANCHORS = ("wall_north", "wall_south", "wall_east", "wall_west")
 
 # ---- import warnings --------------------------------------------------------
 
@@ -152,14 +177,20 @@ def _shape_for(kind: str | None, obj_kind: str) -> str:
 
 
 def _layer_of(kind: str | None, mount_anchor: str | None) -> str:
-    """Layer choice: mount anchor wins, catalog kind suggests the default."""
-    if mount_anchor in ("wall_north", "wall_south", "wall_east", "wall_west",
-                        "ceiling"):
-        return LAYER_WALLMOUNT
-    if kind == "rug":
-        return LAYER_FLOOR
-    if kind in WALL_KINDS:
-        return LAYER_WALLMOUNT
+    """Layer choice (R-1.5): structural kinds win, then mount anchor, then
+    kind defaults, then Furniture."""
+    if kind in STRUCTURAL_KINDS:
+        return LAYER_STRUCTURAL
+    if mount_anchor == "ceiling":
+        return LAYER_CEILING
+    if mount_anchor in WALL_ANCHORS:
+        return LAYER_WALLDECOR
+    if kind in WALLDECOR_KINDS:
+        return LAYER_WALLDECOR
+    if kind in CEILING_KINDS:
+        return LAYER_CEILING
+    if kind in FLOORDECOR_KINDS:
+        return LAYER_FLOORDECOR
     return LAYER_FURNITURE
 
 
@@ -191,47 +222,50 @@ def to_drawio(scene: SceneDescription) -> str:
         f'        <mxCell id="0" />\n'
         f'        <mxCell id="1" parent="0" />\n'
     )
-    for name in (LAYER_FLOOR, LAYER_FURNITURE, LAYER_WALLMOUNT, LAYER_GRID):
+    for name in LAYER_ORDER:
+        lock = ' locked="1"' if name == LAYER_ROOM else ""
         out.append(
             f'        <mxCell id={quoteattr(LAYER_IDS[name])} '
-            f'value={quoteattr(name)} parent="1" />\n'
+            f'value={quoteattr(name)} parent="1"{lock} />\n'
         )
 
-    # Floor layer: the room rectangle.
+    # Room Boundary layer: the room rectangle (locked layer, R-1.5).
     out.append(_cell(
         "room_floor", room.name,
         f"{_STYLE_BOX}data-kind=floor;fillColor=#f5f5f0;",
-        LAYER_IDS[LAYER_FLOOR], PAGE_MARGIN, PAGE_MARGIN, w_px, h_px,
+        LAYER_IDS[LAYER_ROOM], PAGE_MARGIN, PAGE_MARGIN, w_px, h_px,
     ))
 
-    # Objects on Furniture / Wall-mounted layers.
+    # Objects: Structural / Floor Decorations / Furniture / Wall Decorations
+    # / Ceiling Decorations per the kind→layer table (R-1.5).
     for obj in room.objects:
         kind = obj.type
-        layer = _layer_of(kind, obj.mount.anchor if obj.mount else None)
+        anchor = obj.mount.anchor if obj.mount else None
+        layer = _layer_of(kind, anchor)
         data_kind = kind or ("custom_model" if obj.kind == "custom_model"
                              else (obj.primitive or "object"))
+        style = f"{_shape_for(kind, obj.kind)}data-kind={data_kind};"
+        if anchor in WALL_ANCHORS + ("ceiling",):
+            style += f"data-wall={anchor};"   # R-1.8 wall metadata
         w = _px(obj.scale.x)
         h = _px(obj.scale.z)
         out.append(_cell(
             obj.id, obj.name,
-            f"{_shape_for(kind, obj.kind)}data-kind={data_kind};",
+            style,
             LAYER_IDS[layer],
             px(obj.position.x) - w / 2.0, py(obj.position.z) - h / 2.0,
             w, h, rotation=obj.rotation_deg.y,
         ))
 
-    # Lights: small circles in the light's own color.
+    # Lights: small circles in the light's own color — 3D Game Objects
+    # layer (R-1.5), overlap-exempt per R-3.5.
     for light in room.lights:
-        layer = (LAYER_WALLMOUNT
-                 if light.mount and light.mount.anchor in
-                 ("wall_north", "wall_south", "wall_east", "wall_west",
-                  "ceiling") else LAYER_FURNITURE)
         r = 8.0
         out.append(_cell(
             light.id, light.kind,
             f"ellipse;whiteSpace=wrap;html=1;data-kind=light;"
             f"fillColor={light.color};strokeColor=#2b3550;aspect=fixed;",
-            LAYER_IDS[layer],
+            LAYER_IDS[LAYER_3D],
             px(light.position.x) - r, py(light.position.z) - r, 2 * r, 2 * r,
         ))
 
@@ -242,14 +276,14 @@ def to_drawio(scene: SceneDescription) -> str:
         "player_spawn", "spawn",
         "ellipse;whiteSpace=wrap;html=1;data-kind=player_spawn;"
         "fillColor=#3cb45a;strokeColor=#1e5c2e;aspect=fixed;",
-        LAYER_IDS[LAYER_FURNITURE], sx_px - 8, sy_px - 8, 16, 16,
+        LAYER_IDS[LAYER_3D], sx_px - 8, sy_px - 8, 16, 16,
     ))
     f_rad = math.radians(spawn.facing_deg)
     out.append(_edge(
         "spawn_facing",
         "data-kind=facing;endArrow=block;endFill=1;strokeColor=#3cb45a;"
         "strokeWidth=2;",
-        LAYER_IDS[LAYER_FURNITURE], sx_px, sy_px,
+        LAYER_IDS[LAYER_3D], sx_px, sy_px,
         sx_px + math.sin(f_rad) * 30, sy_px - math.cos(f_rad) * 30,
     ))
 
@@ -372,7 +406,7 @@ def from_drawio(
     grid_layer = next((lid for lid, name in layers.items()
                        if name == LAYER_GRID), None)
     floor_layer = next((lid for lid, name in layers.items()
-                        if name == LAYER_FLOOR), None)
+                        if name == LAYER_ROOM), None)
 
     grid_cells = root.findall(
         f"mxCell[@parent='{grid_layer}']") if grid_layer else []

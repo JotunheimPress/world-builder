@@ -172,6 +172,40 @@ preview, and any cloud-hosted drawio.
   dropped; a library assignment persists and appears on the next round-trip.
 - A-4: no network: the pane works with the container's external interfaces
   down (grep-able guarantee: no `embed.diagrams.net` reference anywhere).
+
+## Amendments (2026-12-03, owner-approved)
+
+Post-R-1 owner review of the first generated `.drawio` produced four
+decisions, spec'd as R-1.5 (revised), R-1.7, R-1.8, R-1.9, R-3.5
+(layer-pair aware), R-6 and R-7:
+
+1. **Nine-layer stack** replaces the v1 four-layer render (Background,
+   Room Boundary *locked*, Structural, Floor Decorations, Furniture, Wall
+   Decorations, Ceiling Decorations, 3D Game Objects, Grid). Layers exist
+   for focus (hide/lock while editing), for safety (Room Boundary locked),
+   and as the home of rule classes (Wall Decorations × Structural never
+   overlap; 3D Game Objects overlap-exempt — a spot light sitting on its
+   sconce is correct). User-created layers reaching Build get classified
+   (unknown = decoration by default; explicit classification in the
+   Associations step). Lock persistence verified live in R-2.
+2. **Assemblies and associations**: drawio groups for same-layer clusters,
+   `data-assoc` edges for cross-layer links (groups are layer-bound in
+   drawio and cannot span layers) — reconstructing WB-023 links on import.
+3. **The Associations step** joins the WB-031 flow (Scene → Plan →
+   Associations → Confirm → History): association editing, the Accept
+   audit that feeds "extend on the fly" rule creation, and new-layer
+   classification.
+4. **The shape library becomes per-kind rule records** (shape + placement
+   class + footprint + home layer) consumed by catalog and solver as one
+   source of truth; wall-flush furniture (desk/bookshelf long side against
+   the wall) is a solver placement class (WB-034 amendment noted).
+
+Also recorded for the Horizon: **print mode vs build mode** — TTRPG print
+maps may deliberately include the 3D Game Objects layer (a light source can
+enrich an AI-generated map image via Iguana Studio), while build mode only
+honors classified Build layers. The pane design must not preclude either.
+
+## Out of scope
 - A-5: grid truth: the indoor-square and outdoor-hex grid overlay layers
   render at the fixed 5-ft pixel pitch, object footprints sit true on that
   scale (a 5-ft table spans one grid cell), and hiding the grid layer

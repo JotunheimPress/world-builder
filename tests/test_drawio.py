@@ -95,7 +95,7 @@ class MappingTableTests(unittest.TestCase):
     def test_data_kind_on_every_object_cell(self) -> None:
         root = _root(dw.to_drawio(_fixture_scene()))
         floor = next(l for l in root.findall("mxCell")
-                     if l.get("value") == dw.LAYER_FLOOR)
+                     if l.get("value") == dw.LAYER_ROOM)
         for cell in _cells(root, parent=floor.get("id")):
             self.assertIsNotNone(dw._style_key(cell.get("style") or "",
                                                "data-kind"))
@@ -120,10 +120,8 @@ class GridTests(unittest.TestCase):
         ids = [c.get("id") for c in self.root.findall("mxCell")
                if c.get("parent") == "1"]
         self.assertEqual(
-            ids[-4:], [dw.LAYER_IDS[dw.LAYER_FLOOR],
-                       dw.LAYER_IDS[dw.LAYER_FURNITURE],
-                       dw.LAYER_IDS[dw.LAYER_WALLMOUNT],
-                       dw.LAYER_IDS[dw.LAYER_GRID]])
+            ids[-9:], [dw.LAYER_IDS[n] for n in dw.LAYER_ORDER])
+
 
     def test_indoor_squares(self) -> None:
         gid = self._grid_layer_id()
@@ -170,6 +168,87 @@ class GridTests(unittest.TestCase):
         self.assertAlmostEqual(float(g.get("height")),
                                dw.GRID_PX_PER_CELL, places=0)
 
+
+class LayerClassificationTests(unittest.TestCase):
+    """R-1.5 (revised): kinds land on their rule-class layer."""
+
+    def _scene(self) -> SceneDescription:
+        base = json.loads(_FIXTURE.read_text())
+        room = base["rooms"][0]
+        room["objects"] = [
+            {"id": "door_oak", "name": "Oak Door", "kind": "primitive",
+             "primitive": "CubeMesh", "position": {"x": 0.0, "y": 0.0, "z": -3.4},
+             "rotation_deg": {"x": 0, "y": 0, "z": 0},
+             "scale": {"x": 1.0, "y": 2.0, "z": 0.2}, "collision": "box",
+             "type": "door"},
+            {"id": "rug_worn", "name": "Worn Rug", "kind": "primitive",
+             "primitive": "PlaneMesh", "position": {"x": 0.0, "y": 0.0, "z": 0.0},
+             "rotation_deg": {"x": 0, "y": 0, "z": 0},
+             "scale": {"x": 2.0, "y": 0.05, "z": 2.0}, "collision": "none",
+             "type": "rug"},
+            {"id": "sconce_a", "name": "Sconce", "kind": "primitive",
+             "primitive": "CubeMesh", "position": {"x": -3.4, "y": 1.5, "z": 0.0},
+             "rotation_deg": {"x": 0, "y": 90, "z": 0},
+             "scale": {"x": 0.3, "y": 0.3, "z": 0.3}, "collision": "none",
+             "type": "sconce"},
+            {"id": "chandelier_1", "name": "Chandelier", "kind": "primitive",
+             "primitive": "CylinderMesh", "position": {"x": 0.0, "y": 2.5, "z": 0.0},
+             "rotation_deg": {"x": 0, "y": 0, "z": 0},
+             "scale": {"x": 0.8, "y": 0.4, "z": 0.8}, "collision": "none",
+             "type": "chandelier"},
+        ]
+        room["lights"] = [
+            {"id": "lamp_1", "kind": "omni", "position": {"x": 0.0, "y": 2.0, "z": 0.0},
+             "energy": 2.0, "color": "#ffddaa"},
+        ]
+        return SceneDescription(**base)
+
+    def _layer_id(self, xml: str, name: str) -> str:
+        root = _root(xml)
+        return next(l.get("id") for l in root.findall("mxCell")
+                    if l.get("value") == name)
+
+    def test_kinds_land_on_their_layers(self) -> None:
+        scene = self._scene()
+        xml = dw.to_drawio(scene)
+        expect = {
+            "door_oak": dw.LAYER_STRUCTURAL,
+            "rug_worn": dw.LAYER_FLOORDECOR,
+            "sconce_a": dw.LAYER_WALLDECOR,
+            "chandelier_1": dw.LAYER_CEILING,
+            "lamp_1": dw.LAYER_3D,
+        }
+        for oid, layer_name in expect.items():
+            cell = next(c for c in _root(xml).findall("mxCell")
+                        if c.get("id") == oid)
+            self.assertEqual(cell.get("parent"), self._layer_id(xml, layer_name),
+                             f"{oid} should be on {layer_name}")
+
+    def test_spawn_is_a_3d_game_object(self) -> None:
+        xml = dw.to_drawio(self._scene())
+        cell = next(c for c in _root(xml).findall("mxCell")
+                    if c.get("id") == "player_spawn")
+        self.assertEqual(cell.get("parent"), self._layer_id(xml, dw.LAYER_3D))
+
+    def test_room_boundary_layer_emits_locked(self) -> None:
+        xml = dw.to_drawio(self._scene())
+        layer = next(c for c in _root(xml).findall("mxCell")
+                     if c.get("value") == dw.LAYER_ROOM)
+        self.assertEqual(layer.get("locked"), "1")
+        # and nothing else is locked
+        for c in _root(xml).findall("mxCell"):
+            if c.get("parent") == "1" and c.get("id") != layer.get("id"):
+                self.assertIsNone(c.get("locked"), c.get("value"))
+
+    def test_wall_mounted_cell_carries_data_wall(self) -> None:
+        scene = self._scene()
+        obj = scene.rooms[0].objects[2]  # the sconce
+        from models.schema import MountSpec
+        obj.mount = MountSpec(anchor="wall_west", relation="adjacent")
+        cell = next(c for c in _root(dw.to_drawio(scene)).findall("mxCell")
+                    if c.get("id") == "sconce_a")
+        self.assertEqual(dw._style_key(cell.get("style") or "", "data-wall"),
+                         "wall_west")
 
 class ImportMergeTests(unittest.TestCase):
     """R-3.1: transform updates, new catalog objects, unknown shapes."""
