@@ -393,7 +393,8 @@ def build_app():
                 "error": "schema validation failed",
                 "issues": _pydantic_issues(e),
             }
-        project_dir = (scenestate.LAST or {}).get("project_dir")
+        project_dir = (scenestate.LAST or {}).get("project_dir") \
+            or scenestate.newest_project_dir()
         if not project_dir:
             project_dir = userdata.mint_project_dir(
                 title or scene.get("name") or "")
@@ -405,7 +406,8 @@ def build_app():
             # so later restores keep the user's project folder identity
             hid = scenestate.LAST.get("history_id")
             if hid:
-                scenestate.update_generated(hid, project_title=title)
+                scenestate.update_generated(hid, project_title=title,
+                                            project_dir=project_dir)
         png = None
         if isinstance(png_uri, str) \
                 and png_uri.startswith("data:image/png;base64,"):
@@ -425,7 +427,8 @@ def build_app():
         """The newest Accept-time PNG export for the staged project, if any."""
         from fastapi.responses import Response
 
-        project_dir = (scenestate.LAST or {}).get("project_dir")
+        project_dir = (scenestate.LAST or {}).get("project_dir") \
+            or scenestate.newest_project_dir()
         data = userdata.newest_png(project_dir) if project_dir else None
         if not data:
             return Response(status_code=404)
@@ -443,7 +446,8 @@ def build_app():
         scene_dir = _outbox_dir() / dirname
         if not scene_dir.is_dir():
             return {"ok": False, "error": "built scene not found in outbox"}
-        project_dir = (scenestate.LAST or {}).get("project_dir")
+        project_dir = (scenestate.LAST or {}).get("project_dir") \
+            or scenestate.newest_project_dir()
         if not project_dir:
             name = ""
             scene_json = scene_dir / "scene.json"

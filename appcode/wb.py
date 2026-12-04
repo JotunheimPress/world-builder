@@ -746,7 +746,7 @@ class WorldBuilder(MainWindow):
                     self._flash(
                         f"Build complete — exported to ~/jotunheimPress/"
                         f"world-builder/{expd.get('project_dir')}/godot/"
-                        f"scenes/{ob.get('dir')}", ok=True)
+                        f"scenes/{ob.get('scene_id')}", ok=True)
                     toast(f"Scene exported to ~/jotunheimPress/world-builder/"
                           f"{expd.get('project_dir')}/godot/")
                 else:
