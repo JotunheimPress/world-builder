@@ -240,6 +240,14 @@ def build_app():
             return {"ok": False, "error": "history entry not found"}
         return {"ok": True, "deleted": history_id}
 
+    @application.delete("/api/scene/history/")
+    def scene_history_delete_empty():
+        """WB-035 live fix: FastAPI's trailing-slash redirect turned
+        ``DELETE /api/scene/history/`` (an empty per-row id) into a 307 to
+        the delete-ALL route — one stray click wiped the History. Refuse
+        the empty-id form explicitly instead of redirecting."""
+        return {"ok": False, "error": "missing history id"}
+
     @application.delete("/api/scene/history")
     def scene_history_clear():
         """WB-031 R-3 (user feedback): delete-all button on the History screen."""

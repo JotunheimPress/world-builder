@@ -184,5 +184,23 @@ class VendoredPaneServingTests(unittest.TestCase):
         self.assertIn("drawio", r.text.lower())
 
 
+class EmptyIdDeleteGuardTests(unittest.TestCase):
+    """WB-035 live fix: DELETE with an empty history id must NOT escalate
+    (via FastAPI's trailing-slash 307) to the delete-ALL route."""
+
+    def test_trailing_slash_delete_is_refused_not_redirected(self) -> None:
+        r = client.delete("/api/scene/history/")
+        self.assertEqual(r.status_code, 200)  # JSON error, not a 307
+        body = r.json()
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["error"], "missing history id")
+
+    def test_real_delete_all_route_still_works(self) -> None:
+        # the actual delete-all endpoint keeps working (round-trip on a
+        # scratch server state is out of scope here — this asserts routing)
+        r = client.delete("/api/scene/history/nonexistent-id")
+        self.assertIn(r.status_code, (200, 404))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1418,6 +1418,14 @@ class WorldBuilder(MainWindow):
         """WB-031 R-3: remove one history row, then refresh the screen."""
         from pyodide.http import pyfetch
 
+        # WB-035 live fix: an empty id produced DELETE /api/scene/history/
+        # whose FastAPI 307 escalated to the delete-ALL route — the owner's
+        # History was wiped this way (2026-12-03). Never fire it with an
+        # empty id.
+        if not history_id:
+            self._flash("no history row selected — nothing deleted", ok=None)
+            return
+
         try:
             resp = await pyfetch(
                 f"/api/scene/history/{history_id}", method="DELETE")
@@ -1542,10 +1550,11 @@ class WorldBuilder(MainWindow):
                 "listed for rule assignment on Accept", ok=None)
         pane.innerHTML = (
             "<iframe id='wb-drawio-frame' style='width:100%;height:100%;"
-            "border:0' src=''></iframe>"
+            "border:0' src='" + self.DRAWIO_EMBED_URL + "'></iframe>"
         )
-        frame = js.document.getElementById("wb-drawio-frame")
-        frame.src = self.DRAWIO_EMBED_URL
+        # src is set in the markup above: an EMPTY src makes the iframe load
+        # the app page itself (double Pyodide instance + GET / 302s in the
+        # log — caught live, 2026-12-03).
         self._drawio_ready = False
 
     def _on_drawio_message(self, event) -> None:
