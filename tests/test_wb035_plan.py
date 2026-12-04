@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import sys
 import unittest
+import unittest.mock
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -58,6 +59,33 @@ class PlanDrawioTests(unittest.TestCase):
 
     def test_rejects_missing_payload(self) -> None:
         self.assertFalse(client.post("/api/plan/drawio", json={}).json()["ok"])
+
+    def test_resolved_yaw_is_converted_to_degrees(self) -> None:
+        """R-1.9 + live fix: the resolver's yaw is RADIANS; the render must
+        carry degrees (radians-in-a-degrees-field rendered wall objects
+        perpendicular)."""
+        import math
+
+        import scenestate
+
+        scene = _scene()
+        obj = scene["rooms"][0]["objects"][0]
+        with unittest.mock.patch.object(
+            scenestate, "resolved_map",
+            return_value={obj["id"]: {
+                "position": {"x": 1.0, "y": 0.0, "z": 2.0},
+                "yaw": math.radians(90),
+                "warnings": [],
+            }},
+        ):
+            r = client.post("/api/plan/drawio", json={"scene": scene})
+        body = r.json()
+        self.assertTrue(body["ok"])
+        root = ET.fromstring(body["xml"]).find("diagram/mxGraphModel/root")
+        cell = next(c for c in root.findall("mxCell")  # type: ignore[union-attr]
+                    if c.get("id") == obj["id"])
+        self.assertEqual(
+            dw._style_key(cell.get("style") or "", "rotation"), "90")
 
 
 class PlanApplyTests(unittest.TestCase):

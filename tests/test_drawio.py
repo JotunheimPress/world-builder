@@ -237,11 +237,15 @@ class LayerClassificationTests(unittest.TestCase):
         xml = dw.to_drawio(self._scene())
         layer = next(c for c in _root(xml).findall("mxCell")
                      if c.get("value") == dw.LAYER_ROOM)
-        self.assertEqual(layer.get("locked"), "1")
+        # drawio persists layer lock as a STYLE key (setCellStyles), not an
+        # XML attribute — the attribute variant was ignored live.
+        self.assertEqual(dw._style_key(layer.get("style") or "", "locked"),
+                         "1")
         # nothing else in the layer stack is locked
         for c in _root(xml).findall("mxCell"):
             if c.get("parent") == "0" and c.get("id") != layer.get("id"):
-                self.assertIsNone(c.get("locked"), c.get("value"))
+                self.assertIsNone(dw._style_key(c.get("style") or "", "locked"),
+                                  c.get("value"))
 
     def test_wall_mounted_cell_carries_data_wall(self) -> None:
         scene = self._scene()

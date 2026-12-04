@@ -230,10 +230,13 @@ def to_drawio(scene: SceneDescription) -> str:
     for name in LAYER_ORDER:
         if name == LAYER_BACKGROUND:
             continue
-        lock = ' locked="1"' if name == LAYER_ROOM else ""
+        # drawio persists layer lock as a STYLE key (setCellStyles("locked")),
+        # not an XML attribute — the attribute was ignored live.
+        style = "locked=1;" if name == LAYER_ROOM else ""
         out.append(
             f'        <mxCell id={quoteattr(LAYER_IDS[name])} '
-            f'value={quoteattr(name)} parent="0"{lock} />\n'
+            f'value={quoteattr(name)} style={quoteattr(style)} '
+            f'parent="0" />\n'
         )
 
     # Room Boundary layer: the room rectangle (locked layer, R-1.5).

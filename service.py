@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import sys
@@ -297,7 +298,11 @@ def build_app():
             if r:
                 obj.position.x = r["position"]["x"]
                 obj.position.z = r["position"]["z"]
-                obj.rotation_deg.y = r["yaw"]
+                # the resolver's yaw is RADIANS (godot_builder converts for
+                # Godot); the serializer wants degrees — writing radians into
+                # a degrees field rendered wall objects perpendicular
+                # (caught live by the owner, 2026-12-03).
+                obj.rotation_deg.y = math.degrees(r["yaw"])
         return {
             "ok": True,
             "xml": to_drawio(model),
