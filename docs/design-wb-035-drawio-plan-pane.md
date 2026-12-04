@@ -137,10 +137,14 @@ explicit error list in the UI, per WB-008 B-4's no-silent-corruption rule.
 ## Horizon (kept in mind, not in scope)
 
 - **GM-at-the-table maps**: prompts like *"a tavern … two floors, so I will
-  need multiple maps"* → draw.io's **page-per-floor** structure maps
-  naturally onto a multi-room/multi-floor schema extension; the current
-  single-room beta schema is the only blocker and the pane design must not
-  preclude it. Player-facing map export (PDF/PNG/SVG) is **native draw.io
+  need multiple maps"* → draw.io's **page structure maps naturally onto
+  multi-room/multi-floor maps**: one page per room — the tavern common
+  room, the kitchen, the basement, a bedroom — with the page name carrying
+  the room's identity (owner note, 2026-12-03). R-2's pane wiring must not
+  preclude this: the v1 beta is single-room, so the pane edits one page of
+  a (future) multi-page document, and the Build path must learn
+  page-per-room when the schema extension lands. Player-facing map export
+  (PDF/PNG/SVG, whole-document or per-page) is **native draw.io
   functionality** — decorating and prettifying the player map happens in
   the tool GMs already know.
 - **Drawio-native features worth adopting as they pay off** (the "free
