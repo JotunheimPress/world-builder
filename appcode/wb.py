@@ -328,6 +328,38 @@ class WorldBuilder(MainWindow):
         # A-3: continuous health poll — first check immediately, then 5 s.
         spawn(self._health_loop(), "health")
 
+        # WB-035 R-2 (pane prerequisite): the staging scene used to live only
+        # in browser memory, so a page reload orphaned it — the plan pane
+        # came up empty even though the server still held the last generated
+        # scene (caught live by the owner, 2026-12-03). Hydrate on startup.
+        spawn(self._restore_last(), "restore-last")
+
+    async def _restore_last(self) -> None:
+        """Adopt the server's last generated scene as the staging scene
+        (same adoption path as a History restore, minus the navigation)."""
+        from pyodide.http import pyfetch
+
+        try:
+            resp = await pyfetch("/api/scene/last")
+            data = await resp.json()
+        except Exception:  # noqa: BLE001 — offline startup: health reports it
+            return
+        if not resp.ok or data.get("ok") is not True or not data.get("scene"):
+            return  # nothing generated yet
+        if self._scene:
+            return  # a restore/generation already ran — never clobber it
+        self._scene = data["scene"]
+        self._needs_placement = list(data.get("needs_placement") or [])
+        self._current_history_id = data.get("history_id")
+        self._render_scene({
+            "scene": self._scene,
+            "resolved": data.get("resolved") or {},
+            "catalog_notes": data.get("catalog_notes") or [],
+        })
+        self._flash(
+            f"Restored {self._scene.get('name', 'the last scene')} from the "
+            "server — it is on the Scene and Plan screens.", ok=True)
+
     def _mount_theme_picker(self, *_args) -> bool:
         """WB-031 amendment: mount the theme picker at the far right of the
         header toolbar row. Returns False (and retries later, via the
