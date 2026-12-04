@@ -73,6 +73,8 @@ podman run -d \
   -e "KOBOLD_URL=${KOBOLD_URL}" \
   -e "FORTUNA_URL=http://fortuna:8009" \
   -v "$SCRIPT_DIR/data:/app/data:z" \
+  -v "${SCENE_CHECK_DIR:-$HOME/scene_check}:/root/scene_check:z" \
+  -e "SCENE_CHECK_DIR=/root/scene_check" \
   "$IMAGE"
 
 echo ""
