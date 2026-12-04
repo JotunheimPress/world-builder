@@ -91,6 +91,7 @@ COPY appcode/ ./appcode/
 COPY engine/ ./engine/
 COPY models/ ./models/
 COPY godot_builder/ ./godot_builder/
+COPY templates/ ./templates/
 
 # WB-035 D-1: the drawio plan pane's webapp — vendored from the lib/drawio
 # submodule (jgraph/drawio, pinned v32.8.0; init it before building:

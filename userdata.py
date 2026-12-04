@@ -11,10 +11,13 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import logging
 from datetime import datetime
 from pathlib import Path
 
 APP = "world-builder"
+
+log = logging.getLogger(__name__)
 
 #: Built-scene marker inside an outbox dir (godot_builder convention).
 SCENE_TSCN = "scene_001.tscn"
@@ -62,6 +65,12 @@ def ensure_godot_scaffold(project_dir: str) -> Path:
     dest = project_path(project_dir) / "godot"
     dest.mkdir(parents=True, exist_ok=True)
     template = Path(__file__).resolve().parent / "templates" / "godot_project"
+    if not template.is_dir():
+        # without the template the project root is not openable in Godot —
+        # loud, not silent (this exact gap shipped once: templates/ missing
+        # from the container image)
+        log.warning("godot template missing at %s — scaffolding skipped",
+                    template)
     if template.is_dir():
         for item in template.iterdir():
             if item.name == ".godot":
