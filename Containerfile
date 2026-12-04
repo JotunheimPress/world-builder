@@ -86,7 +86,7 @@ RUN pip install --no-cache-dir --no-deps /wheels/server-muninn/muninn-*.whl \
 
 # Copy application source. appcode/ carries the browser page (Pyodide + wapyt)
 # and its dev wheel; engine/models/godot_builder are the server-side packages.
-COPY service.py run.py ./
+COPY service.py run.py userdata.py ./
 COPY appcode/ ./appcode/
 COPY engine/ ./engine/
 COPY models/ ./models/
