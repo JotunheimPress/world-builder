@@ -230,8 +230,9 @@ def to_drawio(scene: SceneDescription) -> str:
         if name == LAYER_BACKGROUND:
             continue
         # drawio persists layer lock as a STYLE key (setCellStyles("locked")),
-        # not an XML attribute — the attribute was ignored live.
-        style = "locked=1;" if name == LAYER_ROOM else ""
+        # not an XML attribute — the attribute was ignored live. Room
+        # Boundary, Background and Grid lock on start (owner, 2026-12-04).
+        style = "locked=1;" if name in (LAYER_ROOM, LAYER_GRID) else ""
         out.append(
             f'        <mxCell id={quoteattr(LAYER_IDS[name])} '
             f'value={quoteattr(name)} style={quoteattr(style)} '

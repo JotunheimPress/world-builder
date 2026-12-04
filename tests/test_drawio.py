@@ -241,11 +241,16 @@ class LayerClassificationTests(unittest.TestCase):
         # XML attribute — the attribute variant was ignored live.
         self.assertEqual(dw._style_key(layer.get("style") or "", "locked"),
                          "1")
-        # nothing else in the layer stack is locked (Background is: it is
-        # the default layer, renamed — nothing should ever be drawn on it)
+        # Room Boundary, Background and Grid lock on start (owner,
+        # 2026-12-04); everything else stays unlocked.
+        grid_layer = next(c for c in _root(xml).findall("mxCell")
+                          if c.get("value") == dw.LAYER_GRID)
+        self.assertEqual(dw._style_key(grid_layer.get("style") or "", "locked"),
+                         "1")
         for c in _root(xml).findall("mxCell"):
             if (c.get("parent") == "0"
-                    and c.get("id") not in (layer.get("id"), "1")):
+                    and c.get("id") not in (layer.get("id"), "1",
+                                            dw.LAYER_IDS[dw.LAYER_GRID])):
                 self.assertIsNone(dw._style_key(c.get("style") or "", "locked"),
                                   c.get("value"))
 

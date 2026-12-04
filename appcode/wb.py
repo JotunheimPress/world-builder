@@ -208,21 +208,16 @@ class WorldBuilder(MainWindow):
             "<div id='wb-plan-pane' style='height:560px;border:1px solid "
             "rgba(127,127,127,0.3);border-radius:6px;overflow:hidden'>"
             "</div></div>"
-            "<div style='opacity:0.65;font-size:12px'>Click on a row to see "
-            "its JSON in the details pane below.</div>"
+            "<div style='opacity:0.65;font-size:12px'>Object layout is edited "
+            "in the draw.io pane above — this table is a read-only manifest."
+            "</div>"
             "<div id='wb-objects' style='min-height:180px'></div>"
-            "<div id='wb-editor' style='border-top:1px solid "
-            "rgba(127,127,127,0.3);padding-top:8px'></div>"
             "<div id='wb-detail-header' style='font-size:12px;display:flex;"
             "align-items:center;gap:6px'>"
-            "<label style='display:flex;align-items:center;gap:4px;cursor:pointer'>"
-            "<input id='wb-advanced' type='checkbox'> Advanced JSON editing"
-            "</label>"
-            "<span style='opacity:0.6'>— edits validate through the review "
-            "endpoint before anything reaches the build</span></div>"
+            "<span style='opacity:0.6'>selected object JSON (read-only) — "
+            "layout edits happen in the pane</span></div>"
             "<pre id='wb-detail' style='font-size:12px;background:rgba(127,127,127,0.12);"
             "padding:8px;border-radius:6px;white-space:pre-wrap'></pre>"
-            "<div id='wb-json-editor' style='display:none'></div>"
             "</div>"
             "<div id='wb-screen-confirm' style='display:none'>"
             "<div style='font-size:13px;display:flex;gap:8px;align-items:center;"
@@ -267,12 +262,9 @@ class WorldBuilder(MainWindow):
             self._proxies.append(create_proxy(self._add_object))
             add_top.addEventListener("click", self._proxies[-1])
 
-        # Amendment A R-A5: the Advanced toggle lives in the detail-pane
-        # header (user review: it's an editing tool, not a generation tool)
-        advanced_cb = js.document.getElementById("wb-advanced")
-        if advanced_cb is not None:
-            self._proxies.append(create_proxy(self._on_advanced_toggle))
-            advanced_cb.addEventListener("change", self._proxies[-1])
+        # Amendment A R-A5: the Advanced toggle lived in the detail-pane
+        # header — RETIRED with the plan-screen editors (WB-035 R-5.1
+        # amendment: the drawio pane is the single edit surface).
 
         # WB-029 R-12: mount the theme picker; swatches apply + remember.
         slot = get_el("wb-theme-slot")
@@ -425,10 +417,11 @@ class WorldBuilder(MainWindow):
             self.go(target)
 
     def _on_advanced_toggle(self, *_) -> None:
-        self._advanced = bool(
-            js.document.getElementById("wb-advanced").checked
-        )
-        self._render_json_pane()
+        """RETIRED (WB-035 R-5.1 amendment): the Advanced JSON editor and the
+        plan-screen object editor are gone — the drawio pane is the single
+        edit surface for the plan. Non-spatial object editing moves to the
+        Associations-step design (R-6)."""
+        return
 
     def _on_toolbar(self, p) -> None:
         item = (p or {}).get("id")
@@ -450,7 +443,8 @@ class WorldBuilder(MainWindow):
         results = []
         for el_id in (
             "wb-plan-box", "wb-plan-pane", "wb-drawio-frame", "wb-objects",
-            "wb-editor", "wb-detail", "wb-status",
+            "wb-plan-pane", "wb-drawio-frame", "wb-objects", "wb-detail",
+            "wb-status",
         ):
             el = get_el(el_id)
             results.append(f"{el_id}: {'ok' if el is not None else 'MISSING'}")
@@ -815,11 +809,8 @@ class WorldBuilder(MainWindow):
             spawn(self._fetch_catalog(), "catalog")
         # editor first, but never let it block the plan (WB-026: a thrown
         # _render_editor silently killed _render_plan for a whole session)
-        try:
-            self._render_editor()
-        except Exception as e:  # noqa: BLE001 — plan must still render
-            js.console.error(f"editor render: {e!r}")
-            self._flash(f"editor error: {e!r}", ok=False)
+        # WB-035 R-5.1 amendment: the editor is retired — the drawio pane is
+        # the single plan-edit surface.
         self._render_plan()  # WB-026: plan mirrors the staging state
 
     @staticmethod
@@ -887,11 +878,11 @@ class WorldBuilder(MainWindow):
         obj = next((o for o in self._objects if o.get("id") == oid), None)
         if obj is not None:
             self._selected = oid  # WB-025: selection drives the editor
-            self._render_editor()
-            self._render_json_pane()
+            # WB-035 R-5.1 amendment: READ-ONLY detail — layout edits happen
+            # in the drawio pane; the per-object editor and JSON editor are
+            # retired.
             self._render_object_table(
                 self._build_rows(getattr(self, "_objects", [])))
-            self._render_plan()  # canvas highlights the selected object
             js.document.getElementById("wb-detail").textContent = json.dumps(
                 obj, indent=2)
 
@@ -920,108 +911,17 @@ class WorldBuilder(MainWindow):
         )
 
     def _render_editor(self) -> None:
-        """Rebuild the edit pane from the staging scene (direct innerHTML,
-        per the WB-009 DOM pattern)."""
-        box = js.document.getElementById("wb-editor")
-        if box is None:
-            return
-        if not self._scene:
-            box.innerHTML = ""
-            return
-        types = sorted(self._catalog) or ["door", "sconce", "table", "chair"]
-        options = "".join(f"<option value='{t}'>{t}</option>" for t in types)
-        obj = self._current_obj()
-        if obj is not None:
-            pos, scale, mount = (
-                obj.get("position") or {},
-                obj.get("scale") or {},
-                obj.get("mount") or {},
-            )
-            fields = (
-                f"<b>{obj.get('name', '?')}</b> <code>{obj.get('id')}</code>"
-                + (f" · type {obj['type']}" if obj.get("type") else "")
-                + " <div style='display:flex;gap:8px;flex-wrap:wrap;"
-                "font-size:13px;margin-top:4px'>"
-                + f"<label>x <input id='wb-x' type='number' step='0.1' value='{pos.get('x', 0)}' style='width:70px'></label>"
-                + f"<label>z <input id='wb-z' type='number' step='0.1' value='{pos.get('z', 0)}' style='width:70px'></label>"
-                + f"<label>sx <input id='wb-sx' type='number' step='0.05' value='{scale.get('x', 1)}' style='width:70px'></label>"
-                + f"<label>sy <input id='wb-sy' type='number' step='0.05' value='{scale.get('y', 1)}' style='width:70px'></label>"
-                + f"<label>sz <input id='wb-sz' type='number' step='0.05' value='{scale.get('z', 1)}' style='width:70px'></label>"
-                + f"<label>mount h <input id='wb-h' type='number' step='0.1' value='{mount.get('height', '')}' style='width:70px'"
-                + (" disabled title='object has no mount'" if not mount else "")
-                + "></label>"
-                + "<button id='wb-obj-apply'>Apply</button>"
-                + "<button id='wb-remove'>Remove</button></div>"
-            )
-        else:
-            fields = "<i>click an object row above to edit it</i>"
-        box.innerHTML = (
-            "<div style='font-size:13px;display:flex;gap:10px;align-items:"
-            "center;flex-wrap:wrap'>"
-            + fields
-            + "</div>"
-            + "<div id='wb-review-status' style='font-size:12px;opacity:0.8'>"
-            "</div>"
-        )
-        # WB-031 (user feedback): populate the plan-header add-object select
-        # (the control moved out of the editor pane so it works with or
-        # without a selected row).
-        top_sel = js.document.getElementById("wb-add-type-top")
-        if top_sel is not None and not str(top_sel.innerHTML or ""):
-            top_sel.innerHTML = options
-        self._proxies = []
-        for bid, fn in (
-            ("wb-obj-apply", self._apply_edit),
-            ("wb-remove", self._remove_selected),
-        ):
-            # wb-apply/wb-remove only exist when an object is selected —
-            # get_el() treats JsNull as None (the WB-026 crash class)
-            el = get_el(bid)
-            if el is not None:
-                self._proxies.append(create_proxy(fn))
-                el.addEventListener("click", self._proxies[-1])
-        self._render_json_pane()
-
+        """RETIRED (WB-035 R-5.1 amendment): the per-object editor is gone —
+        the drawio pane is the single plan-edit surface. Non-spatial object
+        editing moves to the Associations-step design (R-6)."""
+        return
     # ---- Amendment A R-A5: Advanced Toolset (raw JSON editing) ------------
 
     def _render_json_pane(self) -> None:
-        """Show the editable JSON pane only when Advanced is ON and an
-        object is selected (spec R-A5). The edit pane REPLACES the read-only
-        detail pane — same screen footprint, no extra panel."""
-        box = js.document.getElementById("wb-json-editor")
-        detail = js.document.getElementById("wb-detail")
-        if box is None:
-            return
-        obj = self._current_obj()
-        if not (self._advanced and obj is not None and self._scene):
-            box.style.display = "none"
-            box.innerHTML = ""
-            if detail is not None:
-                detail.style.display = ""
-            return
-        if detail is not None:
-            detail.style.display = "none"
-        self._json_backup = json.dumps(obj, indent=2)
-        box.style.display = ""
-        box.innerHTML = (
-            "<div style='font-size:12px;opacity:0.7;margin-bottom:4px'>Advanced "
-            "toolset — the detail pane is now an edit pane for this object's "
-            "JSON (validated on Apply; invalid JSON never reaches the build):</div>"
-            "<textarea id='wb-json-text' rows='14' style='width:100%;"
-            "box-sizing:border-box;font-family:monospace;font-size:12px'>"
-            + self._json_backup + "</textarea>"
-            "<div style='margin-top:4px'>"
-            "<button id='wb-json-apply'>Apply JSON</button> "
-            "<button id='wb-json-revert'>Revert</button></div>"
-        )
-        self._proxies.append(create_proxy(self._apply_json))
-        self._proxies.append(create_proxy(self._revert_json))
-        apply_btn = get_el("wb-json-apply")
-        if apply_btn is not None:
-            apply_btn.addEventListener("click", self._proxies[-2])
-        revert_btn = get_el("wb-json-revert")
-        if revert_btn is not None:
-            revert_btn.addEventListener("click", self._proxies[-1])
+        """RETIRED (WB-035 R-5.1 amendment): the Advanced JSON editor is gone
+        — the drawio pane is the single plan-edit surface; wb-detail is a
+        read-only view."""
+        return
 
     def _apply_json(self, *_) -> None:
         obj = self._current_obj()
@@ -1189,6 +1089,11 @@ class WorldBuilder(MainWindow):
         self._scene = data["scene"]  # adopt the catalog-applied scene
         self._resolved = data.get("resolved") or {}  # WB-026 R-1
         self._render_scene({"scene": self._scene})
+        # WB-035 R-2.3: the pane is the single plan-edit surface — any
+        # out-of-pane scene change (add-object, future manifest edits)
+        # reloads it so the pane never goes stale.
+        if self.screen_id == "plan":
+            spawn(self._load_plan_pane(), "plan-pane")
         notes = data.get("notes") or []
         summary = "will build ✓" + (f" · {'; '.join(notes[:3])}" if notes else "")
         self._set_status(summary)

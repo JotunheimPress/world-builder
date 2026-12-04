@@ -150,6 +150,17 @@ acceptance at the end mirrors the design note's A-1..A-5.
   (`appcode/ui/plan_view.py` render/drag/hit-test wiring) is deleted; its
   footprint math is preserved inside `engine/drawio.py`. WB-026's design
   note gains a superseded-by pointer; its issue record stays as history.
+- **R-5.1 Amendment (owner, 2026-12-04) — the pane is the single plan-edit
+  surface.** The plan screen's alternative object-editing methods are
+  retired: the per-object editor, the Advanced JSON editor and the
+  Advanced toggle are removed; the object table and detail pane become
+  **read-only** (they still show what will build, and row clicks select).
+  Rationale: out-of-pane edits could not reach the pane (the owner edited
+  a window's sx in the table and the pane never moved), and two competing
+  edit surfaces invite drift. Any out-of-pane scene change that remains
+  (add-object) reloads the pane via `_review`'s success path, so the pane
+  never goes stale. Non-spatial object editing (names, meshy prompts,
+  mounts) moves to the R-6 Associations-step design — flagged there.
 - **R-5.2 (WB-027 Amendment 1 re-scope)** Implement only the intent-prompt
   completeness rule (Am.1 candidate 1); the repair-trigger candidate is
   dropped. The pane's visibility makes inventory-vs-prompt mismatches

@@ -203,6 +203,14 @@ decisions, spec'd as R-1.5 (revised), R-1.7, R-1.8, R-1.9, R-3.5
    class + footprint + home layer) consumed by catalog and solver as one
    source of truth; wall-flush furniture (desk/bookshelf long side against
    the wall) is a solver placement class (WB-034 amendment noted).
+5. **Layer locks + single edit surface (2026-12-04, owner):** Room
+   Boundary, Background **and Grid** lock on start; the plan screen's
+   alternative object-editing methods (per-object editor, Advanced JSON
+   editor, add/edit outside the pane) are retired — the drawio pane is
+   the single edit surface for object layout, and any out-of-pane scene
+   change reloads the pane. The object table and detail view become
+   read-only. Non-spatial object editing (names, meshy prompts, mounts)
+   moves to the R-6 Associations-step design.
 
 Also recorded for the Horizon: **print mode vs build mode** — TTRPG print
 maps may deliberately include the 3D Game Objects layer (a light source can
