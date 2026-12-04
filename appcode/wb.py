@@ -192,6 +192,7 @@ class WorldBuilder(MainWindow):
             "margin:6px 0'>"
             "<button id='wb-accept' title='accept the current scene' "
             "style='padding:6px 14px'>Accept</button>"
+            "<span id='wb-review-status' style='font-size:12px'></span>"
             "<span style='opacity:0.6'>validate the staging scene, then confirm</span>"
             "<span style='flex:1'></span>"
             "<span style='opacity:0.6;font-size:12px'>add object:</span>"
@@ -954,9 +955,13 @@ class WorldBuilder(MainWindow):
 
     def _set_status(self, text: str, bad: bool = False) -> None:
         el = js.document.getElementById("wb-review-status")
-        if el is not None:
-            el.textContent = text
-            el.style.color = "#e65555" if bad else ""
+        # JsNull guard (get_el pattern): wb-review-status lives on the plan
+        # screen; the retired editor used to host it — a missing element
+        # crashed the whole apply task (WB-035 live bug, 2026-12-04).
+        if el is None or type(el).__name__ == "JsNull":
+            return
+        el.textContent = text
+        el.style.color = "#e65555" if bad else ""
 
     @staticmethod
     def _num(el_id: str, default: float) -> float:
