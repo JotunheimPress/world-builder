@@ -38,6 +38,7 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pytincture import PytinctureConfig, create_app  # noqa: E402
 from engine.catalog import apply_catalog, catalog_api  # noqa: E402
 from engine.drawio import from_drawio, to_drawio  # noqa: E402  (WB-035)
+import userdata  # noqa: E402  (WB-035: ~/jotunheimPress user data root)
 from engine.llm import DEFAULT_BASE_URL as KOBOLD_URL  # noqa: E402
 from engine import fortuna_review  # noqa: E402
 from engine.scene_pipeline import SceneGenError, generate_scene  # noqa: E402
@@ -213,6 +214,16 @@ def build_app():
                 "error": "post-catalog validation failed",
                 "issues": _pydantic_issues(e),
             }
+        # WB-035: the user's Title travels with the staging payload (it is
+        # workspace identity — the project folder name — not scene content) —
+        # and with the lineage's history record, so restores keep it.
+        title = (body or {}).get("project_title")
+        if isinstance(title, str) and title.strip() \
+                and scenestate.LAST is not None:
+            scenestate.LAST["project_title"] = title.strip()
+            hid = scenestate.LAST.get("history_id")
+            if hid:
+                scenestate.update_generated(hid, project_title=title.strip())
         return {
             "ok": True,
             "scene": applied,
@@ -358,6 +369,99 @@ def build_app():
                 for w in warns
             ],
         }
+
+    @application.post("/api/plan/save")
+    def plan_save(body: dict):
+        """WB-035: persist the pane's map into the user data root
+        (``~/jotunheimPress/world-builder/<project>/drawio/``) — the
+        last-applied pane XML plus the Accept-time PNG export. Project
+        folders mint once per scene lineage (design note:
+        design-user-data-root.md) and are reused afterwards."""
+        scene = (body or {}).get("scene")
+        xml = (body or {}).get("xml")
+        png_uri = (body or {}).get("png")
+        title = (body or {}).get("project_title") or ""
+        if not isinstance(scene, dict):
+            return {"ok": False, "error": "missing scene payload"}
+        if not isinstance(xml, str) or not xml.strip():
+            return {"ok": False, "error": "missing drawio xml"}
+        try:
+            SceneDescription.model_validate(scene)
+        except ValidationError as e:
+            return {
+                "ok": False,
+                "error": "schema validation failed",
+                "issues": _pydantic_issues(e),
+            }
+        project_dir = (scenestate.LAST or {}).get("project_dir")
+        if not project_dir:
+            project_dir = userdata.mint_project_dir(
+                title or scene.get("name") or "")
+            if scenestate.LAST is not None:
+                scenestate.LAST["project_dir"] = project_dir
+        if title and scenestate.LAST is not None:
+            scenestate.LAST["project_title"] = title
+            # the Title travels with the lineage: patch the history record
+            # so later restores keep the user's project folder identity
+            hid = scenestate.LAST.get("history_id")
+            if hid:
+                scenestate.update_generated(hid, project_title=title)
+        png = None
+        if isinstance(png_uri, str) \
+                and png_uri.startswith("data:image/png;base64,"):
+            import base64
+            png = base64.b64decode(png_uri.split(",", 1)[1])
+        slug = userdata.slugify(title or scene.get("name") or "scene")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        try:
+            path = userdata.save_drawio(project_dir, f"{slug}-{stamp}",
+                                        xml, png)
+        except OSError as e:
+            return {"ok": False, "error": f"user data root write failed: {e}"}
+        return {"ok": True, "project_dir": project_dir, "file": path.name}
+
+    @application.get("/api/plan/png")
+    def plan_png():
+        """The newest Accept-time PNG export for the staged project, if any."""
+        from fastapi.responses import Response
+
+        project_dir = (scenestate.LAST or {}).get("project_dir")
+        data = userdata.newest_png(project_dir) if project_dir else None
+        if not data:
+            return Response(status_code=404)
+        return Response(content=data, media_type="image/png")
+
+    @application.post("/api/project/export")
+    def project_export(body: dict):
+        """WB-035: export a BUILT scene (an outbox dir) into the user data
+        root — the project's godot/ folder gets the WB-010 template
+        scaffolding on first use and ``scenes/<build-id>/`` per build."""
+        dirname = (body or {}).get("dir")
+        if not isinstance(dirname, str) \
+                or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,119}", dirname):
+            return {"ok": False, "error": "missing or invalid scene dir"}
+        scene_dir = _outbox_dir() / dirname
+        if not scene_dir.is_dir():
+            return {"ok": False, "error": "built scene not found in outbox"}
+        project_dir = (scenestate.LAST or {}).get("project_dir")
+        if not project_dir:
+            name = ""
+            scene_json = scene_dir / "scene.json"
+            if scene_json.is_file():
+                try:
+                    name = (json.loads(scene_json.read_text(encoding="utf-8"))
+                            .get("name") or "")
+                except Exception:  # noqa: BLE001 — naming fallback below
+                    name = ""
+            project_dir = userdata.mint_project_dir(
+                (scenestate.LAST or {}).get("project_title") or name)
+            if scenestate.LAST is not None:
+                scenestate.LAST["project_dir"] = project_dir
+        try:
+            dest = userdata.export_build(project_dir, scene_dir)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "project_dir": project_dir, "path": str(dest)}
 
     @application.post("/api/scene/to-builder")
     def to_builder(body: dict | None = None):

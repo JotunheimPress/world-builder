@@ -107,6 +107,11 @@ class WorldBuilder(MainWindow):
         # WB-035 R-2: drawio pane state (embed bridge, R-2.2)
         self._drawio_ready = False
         self._drawio_xml = ""
+        self._last_pane_xml = ""   # last autosaved pane XML (authoritative map)
+        # WB-035 user data root: the user's Title (project folder name) and
+        # the pending PNG export at Accept (R-2.3 amendment / user root)
+        self._project_title = ""
+        self._pending_save = False
         self.screen_id = ""
 
     def load_ui(self):
@@ -184,6 +189,12 @@ class WorldBuilder(MainWindow):
             "<div id='wb-banner'></div>"
             "<div id='wb-screen-scene'>"
             "<div id='wb-status'></div>"
+            "<div id='wb-title-row' style='display:flex;gap:8px;"
+            "align-items:center;margin:6px 0'>"
+            "<label for='wb-title' style='font-size:13px'><b>Title</b></label>"
+            "<input id='wb-title' style='width:320px;font-size:13px' "
+            "title='becomes the project folder name under "
+            "~/jotunheimPress/world-builder/'></div>"
             "<div id='wb-summary'></div>"
             "</div>"
             "<div id='wb-screen-plan' style='display:none'>"
@@ -226,6 +237,8 @@ class WorldBuilder(MainWindow):
             "<span style='opacity:0.6'>static check of what will build</span>"
             "<span style='flex:1'></span>"
             "<button id='wb-build' style='padding:6px 14px'>Build</button></div>"
+            "<img id='wb-confirm-plan' style='display:none;max-width:100%;"
+            "border:1px solid rgba(127,127,127,0.3);border-radius:6px'>"
             "<canvas id='wb-confirm-canvas' width='720' height='420' "
             "style='width:100%;border:1px solid rgba(127,127,127,0.3);"
             "border-radius:6px'></canvas>"
@@ -247,6 +260,13 @@ class WorldBuilder(MainWindow):
         if objects_host is not None:
             self._proxies.append(create_proxy(self._on_objects_click))
             objects_host.addEventListener("click", self._proxies[-1])
+
+        # WB-035: the Title field names the project folder in the user data
+        # root (~/jotunheimPress/world-builder/<project>/)
+        title_input = get_el("wb-title")
+        if title_input is not None:
+            self._proxies.append(create_proxy(self._on_title_input))
+            title_input.addEventListener("input", self._proxies[-1])
 
         # WB-031 (user feedback): delegated clicks on the history list
         # (per-row Delete / Restore / Delete all). _on_history_click is
@@ -348,7 +368,9 @@ class WorldBuilder(MainWindow):
             "scene": self._scene,
             "resolved": data.get("resolved") or {},
             "catalog_notes": data.get("catalog_notes") or [],
+            "project_title": data.get("project_title") or "",
         })
+        self._project_title = str(data.get("project_title") or "")
         self._flash(
             f"Restored {self._scene.get('name', 'the last scene')} from the "
             "server — it is on the Scene and Plan screens.", ok=True)
@@ -409,6 +431,7 @@ class WorldBuilder(MainWindow):
             self._render_needs_tray()
         elif screen_id == "confirm":
             self._render_confirm()
+            spawn(self._load_confirm_png(), "confirm-png")
         elif screen_id == "history":
             spawn(self._render_history(), "history")
 
@@ -416,6 +439,12 @@ class WorldBuilder(MainWindow):
         target = (js.location.hash or "").lstrip("#/") or "scene"
         if target != self.screen_id:
             self.go(target)
+
+    def _on_title_input(self, *_) -> None:
+        """WB-035: the Title becomes the project folder name under
+        ~/jotunheimPress/world-builder/ (slug + date stamp at first save)."""
+        self._project_title = str(
+            js.document.getElementById("wb-title").value or "").strip()
 
     def _on_advanced_toggle(self, *_) -> None:
         """RETIRED (WB-035 R-5.1 amendment): the Advanced JSON editor and the
@@ -697,11 +726,34 @@ class WorldBuilder(MainWindow):
             if ob.get("ok") and sid and sid.startswith(slug + "-") and ob.get("tscn"):
                 self.toolbar.set_text("genstatus", f"built: {sid}")
                 self._flash(f"Build complete: {ob.get('dir')}/scene_001.tscn", ok=True)
+                # WB-035: export the build into the user data root — the
+                # project's godot/ folder (WB-010 template root) receives
+                # scenes/<build-id>/; the drawio map was saved at Accept.
+                try:
+                    exp = await pyfetch(
+                        "/api/project/export", method="POST",
+                        headers={"Content-Type": "application/json"},
+                        body=json.dumps({"dir": ob.get("dir")}),
+                    )
+                    expd = await exp.json()
+                except Exception as e:  # noqa: BLE001 — transport surfaces
+                    self._flash(f"project export failed: {e}", ok=False)
+                    toast(f"project export failed: {e}")
+                    self.go("history")
+                    return
+                if exp.ok and expd.get("ok"):
+                    self._flash(
+                        f"Build complete — exported to ~/jotunheimPress/"
+                        f"world-builder/{expd.get('project_dir')}/godot/"
+                        f"scenes/{ob.get('dir')}", ok=True)
+                    toast(f"Scene exported to ~/jotunheimPress/world-builder/"
+                          f"{expd.get('project_dir')}/godot/")
+                else:
+                    self._flash("project export: "
+                                + str(expd.get("error", "unknown")), ok=False)
+                    toast("project export: "
+                          + str(expd.get("error", "unknown")))
                 self.go("history")  # WB-031 R-2: the flow lands on History
-                toast(
-                    f"Builder wrote {ob.get('dir')}/scene_001.tscn — copy that "
-                    "folder into the Godot template's scenes/ to walk it."
-                )
                 return
         self.toolbar.set_text("genstatus", "sent (no .tscn within 15 s)")
         self._flash("Scene sent, but no .tscn within 15 s — check the watcher "
@@ -785,6 +837,15 @@ class WorldBuilder(MainWindow):
         summary.innerHTML = (
             "<div style='font-size:13px;line-height:1.5'>"
             + "<br>".join(b for b in bits if b) + "</div>")
+
+        # WB-035: the Title field follows the payload's project title
+        # (user-entered) or the generated scene name.
+        want_title = result.get("project_title") or self._project_title \
+            or scene.get("name", "")
+        title_el = get_el("wb-title")
+        if title_el is not None and want_title:
+            title_el.value = want_title
+            self._project_title = want_title
 
         rows = self._build_rows(objects)
         self._render_object_table(rows)
@@ -1077,7 +1138,8 @@ class WorldBuilder(MainWindow):
             resp = await pyfetch(
                 "/api/scene/review", method="POST",
                 headers={"Content-Type": "application/json"},
-                body=json.dumps({"scene": self._scene}),
+                body=json.dumps({"scene": self._scene,
+                                 "project_title": self._project_title}),
             )
             data = await resp.json()
         except Exception as e:  # noqa: BLE001 — transport failures surface
@@ -1107,14 +1169,69 @@ class WorldBuilder(MainWindow):
 
     async def _on_apply(self) -> None:
         """WB-031 R-2.3 (user feedback: the Apply button was wired to a
-        method that was never defined — a silent no-op). Persist the drag
-        edits by running the review pass, then advance to Confirm."""
+        method that was never defined — a silent no-op). WB-035: capture the
+        pane's PNG export FIRST (the live pane holds the authoritative
+        map), then run the review and persist map + scene into the user
+        data root, then advance to Confirm. If the pane is not live (or the
+        export stalls past the fallback timer), proceed without the PNG."""
         if not self._has_scene:
             toast("Nothing to apply — generate a scene first.")
             return
+        frame = get_el("wb-drawio-frame")
+        if frame is not None and self._drawio_ready:
+            self._pending_save = True
+            frame.contentWindow.postMessage(
+                json.dumps({"action": "export", "format": "png"}), "*")
+            fallback = js.setTimeout(
+                create_proxy(self._accept_fallback_now), 6000)
+            self._proxies.append(fallback)  # pin the timer callback
+            return
+        await self._finish_accept(None)
+
+    def _accept_fallback_now(self, *_) -> None:
+        """Export-stall fallback: proceed without the PNG (the map XML from
+        the last autosave is still saved)."""
+        if self._pending_save:
+            spawn(self._finish_accept(None), "accept-finish")
+
+    async def _finish_accept(self, png_datauri: str | None) -> None:
+        self._pending_save = False
         self._flash("validating staging scene…", ok=None)
         if await self._review():
-            self.go("confirm")
+            if await self._save_project(png_datauri):
+                self.go("confirm")
+
+    async def _save_project(self, png_datauri: str | None) -> bool:
+        """POST the map (last-applied pane XML) + PNG into the user data
+        root project folder (WB-035 user-root design)."""
+        from pyodide.http import pyfetch
+
+        try:
+            resp = await pyfetch(
+                "/api/plan/save", method="POST",
+                headers={"Content-Type": "application/json"},
+                body=json.dumps({
+                    "scene": self._scene,
+                    "xml": self._last_pane_xml or self._drawio_xml,
+                    "png": png_datauri,
+                    "project_title": self._project_title,
+                }),
+            )
+            data = await resp.json()
+        except Exception as e:  # noqa: BLE001 — transport failures surface
+            self._flash(f"map save failed: {e}", ok=False)
+            toast(f"map save failed: {e}")
+            return False
+        if not resp.ok or data.get("ok") is not True:
+            issues = data.get("issues") or [data.get("error",
+                                                    f"HTTP {resp.status}")]
+            self._flash("map save: " + "; ".join(issues[:4]), ok=False)
+            toast("map save: " + "; ".join(issues[:4]))
+            return False
+        self._flash(
+            f"map saved to ~/jotunheimPress/world-builder/"
+            f"{data.get('project_dir')}/{data.get('file')}", ok=True)
+        return True
 
     # ---- WB-031: screens (needs tray, confirm, history) -------------------
 
@@ -1295,7 +1412,7 @@ class WorldBuilder(MainWindow):
             f"<span style='opacity:0.6'>{len(items)} scene"
             f"{'s' if len(items) != 1 else ''}</span>"
             "<span style='flex:1'></span>"
-            "<button class='wb-history-clear'>Delete all</button></div>"
+            "<button class='wb-history-clear'>Clear History Index</button></div>"
             + "".join(rows)
         )
 
@@ -1320,7 +1437,11 @@ class WorldBuilder(MainWindow):
             "scene": data.get("scene") or {},
             "resolved": data.get("resolved") or {},
             "catalog_notes": data.get("catalog_notes") or [],
+            # WB-035: the restored payload carries the user's Title (the
+            # project folder identity in the user data root)
+            "project_title": data.get("project_title") or "",
         })
+        self._project_title = str(data.get("project_title") or "")
         self._needs_placement = list(data.get("needs_placement") or [])
         self._current_history_id = history_id  # Build marks this row 'built'
         self._last_auto_id = None
@@ -1524,7 +1645,14 @@ class WorldBuilder(MainWindow):
                 json.dumps({"action": "load", "autosave": 1,
                             "xml": self._drawio_xml}), "*")
         elif action in ("save", "autosave", "exit") and msg.get("xml"):
-            spawn(self._apply_pane_xml(str(msg.get("xml"))), "pane-apply")
+            self._last_pane_xml = str(msg.get("xml"))
+            spawn(self._apply_pane_xml(self._last_pane_xml), "pane-apply")
+        elif msg.get("event") == "export" or msg.get("action") == "export":
+            # the PNG export response for a pending Accept (WB-035 user root)
+            data = msg.get("data")
+            if self._pending_save:
+                spawn(self._finish_accept(str(data) if data else None),
+                      "accept-finish")
 
     async def _apply_pane_xml(self, xml: str) -> None:
         """Merge pane-edited XML into the staging scene via /api/plan/apply
@@ -1568,6 +1696,33 @@ class WorldBuilder(MainWindow):
             frame.contentWindow.postMessage(
                 json.dumps({"action": "status", "modified": False,
                             "message": "applied to the staging scene"}), "*")
+
+    async def _load_confirm_png(self) -> None:
+        """WB-035: the Confirm plan preview is the Accept-time PNG export
+        from the drawio pane — the real map (layers, grid, assemblies), not
+        a schematic canvas. Falls back to the canvas render when no export
+        exists yet."""
+        from pyodide.http import pyfetch
+        import base64
+
+        try:
+            resp = await pyfetch("/api/plan/png")
+            if not resp.ok:
+                return  # no export yet — canvas fallback stays visible
+            try:
+                data = await resp.bytes()
+            except AttributeError:  # older FetchResponse surface
+                data = (await resp.arrayBuffer()).to_bytes()
+        except Exception:  # noqa: BLE001 — canvas fallback stays visible
+            return
+        img = js.document.getElementById("wb-confirm-plan")
+        canvas = js.document.getElementById("wb-confirm-canvas")
+        if img is None:
+            return
+        img.src = "data:image/png;base64," + base64.b64encode(data).decode()
+        img.style.display = ""
+        if canvas is not None:
+            canvas.style.display = "none"
 
     def _canvas_pos(self, event) -> tuple[float, float]:
         canvas = js.document.getElementById("wb-plan-canvas")

@@ -181,6 +181,25 @@ def load_generated(history_id: str) -> Optional[dict]:
         return None
 
 
+def update_generated(history_id: str, **fields) -> bool:
+    """Patch stored fields on one history payload (WB-035: project_title
+    travels with the lineage so restores keep the user's Title). Returns
+    False on bad id / missing / unreadable — never raises into the flow."""
+    if not _HISTORY_ID.match(history_id or ""):
+        return False
+    try:
+        path = _generated_dir() / f"{history_id}.json"
+        if not path.is_file():
+            return False
+        d = json.loads(path.read_text(encoding="utf-8"))
+        d.update(fields)
+        path.write_text(json.dumps(d, indent=1) + "\n", encoding="utf-8")
+        return True
+    except Exception as e:  # noqa: BLE001
+        log.warning("update_generated failed: %r", e)
+        return False
+
+
 def mark_built(history_id: str, built_path: str) -> bool:
     """Record where the builder wrote this scene (the history row's
     'built' field, shown when the row is expanded). Never raises."""

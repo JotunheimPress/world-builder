@@ -1,0 +1,113 @@
+"""WB-035: the user data root — ``~/jotunheimPress/world-builder/<project>/``.
+
+Design note: jp-parent ``docs/design-user-data-root.md`` (cross-app
+convention, ref jp-parent issue #47). Apps resolve the root lazily and
+create folders on first save — never at startup. Nothing here ever deletes
+user data.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+from datetime import datetime
+from pathlib import Path
+
+APP = "world-builder"
+
+#: Built-scene marker inside an outbox dir (godot_builder convention).
+SCENE_TSCN = "scene_001.tscn"
+
+
+def user_root() -> Path:
+    """The app's user data root — ``$JOTUNHEIM_USER_ROOT/<app>`` or
+    ``~/jotunheimPress/<app>`` (matching the existing directory's casing)."""
+    base = os.environ.get("JOTUNHEIM_USER_ROOT") \
+        or str(Path.home() / "jotunheimPress")
+    return Path(base) / APP
+
+
+def project_path(project_dir: str) -> Path:
+    return user_root() / project_dir
+
+
+def slugify(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-") \
+        or "scene"
+
+
+def mint_project_dir(title: str, fallback: str = "") -> str:
+    """``slug(title)-YYYYMMDD``; on collision fall back to the full
+    timestamp, then a sequence suffix. Pure naming — no filesystem writes
+    (the caller creates folders on save)."""
+    slug = slugify(title or fallback or "scene")
+    day = datetime.now().strftime("%Y%m%d")
+    candidate = f"{slug}-{day}"
+    if not (user_root() / candidate).exists():
+        return candidate
+    full = f"{slug}-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    if not (user_root() / full).exists():
+        return full
+    n = 2
+    while (user_root() / f"{full}-{n}").exists():
+        n += 1
+    return f"{full}-{n}"
+
+
+def ensure_godot_scaffold(project_dir: str) -> Path:
+    """The project's ``godot/`` folder as a complete Godot project root:
+    the WB-010 template (main.gd auto-discovers ``scenes/<build-id>/``)
+    copied in on first use, then the scenes dir."""
+    dest = project_path(project_dir) / "godot"
+    dest.mkdir(parents=True, exist_ok=True)
+    template = Path(__file__).resolve().parent / "templates" / "godot_project"
+    if template.is_dir():
+        for item in template.iterdir():
+            if item.name == ".godot":
+                continue  # editor cache is regenerated per checkout
+            target = dest / item.name
+            if target.exists():
+                continue  # scaffolding is first-use only — never overwrite
+            if item.is_dir():
+                shutil.copytree(item, target)
+            else:
+                shutil.copy(item, target)
+    (dest / "scenes").mkdir(exist_ok=True)
+    return dest
+
+
+def export_build(project_dir: str, outbox_scene_dir: Path) -> Path:
+    """Copy one built scene (outbox dir with ``scene_001.tscn``) into the
+    project's godot root. Idempotent — existing builds are never
+    overwritten. Returns the destination dir."""
+    if not (outbox_scene_dir / SCENE_TSCN).is_file():
+        raise ValueError(f"{outbox_scene_dir.name} has no {SCENE_TSCN}")
+    godot = ensure_godot_scaffold(project_dir)
+    dest = godot / "scenes" / outbox_scene_dir.name
+    if not dest.exists():
+        shutil.copytree(outbox_scene_dir, dest)
+    return dest
+
+
+def save_drawio(project_dir: str, stem: str, xml: str,
+                png_bytes: bytes | None) -> Path:
+    """Timestamped snapshot of the map as last applied — never overwritten
+    (an externally decorated map must survive later saves)."""
+    d = project_path(project_dir) / "drawio"
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / f"{stem}.drawio"
+    path.write_text(xml, encoding="utf-8")
+    if png_bytes:
+        (d / f"{stem}.png").write_bytes(png_bytes)
+    return path
+
+
+def newest_png(project_dir: str) -> bytes | None:
+    """The newest exported PNG in the project's drawio folder, if any."""
+    d = project_path(project_dir) / "drawio"
+    if not d.is_dir():
+        return None
+    pngs = sorted(d.glob("*.png"), key=lambda p: p.stat().st_mtime,
+                  reverse=True)
+    return pngs[0].read_bytes() if pngs else None
