@@ -242,6 +242,13 @@ def build_app():
         payload = scenestate.load_generated(history_id)
         if payload is None:
             return {"ok": False, "error": "history entry not found"}
+        # WB-035: restoring makes this THE staging lineage — hydrate LAST so
+        # review/save/export persist project identity (project_title/
+        # project_dir) into this record. Without this, any container
+        # restart between generation and Accept left the lineage nameless
+        # and every save minted a duplicate project folder.
+        scenestate.LAST = dict(payload)
+        scenestate.LAST["history_id"] = history_id
         return {"ok": True, **payload}
 
     @application.delete("/api/scene/history/{history_id}")
