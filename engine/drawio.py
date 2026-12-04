@@ -57,7 +57,7 @@ LAYER_ORDER = (
     LAYER_FURNITURE, LAYER_WALLDECOR, LAYER_CEILING, LAYER_3D, LAYER_GRID,
 )
 LAYER_IDS = {
-    LAYER_BACKGROUND: "layer_background",
+    LAYER_BACKGROUND: "1",   # drawio's default layer, renamed
     LAYER_ROOM: "layer_room",
     LAYER_STRUCTURAL: "layer_structural",
     LAYER_FLOORDECOR: "layer_floordecor",
@@ -220,13 +220,20 @@ def to_drawio(scene: SceneDescription) -> str:
         f'shadow="0">\n'
         f'      <root>\n'
         f'        <mxCell id="0" />\n'
-        f'        <mxCell id="1" parent="0" />\n'
+        # drawio layers are the CHILDREN OF THE MODEL ROOT (parent="0"):
+        # cell "1" is the default layer (our Background), further layers are
+        # its siblings. Layer cells inside "1" are NOT layers — that was the
+        # bug the owner caught on the first generated file.
+        f'        <mxCell id="1" value={quoteattr(LAYER_BACKGROUND)} '
+        f'parent="0" />\n'
     )
     for name in LAYER_ORDER:
+        if name == LAYER_BACKGROUND:
+            continue
         lock = ' locked="1"' if name == LAYER_ROOM else ""
         out.append(
             f'        <mxCell id={quoteattr(LAYER_IDS[name])} '
-            f'value={quoteattr(name)} parent="1"{lock} />\n'
+            f'value={quoteattr(name)} parent="0"{lock} />\n'
         )
 
     # Room Boundary layer: the room rectangle (locked layer, R-1.5).
@@ -398,8 +405,10 @@ def from_drawio(
     layers: dict[str, str] = {}   # layer id -> layer name
     for cell in root.findall("mxCell"):
         cid = cell.get("id") or ""
-        if cell.get("parent") == "1" and cell.get("vertex") is None \
-                and cell.get("edge") is None:
+        # drawio layers are the children of the model root (parent="0"):
+        # cell "1" (the default layer) plus any sibling layer cells.
+        if cell.get("parent") == "0" and cid != "0" \
+                and cell.get("vertex") is None and cell.get("edge") is None:
             layers[cid] = cell.get("value") or ""
     if not layers:
         raise ValueError("no drawio layers found (unwrapped document?)")

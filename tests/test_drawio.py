@@ -116,11 +116,14 @@ class GridTests(unittest.TestCase):
         return next(l.get("id") for l in self.root.findall("mxCell")
                     if l.get("value") == dw.LAYER_GRID)
 
-    def test_layer_order_grid_last(self) -> None:
+    def test_layer_order_background_first_grid_last(self) -> None:
         ids = [c.get("id") for c in self.root.findall("mxCell")
-               if c.get("parent") == "1"]
+               if c.get("parent") == "0"]
+        # cell "1" IS the Background (the default layer, renamed); the rest
+        # of the stack follows in emission order, Grid last.
         self.assertEqual(
-            ids[-9:], [dw.LAYER_IDS[n] for n in dw.LAYER_ORDER])
+            ids, ["1"] + [dw.LAYER_IDS[n] for n in dw.LAYER_ORDER
+                          if n != dw.LAYER_BACKGROUND])
 
 
     def test_indoor_squares(self) -> None:
@@ -235,9 +238,9 @@ class LayerClassificationTests(unittest.TestCase):
         layer = next(c for c in _root(xml).findall("mxCell")
                      if c.get("value") == dw.LAYER_ROOM)
         self.assertEqual(layer.get("locked"), "1")
-        # and nothing else is locked
+        # nothing else in the layer stack is locked
         for c in _root(xml).findall("mxCell"):
-            if c.get("parent") == "1" and c.get("id") != layer.get("id"):
+            if c.get("parent") == "0" and c.get("id") != layer.get("id"):
                 self.assertIsNone(c.get("locked"), c.get("value"))
 
     def test_wall_mounted_cell_carries_data_wall(self) -> None:
