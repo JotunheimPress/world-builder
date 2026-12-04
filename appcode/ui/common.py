@@ -40,15 +40,30 @@ def get_el(el_id: str):
 
 def attr(element, name: str) -> str:
     """``getAttribute`` as a str ('' when missing). ``dataset`` raises in Pyodide."""
-    if not element:
+    if not element or type(element).__name__ == "JsNull":
         return ""
     value = element.getAttribute(name)
     return str(value) if value else ""
 
 
 def closest(event, selector: str):
+    """``target.closest`` with JS-null handling.
+
+    Pyodide wraps JS ``null`` as a JsNull object — ``closest`` returns JS
+    null when nothing matches, so a plain ``is not None`` guard sent EVERY
+    history click down the delete branch with an empty id, whose 307
+    escalated to the delete-ALL route (WB-035 live bug, 2026-12-03: the
+    owner's Restore clicks never reached the restore branch). Returns None
+    when nothing matches.
+    """
     target = event.target
-    return target.closest(selector) if target and hasattr(target, "closest") else None
+    if not target or type(target).__name__ == "JsNull" \
+            or not hasattr(target, "closest"):
+        return None
+    found = target.closest(selector)
+    if found is None or type(found).__name__ == "JsNull":
+        return None
+    return found
 
 
 def container_of(cell):

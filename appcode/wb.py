@@ -1378,9 +1378,11 @@ class WorldBuilder(MainWindow):
         """R-2.4: stage a past scene and return to the Plan view."""
         from pyodide.http import pyfetch
 
+        js.console.info("wb: restore coroutine started for", history_id)
         try:
             resp = await pyfetch(f"/api/scene/history/{history_id}")
             data = await resp.json()
+            js.console.info("wb: restore fetch returned ok=", data.get("ok"))
         except Exception as e:  # noqa: BLE001
             self._flash(f"restore failed: {e}", ok=False)
             toast(f"restore failed: {e}")
@@ -1410,13 +1412,16 @@ class WorldBuilder(MainWindow):
                 "wb: history click on", str(target.tagName),
                 "classes:", str(target.className))
             btn = closest(ev, ".wb-history-delete")
+            js.console.info("wb: d1")
             if btn is not None:
                 spawn(self._delete_history(attr(btn, "data-h-id")),
                       "history delete")
                 return
+            js.console.info("wb: d2")
             if closest(ev, ".wb-history-clear") is not None:
                 spawn(self._clear_history(), "history clear")
                 return
+            js.console.info("wb: d3")
             btn = closest(ev, ".wb-history-restore")
             if btn is not None:
                 hid = attr(btn, "data-h-id")
