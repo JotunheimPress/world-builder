@@ -400,13 +400,17 @@ def build_app():
                 "error": "schema validation failed",
                 "issues": _pydantic_issues(e),
             }
-        project_dir = (scenestate.LAST or {}).get("project_dir") \
-            or scenestate.newest_project_dir()
+        # Identity comes from the STAGED lineage only (generation/restore
+        # hydrate LAST). No cross-lineage fallback here: borrowing the
+        # newest project's folder misfiled a whole new scene (owner-caught
+        # on The Wizard's Study). The Title-slug reuse in mint_project_dir
+        # keeps folders stable where identity is genuinely lost.
+        project_dir = (scenestate.LAST or {}).get("project_dir")
         if not project_dir:
             project_dir = userdata.mint_project_dir(
                 title or scene.get("name") or "")
-            if scenestate.LAST is not None:
-                scenestate.LAST["project_dir"] = project_dir
+        if scenestate.LAST is not None:
+            scenestate.LAST["project_dir"] = project_dir
         if title and scenestate.LAST is not None:
             scenestate.LAST["project_title"] = title
             # the Title travels with the lineage: patch the history record
@@ -456,8 +460,9 @@ def build_app():
         scene_dir = _outbox_dir() / dirname
         if not scene_dir.is_dir():
             return {"ok": False, "error": "built scene not found in outbox"}
-        project_dir = (scenestate.LAST or {}).get("project_dir") \
-            or scenestate.newest_project_dir()
+        # staged-lineage identity only (see plan_save — no cross-lineage
+        # fallback); the client passes the Title for slug reuse
+        project_dir = (scenestate.LAST or {}).get("project_dir")
         if not project_dir:
             name = ""
             scene_json = scene_dir / "scene.json"

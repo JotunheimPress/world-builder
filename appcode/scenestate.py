@@ -259,15 +259,4 @@ def _prune(gdir) -> None:
             pass
 
 
-def newest_project_dir() -> Optional[str]:
-    """The most recent history payload's project_dir (WB-035: survives
-    service restarts — LAST is in-memory only)."""
-    try:
-        items = list_generated()
-        for item in items:
-            d = load_generated(item.get("id") or "")
-            if d and d.get("project_dir"):
-                return d["project_dir"]
-    except Exception as e:  # noqa: BLE001
-        log.warning("newest_project_dir failed: %r", e)
-    return None
+

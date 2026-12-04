@@ -106,6 +106,31 @@ class UserRootTests(unittest.TestCase):
         r = client.get("/api/plan/png")
         self.assertEqual(r.status_code, 404)
 
+    def test_fresh_generation_mints_its_own_folder(self) -> None:
+        """A new lineage must not inherit another project's folder: the
+        cross-lineage fallback misfiled The Wizard's Study into The Jolly
+        Courtier (owner-caught). Identity is staged-lineage only."""
+        client.post("/api/plan/save", json=_SAVE)  # lineage 1: Test Tavern
+        # a brand-new generation with its own Title
+        scenestate.LAST = {"prompt": "fresh", "scene": FIXTURE_SCENE,
+                           "history_id": "study-20261204-222743"}
+        (Path(os.environ["SCENE_GENERATED"])
+         / "study-20261204-222743.json").write_text(
+            json.dumps({"prompt": "fresh", "scene": FIXTURE_SCENE}),
+            encoding="utf-8")
+        r = client.post("/api/plan/save", json={
+            "scene": FIXTURE_SCENE, "xml": XML, "png": PNG_URI,
+            "project_title": "The Wizard's Study",
+        })
+        data = r.json()
+        self.assertTrue(data["ok"], r.text)
+        self.assertTrue(
+            data["project_dir"].startswith("the-wizard-s-study"),
+            data["project_dir"])
+        # the staged lineage's identity is in-memory from here on: png serves
+        self.assertEqual(client.get("/api/plan/png").status_code, 200)
+
+
     def test_export_reuses_project_after_restart(self) -> None:
         project_dir = client.post("/api/plan/save",
                                   json=_SAVE).json()["project_dir"]
