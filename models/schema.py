@@ -291,6 +291,14 @@ class SceneDescription(BaseModel):
     schema_version: Literal["1"]
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(min_length=1, max_length=500)
+    map_kind: Literal["indoor", "outdoor"] = Field(
+        default="indoor",
+        description=(
+            "WB-035 R-0: plan-surface grid kind — indoor maps render a "
+            "5-ft square grid, outdoor maps a 5-ft hex grid (drawio plan "
+            "pane). The LLM never emits this; the default applies."
+        ),
+    )
     rooms: list[Room]  # exactly 1 in beta, enforced below
     player_spawn: PlayerSpawn
 

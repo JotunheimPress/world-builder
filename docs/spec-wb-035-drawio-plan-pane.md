@@ -17,9 +17,12 @@ acceptance at the end mirrors the design note's A-1..A-5.
 ## 2. Serializer — scene JSON → `.drawio` (R-1)
 
 - **R-1.1** New module `engine/drawio.py` exposes
-  `to_drawio(scene, *, pretty=True) -> str` and
-  `from_drawio(xml: str) -> tuple[SceneDescription, list[ImportWarning]]`.
-  No other module writes or parses mxGraph XML.
+  `to_drawio(scene: SceneDescription) -> str` and
+  `from_drawio(xml: str, base: SceneDescription) ->
+  tuple[SceneDescription, list[ImportWarning]]` — the parser merges the
+  edited file **onto the base scene** (R-3.1 merge semantics: transforms
+  update, identity is carried by cell ids); no other module writes or
+  parses mxGraph XML.
 - **R-1.2 (determinism)** `to_drawio` is byte-stable for identical scene
   JSON: fixed element order, no timestamps, no randomness. Cell `id` equals
   the scene JSON object id; every object cell carries `data-kind` metadata
