@@ -254,3 +254,39 @@ All three open questions approved with the spec's recommendations:
 3. **Schema shape = `rooms: list` of exactly 1** (S-2 stands); WB-016's
    multi-room support relaxes the bound additively without reshaping the
    grammar's root rule.
+
+## Amendment (owner-requested 2026-12-04) — Scene naming discipline
+
+*Owner feedback from the first full user run of WB-035: the LLM named a
+tavern common room "Fantasy Tavern Common Room", which became the build
+slug `fantasy-tavern-common-room-20261204-215153` under the project's
+`godot/scenes/` — the setting adjective is redundant with the user's
+project Title ("The Jolly Courtier") and pollutes every downstream
+filename. Drafted as a WB-008 amendment because `name` is produced by the
+prompt; mirrored to a `type:requirement` issue for review.*
+
+The scene `name` is not free prose: it becomes the build-id slug
+(`godot/scenes/<slug>-<stamp>/`) and the diagram/page name in the drawio
+export. It should read like a **place label**, not a title.
+
+- **R-N1 (prompt guidance)** — The system prompt's `name` field
+  description (P-1) gains explicit guidance: `name` is a **short, generic
+  location label** — 1–3 words naming the *kind of place* ("Common Room",
+  "Wizard's Study", "Guard Post"). No setting or mood adjectives
+  ("fantasy", "medieval", "cozy"), no leading article ("The …"), no
+  proper nouns unless the user's prompt supplies one.
+- **R-N2 (soft enforcement only)** — The validator (§8) MAY emit a
+  `name_style` warning when `name` exceeds three words or starts with a
+  known setting adjective; it must **never reject** the scene — naming is
+  cosmetic and a hard fail would burn the repair round on style.
+- **R-N3 (Title wins on presentation)** — User-facing labels prefer the
+  **project Title** over `scene.name` (WB-035 History rows already do;
+  the drawio diagram/page name should follow). `scene.name` remains the
+  mechanical slug source — no renaming of existing artifacts.
+- **R-N4 (no grammar/schema change)** — `name` stays a plain string;
+  GBNF cannot enforce semantics and the schema is untouched.
+
+Acceptance: across the next 10 live generations, ≥ 8 first-pass scenes
+carry a 1–3-word generic location label (mirrors A-2's bar), and a unit
+test pins the guidance text's presence in the built system prompt
+(P-1 test).
