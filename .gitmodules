@@ -1,0 +1,3 @@
+[submodule "lib/drawio"]
+	path = lib/drawio
+	url = https://github.com/jgraph/drawio

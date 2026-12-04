@@ -65,6 +65,12 @@ COPY engine/ ./engine/
 COPY models/ ./models/
 COPY godot_builder/ ./godot_builder/
 
+# WB-035 D-1: the drawio plan pane's webapp — vendored from the lib/drawio
+# submodule (jgraph/drawio, pinned v32.8.0; init it before building:
+# git submodule update --init lib/drawio). Served same-origin at
+# /static/drawio — there is deliberately NO cloud embed (A-4).
+COPY lib/drawio/src/main/webapp/ ./appcode/static/drawio/
+
 # Data directories are mounted as a volume; create them so the app
 # doesn't fail if the mount is absent.
 RUN mkdir -p /app/data

@@ -21,6 +21,7 @@ import os
 import re
 import sys
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -35,6 +36,7 @@ sys.path.insert(0, str(APPCODE))
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pytincture import PytinctureConfig, create_app  # noqa: E402
 from engine.catalog import apply_catalog, catalog_api  # noqa: E402
+from engine.drawio import from_drawio, to_drawio  # noqa: E402  (WB-035)
 from engine.llm import DEFAULT_BASE_URL as KOBOLD_URL  # noqa: E402
 from engine import fortuna_review  # noqa: E402
 from engine.scene_pipeline import SceneGenError, generate_scene  # noqa: E402
@@ -105,6 +107,16 @@ def build_app():
     # Same-origin stylesheet for the theme variables (WB-029 R-12); pytincture's
     # CSP allows styles from 'self'. No-cache revalidation so a rebuild's CSS
     # shows up on the next load (stack-ui's middleware pattern).
+    # WB-035 D-1: the vendored drawio webapp is mounted BEFORE the /static
+    # catch-all. In the container the webapp lives at appcode/static/drawio
+    # (copied from the lib/drawio submodule at build time, so the /static
+    # mount serves it); in a dev checkout the submodule path is mounted
+    # directly when present. Either way: same-origin, no cloud (A-4).
+    _drawio_src = HERE / "lib" / "drawio" / "src" / "main" / "webapp"
+    if _drawio_src.is_dir():
+        application.mount(
+            "/static/drawio",
+            StaticFiles(directory=str(_drawio_src)), name="drawio")
     application.mount("/static", StaticFiles(directory=str(APPCODE / "static")),
                       name="static")
 
@@ -230,6 +242,96 @@ def build_app():
         if not isinstance(scene, dict):
             return {"ok": False, "error": "missing scene payload"}
         return fortuna_review.review_scene(scene)
+
+    @application.post("/api/plan/drawio")
+    def plan_drawio(body: dict):
+        """WB-035 R-2: render the resolved staging scene as ``.drawio`` XML
+        for the vendored plan pane (D-1: same-origin, no cloud embed).
+
+        Same validation precedence as /api/scene/review (schema ->
+        catalog -> re-validate), then the builder's resolved transforms
+        (R-1.9 — the pane never renders raw generation output; the
+        placement passes apply before rendering) are written onto the
+        scene so the pane and the builder agree by construction.
+        ``unassigned`` lists object ids with no catalog type (R-1.5
+        addendum: the pane highlights them; the R-6.2 audit owns them).
+        The serializer runs server-side on purpose: appcode must not
+        import engine modules in the Pyodide runtime (spec-wb-031 c282187).
+        """
+        scene = (body or {}).get("scene")
+        if not isinstance(scene, dict):
+            return {"ok": False, "error": "missing scene payload"}
+        try:
+            SceneDescription.model_validate(scene)
+        except ValidationError as e:
+            return {
+                "ok": False,
+                "error": "schema validation failed",
+                "issues": _pydantic_issues(e),
+            }
+        applied, _notes = apply_catalog(scene)
+        try:
+            model = SceneDescription.model_validate(applied)
+        except ValidationError as e:  # defensive: catalog never breaks valid
+            return {
+                "ok": False,
+                "error": "post-catalog validation failed",
+                "issues": _pydantic_issues(e),
+            }
+        resolved = scenestate.resolved_map(model)
+        for obj in model.rooms[0].objects:
+            r = resolved.get(obj.id)
+            if r:
+                obj.position.x = r["position"]["x"]
+                obj.position.z = r["position"]["z"]
+                obj.rotation_deg.y = r["yaw"]
+        return {
+            "ok": True,
+            "xml": to_drawio(model),
+            "unassigned": [o.id for o in model.rooms[0].objects
+                           if o.type is None],
+        }
+
+    @application.post("/api/plan/apply")
+    def plan_apply(body: dict):
+        """WB-035 R-2.4: merge pane-edited ``.drawio`` XML onto the staging
+        scene (R-3.1 merge semantics). All-or-nothing: any validation
+        failure returns the explicit error list and leaves the staging
+        scene untouched (WB-008 B-4 — no silent corruption)."""
+        xml = (body or {}).get("xml")
+        scene = (body or {}).get("scene")
+        if not isinstance(xml, str) or not xml.strip():
+            return {"ok": False, "error": "missing drawio xml"}
+        if not isinstance(scene, dict):
+            return {"ok": False, "error": "missing scene payload"}
+        try:
+            base = SceneDescription.model_validate(scene)
+        except ValidationError as e:
+            return {
+                "ok": False,
+                "error": "schema validation failed",
+                "issues": _pydantic_issues(e),
+            }
+        try:
+            merged, warns = from_drawio(xml, base=base)
+        except (ValueError, ET.ParseError) as e:
+            return {"ok": False, "error": f"drawio parse failed: {e}"}
+        try:
+            merged_model = SceneDescription.model_validate(merged.model_dump())
+        except ValidationError as e:
+            return {
+                "ok": False,
+                "error": "post-merge validation failed",
+                "issues": _pydantic_issues(e),
+            }
+        return {
+            "ok": True,
+            "scene": merged_model.model_dump(),
+            "warnings": [
+                {"code": w.code, "id": w.id, "message": w.message}
+                for w in warns
+            ],
+        }
 
     @application.post("/api/scene/to-builder")
     def to_builder(body: dict | None = None):
