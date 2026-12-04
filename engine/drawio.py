@@ -197,8 +197,11 @@ def _layer_of(kind: str | None, mount_anchor: str | None) -> str:
 # ---- export -----------------------------------------------------------------
 
 
-def to_drawio(scene: SceneDescription) -> str:
-    """Render the scene as a drawio-editable `.drawio` XML string (R-1)."""
+def to_drawio(scene: SceneDescription, title: str = "") -> str:
+    """Render the scene as a drawio-editable `.drawio` XML string (R-1).
+    ``title`` (the user's project Title) overrides the diagram/page name
+    when given — the pane and saved snapshots should read as the project,
+    not the LLM's scene label."""
     room = scene.rooms[0]
     sx_m, sz_m = room.size.x, room.size.z
     w_px, h_px = _px(sx_m), _px(sz_m)
@@ -212,7 +215,7 @@ def to_drawio(scene: SceneDescription) -> str:
     out: list[str] = []
     out.append(
         f'<mxfile host="world-builder-wb035">\n'
-        f'  <diagram id="wb-scene" name={quoteattr(scene.name)}>\n'
+        f'  <diagram id="wb-scene" name={quoteattr(title or scene.name)}>\n'
         f'    <mxGraphModel dx="1000" dy="800" grid="0" gridSize="10" '
         f'guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" '
         f'pageScale="1" pageWidth={quoteattr(_f(w_px + 2 * PAGE_MARGIN))} '

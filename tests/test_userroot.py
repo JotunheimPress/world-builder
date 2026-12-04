@@ -87,13 +87,24 @@ class UserRootTests(unittest.TestCase):
 
     def test_restart_does_not_mint_duplicates(self) -> None:
         first = client.post("/api/plan/save", json=_SAVE).json()["project_dir"]
-        # simulate a container restart between save and export
+        # simulate a container restart between save and export: LAST is
+        # gone, the user restores the lineage (hydration), then Accepts
         scenestate.LAST = None
+        client.get(f"/api/scene/history/{HID}")
         again = client.post("/api/plan/save", json=_SAVE).json()["project_dir"]
         self.assertEqual(first, again)
         r = client.get("/api/plan/png")
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r.content.startswith(b"\x89PNG"))
+
+    def test_png_not_served_for_unstaged_lineage(self) -> None:
+        """The stale-PNG fix: a fresh generation (or a bare refresh) must
+        NOT serve the previous project's map on the Confirm page."""
+        client.post("/api/plan/save", json=_SAVE)
+        # fresh generation: a new staging payload with no project identity
+        scenestate.LAST = {"prompt": "fresh", "scene": FIXTURE_SCENE}
+        r = client.get("/api/plan/png")
+        self.assertEqual(r.status_code, 404)
 
     def test_export_reuses_project_after_restart(self) -> None:
         project_dir = client.post("/api/plan/save",

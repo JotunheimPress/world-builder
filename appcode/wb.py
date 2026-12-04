@@ -1597,7 +1597,8 @@ class WorldBuilder(MainWindow):
             resp = await pyfetch(
                 "/api/plan/drawio", method="POST",
                 headers={"Content-Type": "application/json"},
-                body=json.dumps({"scene": self._scene}),
+                body=json.dumps({"scene": self._scene,
+                                 "project_title": self._project_title}),
             )
             data = await resp.json()
         except Exception as e:  # noqa: BLE001 — transport failures surface
@@ -1709,10 +1710,15 @@ class WorldBuilder(MainWindow):
         from pyodide.http import pyfetch
         import base64
 
+        # reset first: a stale PNG from a previous lineage must never show
+        img0 = js.document.getElementById("wb-confirm-plan")
+        if img0 is not None:
+            img0.style.display = "none"
+            img0.removeAttribute("src")
         try:
             resp = await pyfetch("/api/plan/png")
             if not resp.ok:
-                return  # no export yet — canvas fallback stays visible
+                return  # no export for THIS lineage — canvas fallback stays
             try:
                 data = await resp.bytes()
             except AttributeError:  # older FetchResponse surface

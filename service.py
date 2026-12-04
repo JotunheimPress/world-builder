@@ -331,7 +331,7 @@ def build_app():
                 obj.rotation_deg.y = math.degrees(r["yaw"])
         return {
             "ok": True,
-            "xml": to_drawio(model),
+            "xml": to_drawio(model, (body or {}).get("project_title") or ""),
             "unassigned": [o.id for o in model.rooms[0].objects
                            if o.type is None],
         }
@@ -431,11 +431,14 @@ def build_app():
 
     @application.get("/api/plan/png")
     def plan_png():
-        """The newest Accept-time PNG export for the staged project, if any."""
+        """The Accept-time PNG export **of the staged lineage** — LAST's
+        project_dir only, no newest-project fallback: after a fresh
+        generation (or a bare refresh with nothing staged) the previous
+        project's map must not bleed onto the Confirm page (owner-caught:
+        the stale PNG survived a hard refresh)."""
         from fastapi.responses import Response
 
-        project_dir = (scenestate.LAST or {}).get("project_dir") \
-            or scenestate.newest_project_dir()
+        project_dir = (scenestate.LAST or {}).get("project_dir")
         data = userdata.newest_png(project_dir) if project_dir else None
         if not data:
             return Response(status_code=404)
