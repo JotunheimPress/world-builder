@@ -104,6 +104,9 @@ class WorldBuilder(MainWindow):
         self._ghost: dict | None = None
         self.plan = PlanView()
         self.confirm_view = PlanView(canvas_id="wb-confirm-canvas")
+        # WB-035 R-2: drawio pane state (embed bridge, R-2.2)
+        self._drawio_ready = False
+        self._drawio_xml = ""
         self.screen_id = ""
 
     def load_ui(self):
@@ -198,15 +201,13 @@ class WorldBuilder(MainWindow):
             "<button id='wb-add-top'>+ Add</button></div>"
             "<div id='wb-plan-box'>"
             "<div style='font-size:13px;display:flex;gap:8px;align-items:center;"
-            "margin-top:6px'><b>Plan view</b>"
-            "<span style='opacity:0.6'>drag to move (wall-mounted drag along "
-            "their wall) · rotate acts on the selected object</span>"
-            "<span style='flex:1'></span>"
-            "<button id='wb-rot-l' title='rotate selected −15°'>⟲ 15°</button>"
-            "<button id='wb-rot-r' title='rotate selected +15°'>⟳ 15°</button></div>"
-            "<canvas id='wb-plan-canvas' width='720' height='420' "
-            "style='width:100%;border:1px solid rgba(127,127,127,0.3);"
-            "border-radius:6px'></canvas></div>"
+            "margin-top:6px'><b>Plan pane</b>"
+            "<span style='opacity:0.6'>draw.io embed — drag, rotate and "
+            "resize here; edits apply back to the scene automatically"
+            "</span></div>"
+            "<div id='wb-plan-pane' style='height:560px;border:1px solid "
+            "rgba(127,127,127,0.3);border-radius:6px;overflow:hidden'>"
+            "</div></div>"
             "<div style='opacity:0.65;font-size:12px'>Click on a row to see "
             "its JSON in the details pane below.</div>"
             "<div id='wb-objects' style='min-height:180px'></div>"
@@ -301,26 +302,23 @@ class WorldBuilder(MainWindow):
                 lambda *_: spawn(self._send_to_builder(), "build")))
             build_btn.addEventListener("click", self._proxies[-1])
 
+        # WB-035 R-2.2: drawio pane postMessage bridge — the embed sends
+        # {event:"init"} when ready (we answer with our scene XML) and
+        # {event:"save"|"autosave"|"exit"} with edited XML (we apply it).
+        self._proxies.append(create_proxy(self._on_drawio_message))
+        js.window.addEventListener("message", self._proxies[-1])
+
         # WB-031 R-2.2: needs-placement tray (event delegation on the tray).
         tray_el = get_el("wb-needs-tray")
         if tray_el is not None:
             self._proxies.append(create_proxy(self._on_needs_tray_click))
             tray_el.addEventListener("click", self._proxies[-1])
 
-        # WB-026: plan canvas events + rotate buttons
-        canvas = js.document.getElementById("wb-plan-canvas")
-        for ev, fn in (
-            ("mousedown", self._plan_mousedown),
-            ("mousemove", self._plan_mousemove),
-            ("mouseup", self._plan_mouseup),
-            ("mouseleave", self._plan_mouseup),
-        ):
-            self._proxies.append(create_proxy(fn))
-            canvas.addEventListener(ev, self._proxies[-1])
-        for bid, step in (("wb-rot-l", -15), ("wb-rot-r", 15)):
-            proxy = create_proxy(lambda *_, s=step: self._rotate_selected(s))
-            self._proxies.append(proxy)
-            js.document.getElementById(bid).addEventListener("click", proxy)
+        # WB-026 canvas events + rotate buttons — RETIRED with the plan
+        # canvas (WB-035 R-2.3): the drawio pane owns plan interaction now.
+        # The drag/rotate methods stay defined but unwired until the pane
+        # flow needs them again; wiring them to removed elements is the
+        # browser-entrypoint crash class (spec-wb-031 c282187 lesson).
 
         # WB-031 R-1: hash routing + per-screen enter hooks.
         self._proxies.append(create_proxy(self._on_hashchange))
@@ -382,7 +380,7 @@ class WorldBuilder(MainWindow):
         if js.location.hash != f"#/{screen_id}":
             js.location.hash = f"#/{screen_id}"
         if screen_id == "plan":
-            self._render_plan()
+            spawn(self._load_plan_pane(), "plan-pane")
             self._render_needs_tray()
         elif screen_id == "confirm":
             self._render_confirm()
@@ -419,25 +417,17 @@ class WorldBuilder(MainWindow):
         console — paste it back if the plan view misbehaves."""
         results = []
         for el_id in (
-            "wb-plan-box", "wb-plan-canvas", "wb-objects", "wb-editor",
-            "wb-detail", "wb-status",
+            "wb-plan-box", "wb-plan-pane", "wb-drawio-frame", "wb-objects",
+            "wb-editor", "wb-detail", "wb-status",
         ):
             el = get_el(el_id)
             results.append(f"{el_id}: {'ok' if el is not None else 'MISSING'}")
         results.append(f"plan module: {'ok' if self.plan is not None else 'None'}")
         results.append(f"scene: {'set' if self._scene else 'empty'}")
         results.append(f"resolved: {len(self._resolved)} entries")
-        if self._scene and self.plan is not None:
-            try:
-                self._render_plan()
-                canvas = js.document.getElementById("wb-plan-canvas")
-                box = js.document.getElementById("wb-plan-box")
-                results.append(
-                    f"render: ok (box display={box.style.display!r}, "
-                    f"canvas {canvas.width}x{canvas.height})"
-                )
-            except Exception as e:  # noqa: BLE001 — report, don't crash
-                results.append(f"render FAILED: {e!r}")
+        results.append(
+            f"drawio xml: {'loaded' if self._drawio_xml else 'empty'} "
+            f"(pane init: {self._drawio_ready})")
         msg = "DIAG | " + " | ".join(results)
         js.console.info(msg)
         toast(msg)
@@ -1474,39 +1464,117 @@ class WorldBuilder(MainWindow):
         return entries
 
     def _render_plan(self) -> None:
-        box = js.document.getElementById("wb-plan-box")
-        if box is None:
+        """WB-026 legacy canvas render — RETIRED on the plan screen by the
+        WB-035 drawio pane (R-2.3 / R-5.1). Kept only until the pane passes
+        its live checks; the confirm screen's static canvas is separate."""
+        return
+
+    # ---- WB-035 drawio plan pane (R-2) --------------------------------------
+
+    DRAWIO_EMBED_URL = ("/static/drawio/index.html?embed=1&proto=json"
+                        "&spin=1&autosave=1")
+
+    async def _load_plan_pane(self) -> None:
+        """Fetch the resolved scene's .drawio XML (server-side R-1.9 render)
+        and load it into a fresh pane iframe. A fresh iframe per load keeps
+        the editor state in sync with the staging scene."""
+        from pyodide.http import pyfetch
+
+        pane = js.document.getElementById("wb-plan-pane")
+        if pane is None:
             return
-        if self.plan is None or not self._scene:
-            box.style.display = "none"
+        if not self._scene:
+            pane.innerHTML = ""
+            self._flash("no scene to plan — generate first", ok=None)
             return
         try:
-            box.style.display = ""
-            room = self._scene["rooms"][0]
-            size = room.get("size") or {}
-            room_size = (
-                size.get("x", 10.0), size.get("y", 4.0), size.get("z", 10.0)
+            resp = await pyfetch(
+                "/api/plan/drawio", method="POST",
+                headers={"Content-Type": "application/json"},
+                body=json.dumps({"scene": self._scene}),
             )
-            lights = [
-                {
-                    "x": (lt.get("position") or {}).get("x", 0.0),
-                    "z": (lt.get("position") or {}).get("z", 0.0),
-                    "color": lt.get("color") or "#ffddaa",
-                }
-                for lt in room.get("lights") or []
-            ]
-            sp_all = self._scene.get("player_spawn") or {}
-            sp = sp_all.get("position") or {}
-            spawn = {
-                "x": sp.get("x", 0.0),
-                "z": sp.get("z", 0.0),
-                "facing": sp_all.get("facing_deg", 0.0),
-            }
-            self.plan.render(room_size, self._plan_entries(), lights, spawn)
-        except Exception as e:  # noqa: BLE001 — plan failures must be VISIBLE
-            js.console.error(f"plan render: {e!r}")
-            box.style.display = "none"
-            self._flash(f"plan view error: {e!r}", ok=False)
+            data = await resp.json()
+        except Exception as e:  # noqa: BLE001 — transport failures surface
+            self._flash(f"plan pane render failed: {e}", ok=False)
+            return
+        if not resp.ok or data.get("ok") is not True:
+            issues = data.get("issues") or [data.get("error",
+                                                    f"HTTP {resp.status}")]
+            self._flash("plan pane: " + "; ".join(issues[:4]), ok=False)
+            return
+        self._drawio_xml = data["xml"]
+        unassigned = data.get("unassigned") or []
+        if unassigned:
+            self._flash(
+                f"{len(unassigned)} unclassified object(s) — they will be "
+                "listed for rule assignment on Accept", ok=None)
+        pane.innerHTML = (
+            "<iframe id='wb-drawio-frame' style='width:100%;height:100%;"
+            "border:0' src=''></iframe>"
+        )
+        frame = js.document.getElementById("wb-drawio-frame")
+        frame.src = self.DRAWIO_EMBED_URL
+        self._drawio_ready = False
+
+    def _on_drawio_message(self, event) -> None:
+        """drawio embed protocol (proto=json): the frame posts
+        {event:"init"} when ready — we answer with {action:"load", xml} —
+        and {event:"save"|"autosave"|"exit"} carrying edited XML, which we
+        push through /api/plan/apply (R-2.4). Foreign messages are ignored."""
+        try:
+            raw = event.data
+            if not isinstance(raw, str):
+                raw = str(raw)
+            if not raw.startswith("{"):
+                return
+            msg = json.loads(raw)
+        except Exception:  # noqa: BLE001 — foreign/odd messages are ignored
+            return
+        frame = js.document.getElementById("wb-drawio-frame")
+        if frame is None:
+            return
+        action = msg.get("event")
+        if action == "init" and not self._drawio_ready:
+            self._drawio_ready = True
+            frame.contentWindow.postMessage(
+                json.dumps({"action": "load", "autosave": 1,
+                            "xml": self._drawio_xml}), "*")
+        elif action in ("save", "autosave", "exit") and msg.get("xml"):
+            spawn(self._apply_pane_xml(str(msg.get("xml"))), "pane-apply")
+
+    async def _apply_pane_xml(self, xml: str) -> None:
+        """Merge pane-edited XML into the staging scene via /api/plan/apply
+        (R-2.4: all-or-nothing; warnings surface, nothing silently lands)."""
+        from pyodide.http import pyfetch
+
+        try:
+            resp = await pyfetch(
+                "/api/plan/apply", method="POST",
+                headers={"Content-Type": "application/json"},
+                body=json.dumps({"xml": xml, "scene": self._scene}),
+            )
+            data = await resp.json()
+        except Exception as e:  # noqa: BLE001 — transport failures surface
+            self._flash(f"plan apply failed: {e}", ok=False)
+            return
+        if not resp.ok or data.get("ok") is not True:
+            issues = data.get("issues") or [data.get("error",
+                                                    f"HTTP {resp.status}")]
+            self._flash("plan apply: " + "; ".join(issues[:4]), ok=False)
+            return
+        self._scene = data["scene"]
+        # the resolved map is stale after pane edits — scene positions are
+        # now the truth (they came back through the merge)
+        self._resolved = {}
+        warns = data.get("warnings") or []
+        if warns:
+            detail = "; ".join(
+                f"{w.get('code')}:{w.get('id')}" for w in warns[:3])
+            self._flash(f"plan applied · {len(warns)} warning(s): {detail}",
+                        ok=None)
+        else:
+            self._flash("plan applied", ok=True)
+        self._render_scene({"scene": self._scene})
 
     def _canvas_pos(self, event) -> tuple[float, float]:
         canvas = js.document.getElementById("wb-plan-canvas")
