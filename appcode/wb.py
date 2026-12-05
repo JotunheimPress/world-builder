@@ -112,6 +112,7 @@ class WorldBuilder(MainWindow):
         # the pending PNG export at Accept (R-2.3 amendment / user root)
         self._project_title = ""
         self._pending_save = False
+        self._interpretation = "loose"  # WB-036 R-7: Strict/Loose (default Loose)
         self.screen_id = ""
 
     def load_ui(self):
@@ -186,6 +187,12 @@ class WorldBuilder(MainWindow):
             "door. There is a chandelier hanging from the middle of the ceiling "
             "that also give off some light.</textarea>"
             "<div style='display:flex;gap:12px;align-items:center;font-size:13px'>"
+            "<label title='Strict: the verification pass feeds objects the request "
+            "does not imply into the claim-driven repair (they are never "
+            "silently deleted). Loose: extras are reported in the notes but "
+            "kept. Default Loose.'>interpretation <select id='wb-interpretation' "
+            "style='font-size:13px'><option value='loose'>Loose</option>"
+            "<option value='strict'>Strict</option></select></label>"
             "<label title='The seed steers the LLM&apos;s word-choice randomness during the intent read. Same prompt + same seed = the same scene. Blank = fresh randomness each run. Negative and positive values behave identically — it is just a number, there is no &quot;fewer objects&quot; mode.'>seed <input id='wb-seed' type='number' style='width:90px' "
             "placeholder='random'/></label>"
             "<span style='opacity:0.6'>Seed pins the LLM's randomness — same prompt + same seed → "
@@ -264,6 +271,12 @@ class WorldBuilder(MainWindow):
 
         # WB-035: the Title field names the project folder in the user data
         # root (~/jotunheimPress/world-builder/<project>/)
+        # WB-036 R-7: the interpretation toggle (Loose default)
+        interp = get_el('wb-interpretation')
+        if interp is not None:
+            self._proxies.append(create_proxy(self._on_interpretation))
+            interp.addEventListener('change', self._proxies[-1])
+
         title_input = get_el("wb-title")
         if title_input is not None:
             self._proxies.append(create_proxy(self._on_title_input))
@@ -441,6 +454,13 @@ class WorldBuilder(MainWindow):
         if target != self.screen_id:
             self.go(target)
 
+    def _on_interpretation(self, *_) -> None:
+        """WB-036 R-7: Loose (default) reports extras; Strict
+        repair-feeds them. Travels with the generation call, not the
+        scene schema."""
+        self._interpretation = str(
+            js.document.getElementById('wb-interpretation').value or 'loose')
+
     def _on_title_input(self, *_) -> None:
         """WB-035: the Title becomes the project folder name under
         ~/jotunheimPress/world-builder/ (slug + date stamp at first save)."""
@@ -598,7 +618,8 @@ class WorldBuilder(MainWindow):
         try:
             # WB-029 slice 4 (R-16/R-17): streamed pass progress + heartbeat
             # ticks, terminal result/error event. Single action slot: _busy.
-            async for ev in Generate().run(prompt, seed):
+            async for ev in Generate().run(prompt, seed,
+                                           self._interpretation):
                 if not isinstance(ev, dict):
                     continue
                 kind = ev.get("type")

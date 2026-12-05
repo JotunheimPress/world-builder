@@ -28,7 +28,8 @@ _TICK_SECONDS = 10.0  # well under the 30 s idle cap
 class Generate:
 
     @bff_stream()
-    async def run(self, prompt: str, seed=None):
+    async def run(self, prompt: str, seed=None, interpretation: str = "loose"):
+        strict = interpretation == "strict"  # WB-036 R-7 (default Loose)
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
         t0 = time.monotonic()
@@ -52,7 +53,7 @@ class Generate:
                 box["payload"] = None
                 result = generate_scene(
                     prompt, seed=seed, intent_mode=intent_mode,
-                    on_progress=progress,
+                    strict=strict, on_progress=progress,
                 )
                 from scenestate import build_payload
 
