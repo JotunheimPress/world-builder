@@ -206,19 +206,13 @@ class WorldBuilder(MainWindow):
             "<div id='wb-summary'></div>"
             "</div>"
             "<div id='wb-screen-plan' style='display:none'>"
-            "<div id='wb-needs-tray'></div>"
             "<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap;"
             "margin:6px 0'>"
             "<button id='wb-accept' title='accept the current scene' "
             "style='padding:6px 14px'>Accept</button>"
             "<span id='wb-review-status' style='font-size:12px'></span>"
             "<span style='opacity:0.6'>validate the staging scene, then confirm</span>"
-            "<span style='flex:1'></span>"
-            "<span style='opacity:0.6;font-size:12px'>add object:</span>"
-            "<select id='wb-add-type-top' style='font-size:12px'></select>"
-            "<input id='wb-add-name' placeholder='name (optional)' "
-            "style='width:140px;font-size:12px'>"
-            "<button id='wb-add-top'>+ Add</button></div>"
+            "<span style='flex:1'></span></div>"
             "<div id='wb-plan-box'>"
             "<div style='font-size:13px;display:flex;gap:8px;align-items:center;"
             "margin-top:6px'><b>Plan pane</b>"
@@ -247,6 +241,9 @@ class WorldBuilder(MainWindow):
             "<button id='wb-build' style='padding:6px 14px'>Build</button></div>"
             "<img id='wb-confirm-plan' style='display:none;max-width:100%;"
             "border:1px solid rgba(127,127,127,0.3);border-radius:6px'>"
+            "<div id='wb-confirm-nomap' style='display:none;font-size:13px;"
+            "opacity:0.75;padding:8px'>No saved map yet — go back to Plan and "
+            "Accept the map.</div>"
             "<canvas id='wb-confirm-canvas' width='720' height='420' "
             "style='width:100%;border:1px solid rgba(127,127,127,0.3);"
             "border-radius:6px'></canvas>"
@@ -291,11 +288,9 @@ class WorldBuilder(MainWindow):
             self._proxies.append(create_proxy(self._on_history_click))
             history_host.addEventListener("click", self._proxies[-1])
 
-        # WB-031 (user feedback): add-object control moved to the plan header.
-        add_top = get_el("wb-add-top")
-        if add_top is not None:
-            self._proxies.append(create_proxy(self._add_object))
-            add_top.addEventListener("click", self._proxies[-1])
+        # WB-036: the add-object controls and the needs-placement tray are
+        # RETIRED — the drawio pane is the single plan-edit surface; objects
+        # are added by drawing there (unassigned markers -> catalog apply).
 
         # Amendment A R-A5: the Advanced toggle lived in the detail-pane
         # header — RETIRED with the plan-screen editors (WB-035 R-5.1
@@ -334,12 +329,6 @@ class WorldBuilder(MainWindow):
         # {event:"save"|"autosave"|"exit"} with edited XML (we apply it).
         self._proxies.append(create_proxy(self._on_drawio_message))
         js.window.addEventListener("message", self._proxies[-1])
-
-        # WB-031 R-2.2: needs-placement tray (event delegation on the tray).
-        tray_el = get_el("wb-needs-tray")
-        if tray_el is not None:
-            self._proxies.append(create_proxy(self._on_needs_tray_click))
-            tray_el.addEventListener("click", self._proxies[-1])
 
         # WB-026 canvas events + rotate buttons — RETIRED with the plan
         # canvas (WB-035 R-2.3): the drawio pane owns plan interaction now.
@@ -1107,117 +1096,9 @@ class WorldBuilder(MainWindow):
         spawn(self._review(), "review")
 
     def _add_object(self, *_) -> None:
-        if not self._scene:
-            return
-        t = (js.document.getElementById("wb-add-type-top").value or "").strip()
-        entry = self._catalog.get(t)
-        if entry is None:
-            toast("Catalog not loaded yet — cannot prefill an object.")
-            return
-        room = self._scene["rooms"][0]
-        objects = room.setdefault("objects", [])
-        if len(objects) >= 24:
-            toast("Scene is at the 24-object cap — remove something first.")
-            return
-        base = re.sub(r"[^a-z0-9_]+", "_", t.lower()).strip("_") or "object"
-        oid, n = base, 2
-        existing = {o.get("id") for o in objects}
-        while oid in existing:
-            oid = f"{base}_{n}"
-            n += 1
-        w, h, th = entry.get("default_scale") or [1.0, 1.0, 1.0]
-        obj: dict = {
-            "id": oid,
-            "name": (
-                (js.document.getElementById("wb-add-name").value or "").strip()
-                or t.replace("_", " ").title()
-            ),
-            "type": t,
-            "kind": entry.get("kind") or "primitive",
-            "primitive": entry.get("primitive") or "CubeMesh",
-            "meshy_prompt": None,
-            "position": {"x": 0.0, "y": 0.0, "z": 0.0},
-            "rotation_deg": {"x": 0.0, "y": 0.0, "z": 0.0},
-            "scale": {"x": w, "y": h, "z": th},
-            "collision": entry.get("collision") or "box",
-        }
-        dm = entry.get("default_mount")
-        if dm:
-            anchor, relation, height = dm
-            obj["mount"] = {
-                "anchor": anchor,
-                "relation": relation,
-                "offset_along": 0.0,
-                "height": height,
-            }
-        if entry.get("clearance") and entry["clearance"] != 0.05:
-            obj["clearance"] = entry["clearance"]
-        objects.append(obj)
-        self._selected = oid
-        self._flash("applying…", ok=None)
-        spawn(self._review(), "review")
-
-    async def _review(self) -> bool:
-        """POST the staging scene for validation + catalog application —
-        the live "will build" state (spec R-5). Returns success (WB-031:
-        Apply gates the Confirm screen on it)."""
-        from pyodide.http import pyfetch
-
-        if not self._scene:
-            return False
-        try:
-            resp = await pyfetch(
-                "/api/scene/review", method="POST",
-                headers={"Content-Type": "application/json"},
-                body=json.dumps({"scene": self._scene,
-                                 "project_title": self._project_title}),
-            )
-            data = await resp.json()
-        except Exception as e:  # noqa: BLE001 — transport failures surface
-            self._set_status(f"review failed: {e}", bad=True)
-            self._flash(f"review failed: {e}", ok=False)
-            return False
-        if not resp.ok or data.get("ok") is not True:
-            issues = data.get("issues") or [data.get("error", f"HTTP {resp.status}")]
-            self._set_status("WILL NOT BUILD: " + "; ".join(issues[:4]), bad=True)
-            self._flash(
-                "WILL NOT BUILD: " + "; ".join(issues[:4]), ok=False,
-            )
-            return False
-        self._scene = data["scene"]  # adopt the catalog-applied scene
-        self._resolved = data.get("resolved") or {}  # WB-026 R-1
-        self._render_scene({"scene": self._scene})
-        # WB-035 R-2.3: the pane is the single plan-edit surface — any
-        # out-of-pane scene change (add-object, future manifest edits)
-        # reloads it so the pane never goes stale.
-        if self.screen_id == "plan":
-            spawn(self._load_plan_pane(), "plan-pane")
-        notes = data.get("notes") or []
-        summary = "will build ✓" + (f" · {'; '.join(notes[:3])}" if notes else "")
-        self._set_status(summary)
-        self._flash(summary, ok=True)
-        return True
-
-    async def _on_apply(self) -> None:
-        """WB-031 R-2.3 (user feedback: the Apply button was wired to a
-        method that was never defined — a silent no-op). WB-035: capture the
-        pane's PNG export FIRST (the live pane holds the authoritative
-        map), then run the review and persist map + scene into the user
-        data root, then advance to Confirm. If the pane is not live (or the
-        export stalls past the fallback timer), proceed without the PNG."""
-        if not self._has_scene:
-            toast("Nothing to apply — generate a scene first.")
-            return
-        frame = get_el("wb-drawio-frame")
-        if frame is not None and self._drawio_ready:
-            self._pending_save = True
-            frame.contentWindow.postMessage(
-                json.dumps({"action": "export", "format": "png"}), "*")
-            fallback = js.setTimeout(
-                create_proxy(self._accept_fallback_now), 6000)
-            self._proxies.append(fallback)  # pin the timer callback
-            return
-        await self._finish_accept(None)
+        """RETIRED (WB-036): the plan-header add-object control is gone —
+        objects are added by drawing in the drawio pane."""
+        return
 
     def _accept_fallback_now(self, *_) -> None:
         """Export-stall fallback: proceed without the PNG (the map XML from
@@ -1267,10 +1148,10 @@ class WorldBuilder(MainWindow):
     # ---- WB-031: screens (needs tray, confirm, history) -------------------
 
     def _render_needs_tray(self) -> None:
-        """WB-031 R-2.2: unplaceable objects awaiting manual placement."""
-        tray = get_el("wb-needs-tray")
-        if tray is None:
-            return
+        """RETIRED (WB-036): the needs-placement tray is gone — the drawio
+        pane is the single plan-edit surface. Deferred objects surface via
+        solver warnings and the needs-placement payload field."""
+        return
         rows = []
         for i, entry in enumerate(self._needs_placement):
             n = entry.get("count", 0)
@@ -1746,24 +1627,35 @@ class WorldBuilder(MainWindow):
         if img0 is not None:
             img0.style.display = "none"
             img0.removeAttribute("src")
+        canvas0 = js.document.getElementById("wb-confirm-canvas")
+        if canvas0 is not None:
+            canvas0.style.display = "none"
+        msg0 = js.document.getElementById("wb-confirm-nomap")
+        if msg0 is not None:
+            msg0.style.display = "none"
         try:
             resp = await pyfetch("/api/plan/png")
             if not resp.ok:
-                return  # no export for THIS lineage — canvas fallback stays
+                # no saved map for THIS lineage (owner decision: a blank pane
+                # with the pointer back to Plan — not the schematic canvas)
+                if msg0 is not None:
+                    msg0.style.display = ""
+                return
             try:
                 data = await resp.bytes()
             except AttributeError:  # older FetchResponse surface
                 data = (await resp.arrayBuffer()).to_bytes()
-        except Exception:  # noqa: BLE001 — canvas fallback stays visible
+        except Exception:  # noqa: BLE001 — same blank-pane fallback
+            if msg0 is not None:
+                msg0.style.display = ""
             return
         img = js.document.getElementById("wb-confirm-plan")
-        canvas = js.document.getElementById("wb-confirm-canvas")
         if img is None:
             return
         img.src = "data:image/png;base64," + base64.b64encode(data).decode()
         img.style.display = ""
-        if canvas is not None:
-            canvas.style.display = "none"
+        if msg0 is not None:
+            msg0.style.display = "none"
 
     def _canvas_pos(self, event) -> tuple[float, float]:
         canvas = js.document.getElementById("wb-plan-canvas")
