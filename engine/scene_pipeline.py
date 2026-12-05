@@ -49,6 +49,9 @@ class SceneResult:
     # WB-027 Phase 2 (spec R-6): populated only on the intent path
     intent: Optional[object] = None
     solver_warnings: list[str] = field(default_factory=list)
+    # WB-037 R-3.1: the solver's honest deferrals (conservation + unfit
+    # units) reach the UI needs-placement tray through this field
+    needs_placement: list[dict] = field(default_factory=list)
     # WB-036 (spec R-6.3): verification leftovers + findings for the UI
     claim_notes: list[str] = field(default_factory=list)
     claim_findings: list[dict] = field(default_factory=list)
@@ -284,6 +287,7 @@ def _generate_intent_scene(
         repaired=intent_result.repaired,
         intent=intent_result.intent,
         solver_warnings=solved.warnings,
+        needs_placement=solved.needs_placement,
     )
 
 
