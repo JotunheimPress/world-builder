@@ -554,3 +554,26 @@ with Rhapsode and The Spire VR runtime.
   template), `docs/publish-wiki.sh` in ai_ecosystem (the publishing mechanism).
 - **Acceptance:** wiki source in the public repo (user + developer guides),
   published to the GitHub wiki, no internal-process content.
+
+
+### WB-038 - User vocabulary (on-the-fly object types + aliases)
+- **Priority:** P1 (recurring friction: every out-of-vocabulary word is a
+  code commit today; blocked on the beta release)
+- **Added:** 2026-12-05 (owner-directed: "users will keep coming up with
+  vocabulary we can't account for").
+- **Description:** Make the reserved `learned_dir` rules layer live user
+  data: user-authored YAML records in the user root (`vocabulary/*.yaml`)
+  flow through records -> CATALOG -> prompt vocabulary -> solver ->
+  `apply_catalog` with no code change. Authoring via a small
+  `/api/vocabulary` API + Scene-page panel (add/alias/delete; seeded
+  records patch-only). **Places stay code-owned** (hand-written
+  `placeKind` grammar + solver semantics) — the `corner` place remains a
+  separate code follow-on.
+- **Design/spec:** `docs/design-wb-038-user-vocabulary.md`,
+  `docs/spec-wb-038-user-vocabulary.md`.
+- **Cross-references:** WB-037 (corner-place follow-on), WB-036
+  (brazier->torch alias as the motivating case), WB-025 (records ->
+  CATALOG derivation), user data root (persistence home).
+- **Acceptance:** spec A-1/A-2 — offline integration tests green; live:
+  add `wood_stove` via the panel, generate a prompt naming it, the scene
+  places it; delete it and the prompt warns "no rule record".
