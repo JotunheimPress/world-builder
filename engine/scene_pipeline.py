@@ -49,6 +49,9 @@ class SceneResult:
     # WB-027 Phase 2 (spec R-6): populated only on the intent path
     intent: Optional[object] = None
     solver_warnings: list[str] = field(default_factory=list)
+    # WB-036 (spec R-6.3): verification leftovers + findings for the UI
+    claim_notes: list[str] = field(default_factory=list)
+    claim_findings: list[dict] = field(default_factory=list)
 
 
 def _validate(text: str) -> SceneDescription:
@@ -83,6 +86,7 @@ def generate_scene(
     context_size: int = 16384,
     intent_mode: bool = False,
     on_progress: Optional[Callable[[str], None]] = None,
+    strict: bool = False,
 ) -> SceneResult:
     """Generate one scene. Raises SceneGenError after the repair round fails.
 
@@ -92,7 +96,15 @@ def generate_scene(
 
     WB-029 slice 4 (spec R-14): ``on_progress`` receives one short string per
     pass boundary for UI progress streams. Purely observational — guarded so
-    a missing or throwing callback can never affect generation."""
+    a missing or throwing callback can never affect generation.
+
+    WB-036 (spec R-6): after either path produces a valid scene, prompt
+    claims are verified (deterministic checkers + Fortuna). Failures consume
+    the ONE claim-driven repair (a re-run of the path's generation with the
+    feedback appended to the prompt) when the schema repair round is still
+    unused; leftovers surface as claim_notes/claim_findings. Never raises
+    for verification problems — graceful by contract. ``strict`` feeds
+    extras to the repair (R-5.3); Loose reports them only."""
     if not callable(on_progress):
         on_progress = None
     elif on_progress is not None:
@@ -109,8 +121,13 @@ def generate_scene(
         try:
             if on_progress:
                 on_progress("intent path: loading rules")
-            return _generate_intent_scene(
+            result = _generate_intent_scene(
                 user_prompt, base_url, seed=seed, context_size=context_size,
+                on_progress=on_progress,
+            )
+            return _verify_and_maybe_repair(
+                result, user_prompt, base_url, seed=seed,
+                context_size=context_size, intent_mode=True, strict=strict,
                 on_progress=on_progress,
             )
         except Exception as e:  # noqa: BLE001 — spec R-6: never fail the request
@@ -123,8 +140,111 @@ def generate_scene(
                 on_progress(f"intent path failed ({e}); v1 fallback")
     if on_progress:
         on_progress("one-shot path: building prompt")
-    return _generate_v1_scene(user_prompt, base_url, seed=seed, context_size=context_size,
-                              on_progress=on_progress)
+    result = _generate_v1_scene(user_prompt, base_url, seed=seed,
+                                context_size=context_size,
+                                on_progress=on_progress)
+    return _verify_and_maybe_repair(
+        result, user_prompt, base_url, seed=seed, context_size=context_size,
+        intent_mode=False, strict=strict, on_progress=on_progress,
+    )
+
+
+def _verify_and_maybe_repair(
+    result: SceneResult,
+    user_prompt: str,
+    base_url: str,
+    *,
+    seed: Optional[int],
+    context_size: int,
+    intent_mode: bool,
+    strict: bool = False,
+    on_progress: Optional[Callable[[str], None]] = None,
+) -> SceneResult:
+    """WB-036 (spec R-6): verify the scene against prompt claims; on
+    failures, consume the ONE claim-driven repair by re-running the path's
+    generation with the feedback appended to the prompt; keep the better
+    result; leftovers become claim_notes/claim_findings. Never raises."""
+    try:
+        from engine.claims_pipeline import repair_feedback, verify_scene
+        from engine.rules import get_rules
+        records = get_rules().records
+    except Exception as e:  # noqa: BLE001 — verification must not break generation
+        logging.getLogger(__name__).warning("WB-036 import failed: %r", e)
+        return result
+    try:
+        report = verify_scene(
+            user_prompt, result.scene.model_dump(), base_url, records=records,
+            strict=strict, on_progress=on_progress,
+        )
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).warning("claim verification failed: %r", e)
+        return result
+
+    if not report.findings:
+        result.claim_notes = list(report.notes)
+        return result
+
+    if result.repaired:
+        # the schema repair round was already consumed (R-6.2: the budget
+        # does not grow) — leftovers surface as notes only
+        result.claim_notes = list(report.notes) + [
+            f"unresolved: {f['type']} '{f['subject']}' - {f['observed']}"
+            for f in report.findings
+        ]
+        result.claim_findings = list(report.findings)
+        return result
+
+    if on_progress:
+        on_progress(f"claim checks found {len(report.findings)} issue(s) - "
+                    "claim-driven repair")
+    amended = user_prompt + "\n\n" + repair_feedback(report)
+    try:
+        if intent_mode:
+            result2 = _generate_intent_scene(
+                amended, base_url, seed=seed, context_size=context_size,
+                on_progress=on_progress,
+            )
+        else:
+            result2 = _generate_v1_scene(
+                amended, base_url, seed=seed, context_size=context_size,
+                on_progress=on_progress,
+            )
+    except Exception as e:  # noqa: BLE001 — the original scene still ships
+        logging.getLogger(__name__).warning(
+            "claim-driven repair failed, keeping the original scene: %r", e)
+        result.claim_notes = list(report.notes) + [
+            f"unresolved: {f['type']} '{f['subject']}' - {f['observed']}"
+            for f in report.findings
+        ]
+        result.claim_findings = list(report.findings)
+        return result
+
+    try:
+        report2 = verify_scene(
+            user_prompt, result2.scene.model_dump(), base_url, records=records,
+            strict=strict, on_progress=on_progress,
+        )
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).warning("re-verification failed: %r", e)
+        result.claim_notes = list(report.notes) + [
+            f"unresolved: {f['type']} '{f['subject']}' - {f['observed']}"
+            for f in report.findings
+        ]
+        result.claim_findings = list(report.findings)
+        return result
+
+    if len(report2.findings) < len(report.findings):
+        chosen, chosen_report = result2, report2
+    else:
+        chosen, chosen_report = result, report  # no improvement: keep the original
+    chosen.claim_notes = list(chosen_report.notes) + [
+        f"unresolved: {f['type']} '{f['subject']}' - {f['observed']}"
+        for f in chosen_report.findings
+    ]
+    chosen.claim_findings = list(chosen_report.findings)
+    if chosen is result2:
+        chosen.generations = list(result.generations) + list(result2.generations)
+    return chosen
 
 
 def _generate_intent_scene(

@@ -81,6 +81,8 @@ def build_payload(result, prompt: str) -> dict:
         "solver_warnings": list(getattr(result, "solver_warnings", None) or []),
         "needs_placement": list(getattr(result, "needs_placement", None) or []),
         "resolved": resolved,
+        "claim_notes": list(getattr(result, "claim_notes", None) or []),
+        "claim_findings": list(getattr(result, "claim_findings", None) or []),
     }
     hid = record_generated(payload)
     if hid:

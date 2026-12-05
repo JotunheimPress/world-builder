@@ -164,10 +164,12 @@ def build_app():
         """
         prompt = (body or {}).get("prompt", "").strip()
         seed = (body or {}).get("seed")
+        strict = (body or {}).get("interpretation") == "strict"
         if not prompt:
             return {"ok": False, "error": "empty prompt"}
         try:
-            result = generate_scene(prompt, seed=seed, intent_mode=INTENT_MODE)
+            result = generate_scene(prompt, seed=seed, intent_mode=INTENT_MODE,
+                                    strict=strict)
         except SceneGenError as e:
             return {"ok": False, "error": str(e)}
         return scenestate.build_payload(result, prompt)

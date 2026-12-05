@@ -657,7 +657,8 @@ class WorldBuilder(MainWindow):
         try:
             self._render_scene(data)
             self.go("plan")  # WB-031 R-2: straight into the plan on completion
-            notes = data.get("catalog_notes") or []
+            notes = ((data.get("catalog_notes") or [])
+                     + (data.get("claim_notes") or []))
             # notes carry their own pass prefix ("catalog: ", "rules: ") —
             # strip them here so the flash doesn't read "catalog: catalog: ..."
             cleaned = [
