@@ -577,3 +577,27 @@ with Rhapsode and The Spire VR runtime.
 - **Acceptance:** spec A-1/A-2 — offline integration tests green; live:
   add `wood_stove` via the panel, generate a prompt naming it, the scene
   places it; delete it and the prompt warns "no rule record".
+
+
+### WB-039 - Confirm build options + 2D battlemap generation
+- **Priority:** P1 (owner feature for TTRPG use; blocked on the beta
+  release)
+- **Added:** 2026-12-05 (owner-directed: Confirm Build row becomes
+  "Build: [Map] [3D Scene]").
+- **Description:** "3D Scene" is the existing godot build flow
+  unchanged. "Map" assembles a battlemap prompt deterministically from
+  the user prompt + RESOLVED scene objects + light-source atmosphere
+  phrases + fixed style suffix + a user "Map notes" field, sends it to
+  the image backend (ComfyUI-direct adapter behind an ImageClient
+  contract; Iguana Studio later), draws the 5-foot grid PROGRAMMATICALLY
+  over the returned art (model-drawn grids are unreliable), and saves
+  the PNG to the project folder (map/, timestamped) + shows it on
+  Confirm.
+- **Design/spec:** `docs/design-wb-039-battlemap-generation.md`,
+  `docs/spec-wb-039-battlemap-generation.md`.
+- **Cross-references:** WB-035 (drawio map + snapshot conventions),
+  WB-036 (resolved scene = prompt material), user data root (artifact
+  home), stack image services (ComfyUI / Iguana Studio port 7862).
+- **Acceptance:** spec A-1/A-2 — offline assembly + overlay + client
+  tests green; live: Wizard's Study battlemap PNG with correctly scaled
+  5-ft grid; 3D Scene unchanged.
