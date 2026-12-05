@@ -378,6 +378,11 @@ class WorldBuilder(MainWindow):
         self._scene = data["scene"]
         self._needs_placement = list(data.get("needs_placement") or [])
         self._current_history_id = data.get("history_id")
+        # the restored lineage's own prompt travels with the payload — the
+        # textarea must not keep the previous (or default) request text
+        prompt_el = get_el("wb-prompt")
+        if prompt_el is not None:
+            prompt_el.value = str(data.get("prompt") or "")
         self._render_scene({
             "scene": self._scene,
             "resolved": data.get("resolved") or {},
@@ -1459,6 +1464,10 @@ class WorldBuilder(MainWindow):
             self._flash(f"restore failed: {data.get('error', 'not found')}", ok=False)
             toast(f"restore failed: {data.get('error', 'not found')}")
             return
+        # the restored lineage's own prompt travels with the payload
+        prompt_el = get_el("wb-prompt")
+        if prompt_el is not None:
+            prompt_el.value = str(data.get("prompt") or "")
         self._render_scene({
             "scene": data.get("scene") or {},
             "resolved": data.get("resolved") or {},
