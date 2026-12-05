@@ -113,6 +113,9 @@ class WorldBuilder(MainWindow):
         self._project_title = ""
         self._pending_save = False
         self._interpretation = "loose"  # WB-036 R-7: Strict/Loose (default Loose)
+        # the Title field pre-fills "Sample Scene" (the default prompt is a
+        # sample); restores and generations overwrite it from the payload
+        self._project_title = "Sample Scene"
         self.screen_id = ""
 
     def load_ui(self):
@@ -171,7 +174,7 @@ class WorldBuilder(MainWindow):
             "<div id='wb-title-row' style='display:flex;gap:8px;"
             "align-items:center'>"
             "<label for='wb-title' style='font-size:13px'><b>Title</b></label>"
-            "<input id='wb-title' style='width:320px;font-size:13px' "
+            "<input id='wb-title' value='Sample Scene' style='width:320px;font-size:13px' "
             "title='becomes the project folder name under "
             "~/jotunheimPress/world-builder/'></div>"
             "<label for='wb-prompt' style='font-size:13px'><b>Prompt</b></label>"
@@ -1100,6 +1103,68 @@ class WorldBuilder(MainWindow):
         objects are added by drawing in the drawio pane."""
         return
 
+    async def _review(self) -> bool:
+        """POST the staging scene for validation + catalog application —
+        the live "will build" state (spec R-5). Returns success (WB-031:
+        Apply gates the Confirm screen on it)."""
+        from pyodide.http import pyfetch
+
+        if not self._scene:
+            return False
+        try:
+            resp = await pyfetch(
+                "/api/scene/review", method="POST",
+                headers={"Content-Type": "application/json"},
+                body=json.dumps({"scene": self._scene,
+                                 "project_title": self._project_title}),
+            )
+            data = await resp.json()
+        except Exception as e:  # noqa: BLE001 — transport failures surface
+            self._set_status(f"review failed: {e}", bad=True)
+            self._flash(f"review failed: {e}", ok=False)
+            return False
+        if not resp.ok or data.get("ok") is not True:
+            issues = data.get("issues") or [data.get("error", f"HTTP {resp.status}")]
+            self._set_status("WILL NOT BUILD: " + "; ".join(issues[:4]), bad=True)
+            self._flash(
+                "WILL NOT BUILD: " + "; ".join(issues[:4]), ok=False,
+            )
+            return False
+        self._scene = data["scene"]  # adopt the catalog-applied scene
+        self._resolved = data.get("resolved") or {}  # WB-026 R-1
+        self._render_scene({"scene": self._scene})
+        # WB-035 R-2.3: the pane is the single plan-edit surface — any
+        # out-of-pane scene change (add-object, future manifest edits)
+        # reloads it so the pane never goes stale.
+        if self.screen_id == "plan":
+            spawn(self._load_plan_pane(), "plan-pane")
+        notes = data.get("notes") or []
+        summary = "will build ✓" + (f" · {'; '.join(notes[:3])}" if notes else "")
+        self._set_status(summary)
+        self._flash(summary, ok=True)
+        return True
+
+    async def _on_apply(self) -> None:
+        """WB-031 R-2.3 (user feedback: the Apply button was wired to a
+        method that was never defined — a silent no-op). WB-035: capture the
+        pane's PNG export FIRST (the live pane holds the authoritative
+        map), then run the review and persist map + scene into the user
+        data root, then advance to Confirm. If the pane is not live (or the
+        export stalls past the fallback timer), proceed without the PNG."""
+        if not self._has_scene:
+            toast("Nothing to apply — generate a scene first.")
+            return
+        frame = get_el("wb-drawio-frame")
+        if frame is not None and self._drawio_ready:
+            self._pending_save = True
+            frame.contentWindow.postMessage(
+                json.dumps({"action": "export", "format": "png"}), "*")
+            fallback = js.setTimeout(
+                create_proxy(self._accept_fallback_now), 6000)
+            self._proxies.append(fallback)  # pin the timer callback
+            return
+        await self._finish_accept(None)
+
     def _accept_fallback_now(self, *_) -> None:
         """Export-stall fallback: proceed without the PNG (the map XML from
         the last autosave is still saved)."""
@@ -1109,9 +1174,18 @@ class WorldBuilder(MainWindow):
     async def _finish_accept(self, png_datauri: str | None) -> None:
         self._pending_save = False
         self._flash("validating staging scene…", ok=None)
-        if await self._review():
-            if await self._save_project(png_datauri):
-                self.go("confirm")
+        try:
+            ok = await self._review()
+        except Exception as e:  # noqa: BLE001 — never a silent death again
+            toast(f"accept failed: {e}")
+            self._flash(f"accept failed: {e}", ok=False)
+            return
+        if not ok:
+            toast("accept failed - the review pass rejected the scene "
+                  "(see the notes)")
+            return
+        if await self._save_project(png_datauri):
+            self.go("confirm")
 
     async def _save_project(self, png_datauri: str | None) -> bool:
         """POST the map (last-applied pane XML) + PNG into the user data
