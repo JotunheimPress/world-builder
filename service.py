@@ -222,10 +222,15 @@ def build_app():
         title = (body or {}).get("project_title")
         if isinstance(title, str) and title.strip() \
                 and scenestate.LAST is not None:
-            scenestate.LAST["project_title"] = title.strip()
-            hid = scenestate.LAST.get("history_id")
-            if hid:
-                scenestate.update_generated(hid, project_title=title.strip())
+            existing = (scenestate.LAST.get("project_title") or "").strip()
+            if not existing:
+                # fill-if-empty (R-7 of the identity design): a lineage's
+                # title is mint-once — a DIFFERENT incoming title (a stale
+                # client field from another lineage) must never overwrite it
+                scenestate.LAST["project_title"] = title.strip()
+                hid = scenestate.LAST.get("history_id")
+                if hid:
+                    scenestate.update_generated(hid, project_title=title.strip())
         return {
             "ok": True,
             "scene": applied,
@@ -432,13 +437,17 @@ def build_app():
             (scenestate.LAST or {}).get("history_id"), title, project_dir,
             source)
         if title and scenestate.LAST is not None:
-            scenestate.LAST["project_title"] = title
-            # the Title travels with the lineage: patch the history record
-            # so later restores keep the user's project folder identity
-            hid = scenestate.LAST.get("history_id")
-            if hid:
-                scenestate.update_generated(hid, project_title=title,
-                                            project_dir=project_dir)
+            existing = (scenestate.LAST.get("project_title") or "").strip()
+            if not existing:
+                # fill-if-empty: a lineage's title is mint-once — never
+                # overwrite with another lineage's stale client title
+                scenestate.LAST["project_title"] = title
+                # the Title travels with the lineage: patch the history record
+                # so later restores keep the user's project folder identity
+                hid = scenestate.LAST.get("history_id")
+                if hid:
+                    scenestate.update_generated(hid, project_title=title,
+                                                project_dir=project_dir)
         png = None
         if isinstance(png_uri, str) \
                 and png_uri.startswith("data:image/png;base64,"):
