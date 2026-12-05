@@ -235,8 +235,13 @@ def _verify_and_maybe_repair(
 
     if len(report2.findings) < len(report.findings):
         chosen, chosen_report = result2, report2
+        chosen.claim_notes.append(
+            f"claim-driven repair improved the scene "
+            f"({len(report.findings)} -> {len(report2.findings)} finding(s))")
     else:
         chosen, chosen_report = result, report  # no improvement: keep the original
+        chosen.claim_notes.append(
+            "claim-driven repair did not improve the scene")
     chosen.claim_notes = list(chosen_report.notes) + [
         f"unresolved: {f['type']} '{f['subject']}' - {f['observed']}"
         for f in chosen_report.findings

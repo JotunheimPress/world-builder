@@ -19,7 +19,7 @@ from engine.claims_grammar import get_claims_grammar
 from engine.llm import Generation, LLMError, complete
 from engine.prompt_builder import _to_chatml
 
-MAX_CLAIMS_TOKENS = 512  # reply budget: claims are small by design
+MAX_CLAIMS_TOKENS = 1024  # reply budget: claims are small by design
 _PROMPT_VERSION = "wb036-claims-1"
 
 
@@ -60,6 +60,9 @@ def build_claims_prompt(user_prompt: str) -> tuple[str, str]:
         " size_tolerance.\n"
         "fragment: copy the exact prompt words the claim comes from (max 160"
         " chars).\n"
+        "size_tolerance claims MUST carry size_a_ft and size_b_ft: the room"
+        " dimensions in feet as the request states them (a 20 by 20 feet room"
+        " -> size_a_ft 20, size_b_ft 20).\n"
         "rules: valid JSON only; no markdown; no comments; extract ONLY what"
         " the request states or clearly implies — do not invent claims; use"
         " absence for things the request says are NOT there; at most 16"
