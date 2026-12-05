@@ -437,6 +437,52 @@ class PipelineContractTests(unittest.TestCase):
         self.assertEqual(r.solver_warnings, [])
 
 
+class ChairAssociationTests(unittest.TestCase):
+    """WB-036 follow: independently placed chairs join the nearest table's
+    furniture_set (the owner expects table+chairs to move as one in the
+    drawio pane)."""
+
+    def test_independent_chairs_associate_with_nearest_table(self):
+        from models.intent import IntentOutput, IntentItem, IntentRoom
+
+        intent = IntentOutput(
+            archetype="tavern",
+            room=IntentRoom(x=6.0, y=3.0, z=6.0),
+            items=[IntentItem(type="round_table", count=1, place="floor"),
+                   IntentItem(type="chair", count=2, place="floor")],
+        )
+        result = solve_intent(intent, user_prompt="a table with two chairs")
+        objs = result.scene_dict["rooms"][0]["objects"]
+        table = next(o for o in objs if o["type"] == "round_table")
+        chairs = [o for o in objs if o["type"] == "chair"]
+        self.assertEqual(len(chairs), 2)
+        for c in chairs:
+            self.assertEqual(c.get("parent_id"), table["id"], c["id"])
+            self.assertEqual(c.get("association"), "furniture_set")
+
+    def test_already_associated_chairs_untouched(self):
+        from models.intent import IntentOutput, IntentItem, IntentRoom
+
+        intent = IntentOutput(
+            archetype="tavern",
+            room=IntentRoom(x=6.0, y=3.0, z=6.0),
+            items=[IntentItem(type="round_table", count=1, place="floor"),
+                   IntentItem(type="chair", count=2, place="floor")],
+        )
+        result = solve_intent(intent, user_prompt="x")
+        objs = result.scene_dict["rooms"][0]["objects"]
+        table = next(o for o in objs if o["type"] == "round_table")
+        # run the pass twice: idempotent — no re-parenting to a different table
+        from engine.solver import associate_furniture_sets
+        before = [(o["id"], o.get("parent_id")) for o in objs
+                  if o["type"] == "chair"]
+        associate_furniture_sets(objs, get_rules().records)
+        after = [(o["id"], o.get("parent_id")) for o in objs
+                 if o["type"] == "chair"]
+        self.assertEqual(before, after)
+        self.assertEqual(table["id"], before[0][1])
+
+
 if __name__ == "__main__":
     unittest.main()
 

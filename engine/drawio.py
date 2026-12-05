@@ -306,7 +306,14 @@ def to_drawio(scene: SceneDescription, title: str = "") -> str:
         group_id = f"grp_{parent_id}"
         out.append(_cell(
             group_id, parent.name,
-            f"rounded=0;html=1;fillColor=none;data-kind=assembly;"
+            # a faint visible treatment: an UNFILLED vertex is only hit-testable
+            # on its border/label in drawio, so the group area was dead — no
+            # hover indicator, and dragging the table moved the child alone
+            # (owner-caught). A filled group area is hot everywhere: hover shows
+            # the group square and dragging it moves the whole assembly.
+            f"rounded=0;html=1;fillColor=#eef2ff;fillOpacity=12;"
+            f"strokeColor=#8a93b8;strokeWidth=1;dashed=1;opacity=70;"
+            f"data-kind=assembly;"
             f"data-parent={parent_id};data-assoc={assoc};",
             layer_id, gx, gy, gw, gh,
         ))

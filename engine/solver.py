@@ -120,6 +120,49 @@ def _safe_id(text: str, fallback: str) -> str:
     return t[:64] or fallback
 
 
+CHAIR_ASSOC_RADIUS = 1.8  # m: chair center to table center (test-pinned)
+
+
+def associate_furniture_sets(objects: list[dict], records: dict,
+                             radius: float = CHAIR_ASSOC_RADIUS) -> int:
+    """WB-036 follow-up: independently placed chairs associate with the
+    nearest table within ring distance. The count_per chair-ring path sets
+    the association itself; this pass catches chairs that arrived as plain
+    floor items (the owner expects table+chairs to move as one assembly in
+    the drawio pane). Deterministic; returns the number newly associated.
+    Objects already associated (or parented) are never touched."""
+    candidates = []
+    for o in objects:
+        if o.get("association") or o.get("parent_id"):
+            continue
+        rec = records.get(o.get("type"))
+        if rec is None:
+            continue
+        # a chair-like candidate: its count_per relation targets a table type
+        targets = {rel["count_per"]["target"] for rel in (rec.relations or [])
+                   if "count_per" in rel and "target" in rel["count_per"]}
+        if targets & {"table", "round_table"}:
+            candidates.append(o)
+    count = 0
+    for chair in candidates:
+        px = chair["position"]["x"]
+        pz = chair["position"]["z"]
+        best = None
+        for o in objects:
+            if o.get("type") not in ("table", "round_table"):
+                continue
+            dx = o["position"]["x"] - px
+            dz = o["position"]["z"] - pz
+            d = (dx * dx + dz * dz) ** 0.5
+            if d <= radius and (best is None or d < best[0]):
+                best = (d, o)
+        if best is not None:
+            chair["parent_id"] = best[1]["id"]
+            chair["association"] = "furniture_set"
+            count += 1
+    return count
+
+
 def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult:
     """Stage-3 proposal: intent -> scene dict (spec R-5). Never raises on
     content; unsatisfiable requests become warnings."""
@@ -619,6 +662,10 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
             f"room full at the {MAX_OBJECTS}-object schema cap; "
             "remaining requested items skipped"
         )
+
+    # WB-036 follow-up: independently placed chairs join the nearest table's
+    # furniture_set so the drawio pane groups them (owner expectation).
+    associate_furniture_sets(objects, records)
 
     # --- assemble -------------------------------------------------------------
     archetype = intent.archetype or "room"

@@ -251,6 +251,18 @@ def build_app():
         # and every save minted a duplicate project folder.
         scenestate.LAST = dict(payload)
         scenestate.LAST["history_id"] = history_id
+        # WB-036 follow: independently placed chairs associate with the
+        # nearest table so restored scenes group in the drawio pane too
+        # (deterministic re-derivation; the stored record is untouched).
+        try:
+            from engine.solver import associate_furniture_sets
+            from engine.rules import get_rules
+            for room in (payload.get("scene") or {}).get("rooms") or []:
+                associate_furniture_sets(room.get("objects") or [],
+                                         get_rules().records)
+        except Exception as e:  # noqa: BLE001 — enrichment is best-effort
+            logging.getLogger(__name__).warning(
+                "restore association pass failed: %r", e)
         return {"ok": True, **payload}
 
     @application.delete("/api/scene/history/{history_id}")
