@@ -35,6 +35,7 @@ def _wizard_study_claims() -> list[dict]:
     return [
         {"type": "size_tolerance", "subject": "room", "count": None,
          "wall": None, "corner": None, "surface": None, "tolerance": 0.2,
+         "size_a_ft": 20.0, "size_b_ft": 20.0,
          "fragment": "about 20 feet by 20 feet square"},
         {"type": "wall_placement", "subject": "window", "count": None,
          "wall": "wall_north", "corner": None, "surface": None,
@@ -69,7 +70,8 @@ class GrammarTests(unittest.TestCase):
     def test_keys_match_claim_models(self):
         """Every quoted JSON key (followed by ':') is a model field."""
         model_keys = {"claims", "type", "subject", "count", "wall",
-                      "corner", "surface", "tolerance", "fragment"}
+                      "corner", "surface", "tolerance", "fragment",
+                      "size_a_ft", "size_b_ft"}
         grammar_keys = set(re.findall(r'q "([a-z_]+)" q ":"',
                                       get_claims_grammar()))
         self.assertTrue(grammar_keys <= model_keys,

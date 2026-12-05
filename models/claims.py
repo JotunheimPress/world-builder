@@ -35,6 +35,8 @@ class Claim(BaseModel):
     corner: str | None = None
     surface: str | None = None
     tolerance: float | None = None
+    size_a_ft: float | None = None
+    size_b_ft: float | None = None
     fragment: str = Field(min_length=1)
 
     @field_validator("type")
@@ -76,6 +78,13 @@ class Claim(BaseModel):
         if v is not None and not (0.01 <= float(v) <= 0.5):
             raise ValueError("tolerance must be 0.01-0.5 (fraction per axis)")
         return None if v is None else round(float(v), 3)
+
+    @field_validator("size_a_ft", "size_b_ft")
+    @classmethod
+    def _check_size_ft(cls, v: float | None) -> float | None:
+        if v is not None and not (1.0 <= float(v) <= 500.0):
+            raise ValueError("size must be 1-500 ft")
+        return None if v is None else round(float(v), 2)
 
     @field_validator("fragment")
     @classmethod
