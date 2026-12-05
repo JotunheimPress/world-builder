@@ -51,6 +51,23 @@ fi
 # ---- Ensure host data dir exists ---------------------------
 mkdir -p "$SCRIPT_DIR/data"
 
+# ---- User data root (jp-parent docs/design-user-data-root.md) ----
+# Pantheon AI Ecosystem passes JOTUNHEIM_USER_ROOT (the host path) and creates it; run by hand
+# it is ~/jotunheimPress. podman can't mount a missing folder, so make sure it exists. The app
+# creates world-builder/ inside it on first save.
+USER_ROOT="${JOTUNHEIM_USER_ROOT:-$HOME/jotunheimPress}"
+mkdir -p "$USER_ROOT"
+
+# ---- Scene-check harness (WB-021, development only) --------
+# Mounted only where it is set up: SCENE_CHECK_DIR names an existing folder, or ~/scene_check
+# exists. Elsewhere (a fresh install, or started from the stack's dashboard, whose $HOME is not
+# yours) it is left out, and the builder watcher skips the sync (service.py).
+SCENE_ARGS=()
+SCENE_DIR="${SCENE_CHECK_DIR:-$HOME/scene_check}"
+if [[ -d "$SCENE_DIR" ]]; then
+  SCENE_ARGS=(-v "$SCENE_DIR:/root/scene_check:z" -e "SCENE_CHECK_DIR=/root/scene_check")
+fi
+
 # ---- Determine network & KoboldCPP URL ---------------------
 if podman network exists "$NETWORK"; then
   NET_ARG="--network=$NETWORK"
@@ -73,10 +90,9 @@ podman run -d \
   -e "KOBOLD_URL=${KOBOLD_URL}" \
   -e "FORTUNA_URL=http://fortuna:8009" \
   -v "$SCRIPT_DIR/data:/app/data:z" \
-  -v "${JOTUNHEIM_USER_ROOT:-$HOME/jotunheimPress}:/root/jotunheimPress:z" \
+  -v "$USER_ROOT:/root/jotunheimPress:z" \
   -e "JOTUNHEIM_USER_ROOT=/root/jotunheimPress" \
-  -v "${SCENE_CHECK_DIR:-$HOME/scene_check}:/root/scene_check:z" \
-  -e "SCENE_CHECK_DIR=/root/scene_check" \
+  "${SCENE_ARGS[@]}" \
   "$IMAGE"
 
 echo ""
