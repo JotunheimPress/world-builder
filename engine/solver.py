@@ -104,6 +104,40 @@ def _in_clear_zones(x: float, z: float, zones: list[tuple]) -> bool:
                for (lo_x, hi_x, lo_z, hi_z) in zones)
 
 
+def _free_spans(occ: list[tuple[float, float]],
+                usable_half: float) -> list[tuple[float, float]]:
+    """Free intervals along one wall between occupied (lo, hi) spans."""
+    spans: list[tuple[float, float]] = []
+    cur = -usable_half
+    for lo, hi in sorted(occ):
+        if lo > cur:
+            spans.append((cur, lo))
+        cur = max(cur, hi)
+    if cur < usable_half:
+        spans.append((cur, usable_half))
+    return spans
+
+
+def _wall_spans(objects: list[dict]) -> dict[str, list[tuple[float, float, str]]]:
+    """WB-037 R-3: RAW along-wall spans (off +/- width/2) derived from the
+    PLACED objects (not the solver's bookkeeping), so a placement path that
+    put an object on a wall without registering is still caught.
+    {wall: [(lo, hi, id)]}. Callers apply the TANGENT_GAP separation and
+    apron inflation themselves - inflating here too would double-count."""
+    spans: dict[str, list[tuple[float, float, str]]] = {}
+    for obj in objects:
+        mount = obj.get("mount") or {}
+        anchor = mount.get("anchor")
+        if not isinstance(anchor, str) or not anchor.startswith("wall"):
+            continue
+        entry = CATALOG.get(obj["type"])
+        width = entry.default_scale[0] if entry else 0.5
+        off = mount.get("offset_along") or 0.0
+        half = width / 2
+        spans.setdefault(anchor, []).append((off - half, off + half, obj["id"]))
+    return spans
+
+
 def _safe_id(text: str, fallback: str) -> str:
     """Sanitize to the schema id rule ^[a-z0-9_]+$ (1-64).
 
@@ -118,6 +152,117 @@ def _safe_id(text: str, fallback: str) -> str:
     if not t[0].isalpha() or not all(c in "abcdefghijklmnopqrstuvwxyz0123456789_" for c in t):
         t = "room_" + t
     return t[:64] or fallback
+
+
+def _wall_violation_ids(objects: list[dict]) -> dict[str, list[str]]:
+    """WB-037 R-3.1: per wall, ids violating the distribution invariant -
+    a span overlapping a neighbor's, or intruding into a door apron zone.
+    Doors are anchors and never victims. Pure; O(n log n) per wall."""
+    spans = _wall_spans(objects)
+    aprons: dict[str, list[tuple[float, float]]] = {}
+    for obj in objects:
+        if obj["type"] != "door":
+            continue
+        m = obj.get("mount") or {}
+        pl = m.get("anchor")
+        if not isinstance(pl, str) or not pl.startswith("wall"):
+            continue
+        w = CATALOG["door"].default_scale[0]
+        off = m.get("offset_along") or 0.0
+        aprons.setdefault(pl, []).append((off - w / 2 - 0.3, off + w / 2 + 0.3))
+    bad: dict[str, set[str]] = {}
+    for pl in sorted(spans):
+        lst = sorted(spans[pl])
+        door_ids = {o["id"] for o in objects
+                    if o["type"] == "door"
+                    and (o.get("mount") or {}).get("anchor") == pl}
+        for i in range(len(lst) - 1):
+            # raw edge gap must be >= TANGENT_GAP (1e-6 float tolerance:
+            # exactly-tangent placements land 1e-16 apart)
+            if lst[i][1] + TANGENT_GAP > lst[i + 1][0] + 1e-6:
+                a, b = lst[i][2], lst[i + 1][2]
+                victim = b if a in door_ids else (
+                    a if b in door_ids else max(a, b))
+                bad.setdefault(pl, set()).add(victim)
+        for lo, hi, oid in lst:
+            if oid in door_ids:
+                continue
+            for alo, ahi in aprons.get(pl, []):
+                if lo < ahi - 1e-6 and hi > alo + 1e-6:
+                    bad.setdefault(pl, set()).add(oid)
+    return {pl: sorted(ids) for pl, ids in bad.items()}
+
+
+def _fixup_wall_distribution(objects: list[dict], lights: list[dict],
+                             size: tuple[float, float, float]) -> list[str]:
+    """WB-037 R-3.2: re-allocate violators into the largest free span that
+    fits (id order, greedy - deterministic). Returns ids that could not be
+    re-allocated anywhere on their wall."""
+    unfixable: list[str] = []
+    by_id = {o["id"]: o for o in objects}
+    for pl in sorted(_wall_violation_ids(objects)):
+        fixed, tangent, wall_len, _ = _wall_axis(pl, size)
+        usable_half = (wall_len - 2 * WALL_MARGIN) / 2
+        for vid in sorted(_wall_violation_ids(objects).get(pl, [])):
+            obj = by_id[vid]
+            width = CATALOG[obj["type"]].default_scale[0]
+            occ2: list[tuple[float, float]] = []
+            for o in objects:
+                if o["id"] == vid:
+                    continue
+                m = o.get("mount") or {}
+                if m.get("anchor") != pl:
+                    continue
+                w2 = CATALOG[o["type"]].default_scale[0]
+                o2 = m.get("offset_along") or 0.0
+                occ2.append((o2 - w2 / 2 - TANGENT_GAP / 2,
+                             o2 + w2 / 2 + TANGENT_GAP / 2))
+            fitting = [sp for sp in _free_spans(occ2, usable_half)
+                       if sp[1] - sp[0] >= width + TANGENT_GAP]
+            if not fitting:
+                unfixable.append(vid)
+                continue
+            lo, hi = max(fitting, key=lambda sp: sp[1] - sp[0])
+            new_off = round((lo + hi) / 2, 3)
+            obj["mount"]["offset_along"] = new_off
+            if tangent == "x":
+                obj["position"]["x"] = new_off
+            else:
+                obj["position"]["z"] = new_off
+            nx_, nz_ = _WALL_NORMAL[pl]
+            for lt in lights:
+                if lt.get("parent_id") == vid:
+                    lt["position"] = (
+                        {"x": new_off + nx_ * 0.3,
+                         "y": lt["position"]["y"], "z": fixed + nz_ * 0.3}
+                        if tangent == "x" else
+                        {"x": fixed + nx_ * 0.3, "y": lt["position"]["y"],
+                         "z": new_off + nz_ * 0.3})
+    return unfixable
+
+
+def _enforce_distribution(objects: list[dict], lights: list[dict],
+                          size: tuple[float, float, float],
+                          warnings: list[str]) -> None:
+    """WB-037 R-3: check the wall distribution invariant on the final
+    placement, fix-up violators, and raise SolverError when stacking cannot
+    be resolved (R-3.3) - a stacked scene never reaches the pane."""
+    bad = _wall_violation_ids(objects)
+    if not bad:
+        return
+    moved = sorted({vid for ids in bad.values() for vid in ids})
+    unfixable = _fixup_wall_distribution(objects, lights, size)
+    still = _wall_violation_ids(objects)
+    if still or unfixable:
+        parts = [f"{pl}: {ids}" for pl, ids in sorted(still.items())]
+        if unfixable:
+            parts.append(f"no free span for {sorted(set(unfixable))}")
+        raise SolverError(
+            "WB-037 wall distribution invariant unsatisfiable after "
+            "fix-up: " + "; ".join(parts))
+    warnings.append(
+        "WB-037 invariant fix-up re-allocated "
+        f"{len(moved)} wall object(s): {moved}")
 
 
 CHAIR_ASSOC_RADIUS = 1.8  # m: chair center to table center (test-pinned)
@@ -164,8 +309,10 @@ def associate_furniture_sets(objects: list[dict], records: dict,
 
 
 def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult:
-    """Stage-3 proposal: intent -> scene dict (spec R-5). Never raises on
-    content; unsatisfiable requests become warnings."""
+    """Stage-3 proposal: intent -> scene dict (spec R-5). Unsatisfiable
+    requests become warnings/deferrals; the one hard failure is the WB-037
+    wall distribution invariant (SolverError when stacked fixtures cannot
+    be resolved by fix-up - a stacked scene never reaches the pane)."""
     rules = get_rules()
     records = rules.records
     warnings: list[str] = []
@@ -217,6 +364,9 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
     lights: list[dict] = []
     zones: list[tuple[float, float, float, float]] = []  # exclusion rects (x0,x1,z0,z1)
     counters: dict[str, int] = {}
+    # WB-037 R-3.1: the 24-object cap legitimately shortens counts, so the
+    # conservation check is skipped when it fires (warning already emitted).
+    room_full = False
 
     def _new(otype: str) -> tuple[dict, str]:
         if len(objects) >= MAX_OBJECTS:
@@ -276,22 +426,17 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
         # into the FREE spans instead of stacking on a door or hearth.
         wall_occupied: dict[str, list[tuple[float, float]]] = {}
 
-        def _free_spans(place: str, usable_half: float) -> list[tuple[float, float]]:
-            occ = sorted(wall_occupied.get(place, []))
-            spans: list[tuple[float, float]] = []
-            cur = -usable_half
-            for lo, hi in occ:
-                if lo > cur:
-                    spans.append((cur, lo))
-                cur = max(cur, hi)
-            if cur < usable_half:
-                spans.append((cur, usable_half))
-            return spans
-
-        def _allocate_center(place: str, usable_half: float) -> float:
-            """Center of the largest free span on this wall (greedy)."""
-            spans = _free_spans(place, usable_half)
-            lo, hi = max(spans, key=lambda sp: sp[1] - sp[0])
+        def _allocate_center(place: str, usable_half: float,
+                             need: float = 0.0) -> float | None:
+            """Center of the largest free span that fits `need` metres along
+            the wall (greedy); None when nothing fits (WB-037 R-2.2: callers
+            defer instead of stacking or crashing on an exhausted wall)."""
+            fitting = [sp for sp in _free_spans(wall_occupied.get(place, []),
+                                                usable_half)
+                       if sp[1] - sp[0] >= need]
+            if not fitting:
+                return None
+            lo, hi = max(fitting, key=lambda sp: sp[1] - sp[0])
             return (lo + hi) / 2
 
         # --- fireplaces (floor-mounted, wall-backed) + their clear zones --------
@@ -333,7 +478,17 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
             # resolution-time apron slide becomes a no-op).
             offs = []
             for _i in range(n):
-                off = _allocate_center(place, usable / 2)
+                # WB-037: width-aware allocation; the registration span uses
+                # +/- 0.25 margins, so a fitting span needs width + 0.5.
+                off = _allocate_center(place, usable / 2,
+                                       entry.default_scale[0] + 0.5)
+                if off is None:
+                    warnings.append(
+                        f"fireplace: no free span left on {place} for "
+                        f"{n - _i} more unit(s)")
+                    _defer("fireplace", n - _i, place,
+                           f"no wall space on {place} beside existing fixtures")
+                    break
                 offs.append(off)
                 wall_occupied.setdefault(place, []).append(
                     (off - entry.default_scale[0] / 2 - 0.25,
@@ -411,7 +566,8 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
                     _defer(it.type, it.count, place,
                            "wall is fully occupied")
                     continue
-                offs = None
+                flank_off: float | None = None
+                offs: list[float] | None = None
                 if it.type == "door":
                     offs = [((i - (n - 1) / 2.0) * (width + 1.0)) for i in range(n)]
                 elif (it.type in {p.a for p in intent.pairs if p.kind == "flank"}
@@ -419,21 +575,39 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
                     # WB-034: honor the intent's flank pair, but only if the
                     # span is free (the hearth may already reserve this wall);
                     # try both sides before falling back to allocation.
+                    # 1e-6 tolerance: abutting spans are exactly tangent in
+                    # the intent but land 1e-16 apart in floats.
                     dz = next(d for d in door_pos if d[2] == place)
                     for side in (1.0, -1.0):
                         flank = dz[0] + side * (dz[1] / 2 + width / 2 + TANGENT_GAP)
-                        lo, hi = flank - width / 2, flank + width / 2
-                        if all(hi <= olo or lo >= ohi for olo, ohi in occ):
-                            offs = [flank]
-                            n = 1
+                        lo = flank - width / 2 - TANGENT_GAP / 2
+                        hi = flank + width / 2 + TANGENT_GAP / 2
+                        if all(hi <= olo + 1e-6 or lo >= ohi - 1e-6
+                               for olo, ohi in occ):
+                            # WB-037 R-1.2/R-2.1: the pair fixes exactly ONE
+                            # unit and its span registers unconditionally;
+                            # surplus units spread below (R-2.2) - none vanish.
+                            flank_off = flank
+                            occ.append((lo, hi))
                             break
                 if offs is None:
-                    # WB-034 wall-slot allocation: largest free span center per
-                    # item (greedy), instead of blind centering that stacked
-                    # fixtures onto doors/hearths (the 175926 run).
-                    offs = []
-                    for _i in range(n):
-                        off = _allocate_center(place, usable_half)
+                    offs = [] if flank_off is None else [flank_off]
+                    spread = n - len(offs)
+                    for _i in range(spread):
+                        # WB-034 wall-slot allocation: largest free span center
+                        # per item (greedy), instead of blind centering that
+                        # stacked fixtures onto doors/hearths (the 175926 run).
+                        # WB-037 R-2.2: width-aware - units that cannot fit
+                        # defer with a warning instead of stacking/crashing.
+                        off = _allocate_center(place, usable_half,
+                                               width + TANGENT_GAP)
+                        if off is None:
+                            warnings.append(
+                                f"{it.type}: no free span left on {place} for "
+                                f"{spread - _i} more unit(s)")
+                            _defer(it.type, spread - _i, place,
+                                   f"no wall space on {place} beside existing fixtures")
+                            break
                         offs.append(off)
                         occ.append((off - width / 2 - TANGENT_GAP / 2,
                                     off + width / 2 + TANGENT_GAP / 2))
@@ -658,10 +832,37 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
                 )
 
     except _RoomFull:
+        room_full = True
         warnings.append(
             f"room full at the {MAX_OBJECTS}-object schema cap; "
             "remaining requested items skipped"
         )
+
+    # --- WB-037 R-3: post-solve distribution invariant ----------------------
+    # Conservation first (R-3.1): every requested unit is placed or honestly
+    # deferred - vanished units (the old flank truncation) surface in
+    # needs_placement instead of disappearing silently.
+    if not room_full:
+        placed_by: dict[str, int] = {}
+        for obj in objects:
+            placed_by[obj["type"]] = placed_by.get(obj["type"], 0) + 1
+        deferred_by: dict[str, int] = {}
+        for np_entry in needs_placement:
+            deferred_by[np_entry["type"]] = (
+                deferred_by.get(np_entry["type"], 0) + np_entry["count"])
+        for it in intent.items:
+            got = placed_by.get(it.type, 0) + deferred_by.get(it.type, 0)
+            if got < it.count:
+                missing = it.count - got
+                warnings.append(
+                    f"{it.type}: {missing} requested unit(s) could not be "
+                    f"placed (placed {placed_by.get(it.type, 0)}); moved to "
+                    "needs-placement")
+                _defer(it.type, missing, it.place or "unspecified",
+                       "conservation check: units were lost in placement")
+    # Geometry second (R-3.2/R-3.3): overlaps / apron intrusions are fix-up
+    # re-allocated; unresolvable stacking raises instead of reaching the pane.
+    _enforce_distribution(objects, lights, size, warnings)
 
     # WB-036 follow-up: independently placed chairs join the nearest table's
     # furniture_set so the drawio pane groups them (owner expectation).

@@ -18,6 +18,7 @@ import json
 import os
 import sys
 import tempfile
+from datetime import datetime
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -73,7 +74,10 @@ class UserRootTests(unittest.TestCase):
         r = client.post("/api/plan/save", json=_SAVE)
         self.assertTrue(r.json()["ok"], r.text)
         project_dir = r.json()["project_dir"]
-        self.assertTrue(project_dir.startswith("test-tavern-20261204"),
+        # the stamp is the mint date - compute it, don't hardcode (the
+        # hardcoded 20261204 broke at midnight)
+        today = datetime.now().strftime("%Y%m%d")
+        self.assertTrue(project_dir.startswith(f"test-tavern-{today}"),
                         project_dir)
         d = Path(_TMP) / "world-builder" / project_dir / "drawio"
         snapshots = list(d.glob("*.drawio"))

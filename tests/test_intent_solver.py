@@ -129,11 +129,16 @@ class SolverTests(unittest.TestCase):
         self.assertEqual(door.mount.anchor, "wall_south")
 
     def test_flank_windows_beside_door(self):
+        """WB-037 R-2.1: the flank pair fixes ONE window beside the door;
+        the surplus unit spreads along the wall (silent truncation removed)."""
         windows = [o for o in self.objects.values() if o.type == "window"]
-        self.assertEqual(len(windows), 1)  # flank pair places one beside the door
+        self.assertEqual(len(windows), 2)
         door = next(o for o in self.objects.values() if o.type == "door")
-        self.assertAlmostEqual(abs(windows[0].mount.offset_along - door.mount.offset_along),
-                               1.2 / 2 + 1.8 / 2 + 0.5, places=2)
+        flank = 1.2 / 2 + 1.8 / 2 + 0.5
+        beside = [w for w in windows
+                  if abs(abs(w.mount.offset_along - door.mount.offset_along)
+                         - flank) < 0.01]
+        self.assertEqual(len(beside), 1)  # exactly one flanks the door
 
     def test_no_overlaps_in_free_floor(self):
         """Resolved positions of solid floor objects must not overlap."""
