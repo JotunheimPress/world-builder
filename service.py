@@ -420,11 +420,17 @@ def build_app():
         # on The Wizard's Study). The Title-slug reuse in mint_project_dir
         # keeps folders stable where identity is genuinely lost.
         project_dir = (scenestate.LAST or {}).get("project_dir")
+        source = "LAST"
         if not project_dir:
             project_dir = userdata.mint_project_dir(
                 title or scene.get("name") or "")
+            source = "minted"
         if scenestate.LAST is not None:
             scenestate.LAST["project_dir"] = project_dir
+        logging.getLogger(__name__).info(
+            "plan_save: hid=%r title=%r project_dir=%r (%s)",
+            (scenestate.LAST or {}).get("history_id"), title, project_dir,
+            source)
         if title and scenestate.LAST is not None:
             scenestate.LAST["project_title"] = title
             # the Title travels with the lineage: patch the history record
@@ -557,7 +563,7 @@ def build_app():
         return {"ok": True, "file": target.name, "inbox": str(inbox)}
 
     @application.get("/api/scene/outbox")
-    def outbox_status():
+    def outbox_status(after_mtime: float | None = None):
         """Build status for the UI's sent->built poll (Step C).
 
         Reports the newest scene dir under SCENE_OUTBOX (same env contract
@@ -573,11 +579,19 @@ def build_app():
         if not dirs:
             return {"ok": True, "scene_id": None, "tscn": False}
         newest = dirs[-1]
+        # WB-036 fix: an optional after_mtime lets the UI's build poll ignore
+        # STALE builds — the old code matched any same-slug dir with a tscn,
+        # so a previous build of the same scene name was reported as the new
+        # one ("built: study-20261204-223138" for a fresh Build).
+        if after is not None:
+            newer = [d for d in dirs if d.stat().st_mtime > after]
+            newest = newer[-1] if newer else None
         return {
             "ok": True,
-            "scene_id": newest.name,
-            "tscn": (newest / "scene_001.tscn").exists(),
-            "dir": str(newest),
+            "scene_id": newest.name if newest else None,
+            "tscn": bool(newest and (newest / "scene_001.tscn").exists()),
+            "dir": str(newest) if newest else None,
+            "mtime": newest.stat().st_mtime if newest else None,
         }
 
     return application

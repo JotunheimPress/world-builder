@@ -732,13 +732,23 @@ class WorldBuilder(MainWindow):
         self._flash(f"Sent to builder: {data['file']} — waiting for build…", ok=None)
         # Poll the outbox for the matching scene-id; the watcher builds
         # asynchronously, so the .tscn path only becomes known here.
+        # WB-036 fix: capture the newest outbox mtime BEFORE sending — the
+        # poll then ignores STALE builds of the same scene name (the old
+        # code reported a previous build as the new one).
+        after_mtime = 0.0
+        try:
+            pre = await pyfetch("/api/scene/outbox")
+            pre_ob = await pre.json()
+            after_mtime = float(pre_ob.get("mtime") or 0.0)
+        except Exception:  # noqa: BLE001 — poll without the filter
+            after_mtime = 0.0
         slug = (
             re.sub(r"[^a-z0-9]+", "-", self._scene_name.lower()).strip("-") or "scene"
         )
         for _ in range(15):
             await asyncio.sleep(1.0)
             try:
-                poll = await pyfetch("/api/scene/outbox")
+                poll = await pyfetch(f"/api/scene/outbox?after_mtime={after_mtime}")
                 ob = await poll.json()
             except Exception:  # noqa: BLE001 — transient; keep polling
                 continue
