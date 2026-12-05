@@ -58,7 +58,7 @@ records:
     relations:
       - spaced: {on: same_wall, min_gap: 1.5}
   - type: torch
-    aliases: []
+    aliases: [brazier]
     size: {w: 0.2, h: 0.5, d: 0.2}
     mount: {anchor: wall_north, relation: adjacent, height: 1.9}
     mount_height_range: [1.8, 2.2]
