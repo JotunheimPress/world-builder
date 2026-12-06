@@ -31,7 +31,7 @@ string ::= q ( [^"\\] | "\\" ( ["\\bfnrt] | "u" [0-9a-fA-F]{4} ) )* q
 
 RECORD_GBNF = r'''
 q ::= ["]
-root ::= "{" q "set" q ":" setBody "}"
+root ::= "{" q "set" q ":" "{" setBody "}" "}"
 setBody ::= setMember ("," setMember){0,7}
 setMember ::= q "purpose" q ":" string | q "size" q ":" string | q "mood" q ":" string | q "light" q ":" string | q "materials" q ":" string | q "objects" q ":" stringArray | q "occupants" q ":" stringArray | q "exits" q ":" stringArray
 stringArray ::= "[" string ("," string){0,7} "]"

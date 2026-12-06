@@ -156,12 +156,30 @@ class LoopTests(EngineTestCase):
         self.assertEqual(self.state.calls[0]["stage"], "ask")
 
     def test_ask_requires_2_3_options(self) -> None:
-        self.llm.push(q("What happens here?", ["only one"]))
+        self.llm.push(q("What happens here?", ["only one"]))  # attempt 0
+        self.llm.push(q("What happens here?", ["only one"]))  # attempt 1
         with self.assertRaises(creator.CreatorError):
             creator.ask(self.state)
         self.assertEqual(self.state.turns, [])
         self.assertEqual(self.state.working, "")
         self.assertNotEqual(self.state.aspects["purpose"].status, "yours")
+
+    def test_ask_retries_once_after_a_bad_reply(self) -> None:
+        self.llm.push("not json at all")            # attempt 0
+        self.llm.push(QUESTION)                     # attempt 1 succeeds
+        turn = creator.ask(self.state)
+        self.assertEqual(turn.aspect, "purpose")
+        self.assertEqual(len(self.state.calls), 2)  # both on success
+        self.assertEqual(len(self.state.turns), 1)
+
+    def test_ask_two_failures_raise_and_stay_clean(self) -> None:
+        self.llm.push("garbage one")
+        self.llm.push("garbage two")
+        with self.assertRaises(creator.CreatorError):
+            creator.ask(self.state)
+        self.assertEqual(self.state.working, "")
+        self.assertEqual(self.state.turns, [])
+        self.assertEqual(self.state.calls, [])
 
     def test_answer_sets_yours_and_advances(self) -> None:
         self.llm.push(QUESTION)
@@ -173,13 +191,17 @@ class LoopTests(EngineTestCase):
         self.assertEqual(st.value, "a feast hall")
         self.assertEqual(self.state.current, "size")
 
-    def test_answer_side_fields_also_yours(self) -> None:
+    def test_side_fields_not_settled_by_record(self) -> None:
+        """R-3.4b (live e2e lesson): the record call settles ONLY the asked
+        aspect — invented side values are dropped."""
         self.llm.push(QUESTION)
         creator.ask(self.state)
-        self.llm.push(r(purpose="a feast hall", mood="warm and loud"))
-        creator.answer(self.state, "a feast hall, warm and loud")
+        self.llm.push(r(purpose="a feast hall", mood="invented mood",
+                        objects=["invented object"]))
+        creator.answer(self.state, "a feast hall")
         self.assertEqual(self.state.aspects["purpose"].status, "yours")
-        self.assertEqual(self.state.aspects["mood"].status, "yours")
+        self.assertEqual(self.state.aspects["mood"].status, "open")
+        self.assertEqual(self.state.aspects["objects"].status, "open")
         self.assertEqual(self.state.current, "size")
 
     def test_answer_retry_then_error_leaves_state_unchanged(self) -> None:
@@ -192,6 +214,26 @@ class LoopTests(EngineTestCase):
             creator.answer(self.state, "whatever")
         self.assertEqual(self.state.model_dump_json(), before)
         self.assertEqual(self.state.working, "")
+
+    def test_invalid_side_field_dropped_asked_kept(self) -> None:
+        """R-3.4a (live e2e lesson): the model overreaching on a side guess
+        must not kill the user's answer."""
+        self.llm.push(QUESTION)
+        creator.ask(self.state)
+        self.llm.push(r(purpose="a feast hall", light=""))
+        creator.answer(self.state, "a feast hall")
+        self.assertEqual(self.state.aspects["purpose"].status, "yours")
+        self.assertEqual(self.state.aspects["light"].status, "open")
+        self.assertEqual(self.state.current, "size")
+
+    def test_invalid_asked_value_still_fails(self) -> None:
+        self.llm.push(QUESTION)
+        creator.ask(self.state)
+        self.llm.push(r(purpose=""))       # attempt 0
+        self.llm.push(r(purpose=""))       # attempt 1 -> CreatorError
+        with self.assertRaises(creator.CreatorError):
+            creator.answer(self.state, "something")
+        self.assertEqual(self.state.aspects["purpose"].status, "open")
 
     def test_skip_marks_skipped(self) -> None:
         self.llm.push(QUESTION)

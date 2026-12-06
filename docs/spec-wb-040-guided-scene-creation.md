@@ -67,6 +67,16 @@ extraction, solver, claims, Build) plus a structured draft of what was settled
 - **R-3.4** Every value from the record call is validated against its aspect's shape
   (length caps, list-item caps) before it is kept; on schema failure: one retry with
   the error appended, then `CreatorError`.
+- **R-3.4a** (amendment, live e2e 2026-12-06): the asked aspect's value
+  validates strictly (retry, then error); an invalid SIDE field from the
+  record call is **dropped, not fatal** — the model overreaching on a side
+  guess must not kill the user's answer. The record prompt forbids null/empty
+  side values outright.
+- **R-3.4b** (amendment, live e2e 2026-12-06): the record call settles
+  **only the asked aspect**. Letting it settle side fields let the model
+  invent whole aspects from a terse answer (one size answer produced mood,
+  light and objects — the interview short-circuited). Multi-fill stays
+  where it is grounded in a document: the source digest (R-3.7).
 - **R-3.5** Provenance is total: an answer → `yours`; You decide → `ai`; skip →
   `skipped`; source fill → `source` (`note` = source name). No field is ever written
   without a status.
@@ -150,6 +160,11 @@ extraction, solver, claims, Build) plus a structured draft of what was settled
   ChatML wrap, `max_length` 600 (ask) / 800 (record) — npc_maker's measured
   budgets; every call appends its `Generation` record to the interview
   (`stage="ask" | "record"`) for diagnostics.
+- **R-3.3a / R-8.1a** (amendment, live e2e 2026-12-06): `ask` gets the same
+  single retry round as `record` (error appended, then `CreatorError`), and
+  the ask budget is raised 600 → 900: title-grounded questions with three
+  verbose suggestions truncated at 600 (npc_maker's measured figure) and a
+  truncated reply is an unparseable prefix, not a question.
 - **R-8.2** `CreatorError` messages are user-presentable; the UI shows the message
   and the interview stays usable — retry the step.
 - **R-8.3** Prompt versions `wb040-ask-1` / `wb040-record-1`.

@@ -32,7 +32,7 @@ from engine.llm import DEFAULT_BASE_URL, Generation, complete
 
 import userdata
 
-ASK_TOKENS = 600        # npc_maker's measured budget: a question cut at 220, whole at 600
+ASK_TOKENS = 900        # live-measured 2026-12-06: title-grounded, three-verbose-option questions outran npc_maker's 600 (truncated = unparseable)
 RECORD_TOKENS = 800
 MAX_TURNS_SHOWN = 12    # recent turns in a prompt; the draft is the memory
 ASK_VERSION = "wb040-ask-1"
@@ -133,9 +133,9 @@ RECORD_RULES = (
     "exits, materials. A text aspect's value is one string (max 600\n"
     "chars); a list aspect's value is an array of short phrases (max 8,\n"
     "each max 600 chars).\n"
-    "- Set the asked aspect from the user's answer.\n"
-    "- You may ALSO set other aspects the answer clearly covers.\n"
-    "- Never invent what the answer does not give.\n"
+    "- Set ONLY the asked aspect, from the user's answer.\n"
+    "- Do not set any other aspect, even if the answer seems to touch\n"
+    "  it — other aspects get their own questions.\n"
     "- Valid JSON only; no markdown; no comments."
 )
 
@@ -160,7 +160,9 @@ def build_ask_prompt(state: Interview, aspect: Aspect) -> str:
         f"{ASK_RULES}\n\n"
         f"Settled so far:\n{settled}\n\n"
         f"Conversation so far:\n{history}\n\n"
-        f"Ask the question about {aspect.label} now ({aspect.hint})."
+        f"The scene being planned: {state.title.strip() or '(not named yet)'}.\n\n"
+        f"Ask the question about {aspect.label} now ({aspect.hint}).\n"
+        f"Suggestions must fit that kind of scene."
     )
 
 
@@ -232,10 +234,16 @@ def _validate_value(aspect: Aspect, value: Any) -> Any:
     return out
 
 
-def validated_set(doc: Any, asked: Optional[str] = None) -> dict[str, Any]:
+def validated_set(doc: Any, asked: Optional[str] = None,
+                  *, lenient_side: bool = False) -> dict[str, Any]:
     """The record call's `set` object, every value checked (R-3.4). Raises
     ValueError with a short reason for the retry round. `asked` is None for
-    digest calls (no single asked aspect — any non-empty set is fine)."""
+    digest calls (no single asked aspect — any non-empty set is fine).
+
+    `lenient_side` (the record call's live behavior, 2026-12-06): the ASKED
+    aspect validates strictly — its failure retries, then errors — but an
+    invalid SIDE field is dropped, not fatal: the model overreaching on a
+    side guess must not kill the user's answer."""
     """The record call's `set` object, every value checked (R-3.4). Raises
     ValueError with a short reason for the retry round."""
     if not isinstance(doc, dict) or not isinstance(doc.get("set"), dict):
@@ -250,7 +258,12 @@ def validated_set(doc: Any, asked: Optional[str] = None) -> dict[str, Any]:
         aspect = ASPECTS.get(key)
         if aspect is None:
             raise ValueError(f'unknown aspect key "{key}"')
-        out[key] = _validate_value(aspect, value)
+        try:
+            out[key] = _validate_value(aspect, value)
+        except ValueError:
+            if lenient_side and key != asked:
+                continue          # dropped: the model overreached a side field
+            raise
     return out
 
 
@@ -288,7 +301,13 @@ def _record_call(state: Interview, aspect: Aspect, text: str, *, decide: bool,
                        seed=seed)
         gens.append(gen)
         try:
-            settled = validated_set(parse_json(gen.text), aspect.key)
+            settled = validated_set(parse_json(gen.text), aspect.key,
+                                    lenient_side=True)
+            # R-3.4b (live e2e 2026-12-06): the record call settles ONLY the
+            # asked aspect — the model invented whole aspects from a terse
+            # answer when allowed side fields. Multi-fill stays where it is
+            # grounded: the source digest.
+            settled = {k: v for k, v in settled.items() if k == aspect.key}
         except ValueError as e:
             if attempt == 0:
                 error = str(e)
@@ -331,8 +350,9 @@ def _advance(state: Interview) -> None:
 
 def ask(state: Interview, base_url: str = DEFAULT_BASE_URL,
         seed: Optional[int] = None) -> InterviewTurn:
-    """One AI question about the current aspect (spec R-3.3). The state is
-    unchanged on failure (R-3.8)."""
+    """One AI question about the current aspect (spec R-3.3, with one
+    retry round like the record call). The state is unchanged on failure
+    (R-3.8)."""
     aspect = (ASPECTS.get(state.current) if state.current
               else next_aspect(state))
     if aspect is None:
@@ -340,30 +360,49 @@ def ask(state: Interview, base_url: str = DEFAULT_BASE_URL,
             "nothing left to ask — the covered aspects are done; press "
             f"{GENERATE_NOW}.")
     state.working = f"Asking about the {aspect.label.lower()}..."
-    try:
-        gen = complete(build_ask_prompt(state, aspect), base_url=base_url,
-                       max_length=ASK_TOKENS,
-                       grammar=creator_grammar.get_question_grammar(),
-                       stage="ask", prompt_version=ASK_VERSION, seed=seed)
+    grammar = creator_grammar.get_question_grammar()
+    error = ""
+    gens: list[Generation] = []
+    for attempt in (0, 1):
+        prompt = build_ask_prompt(state, aspect)
+        if error:
+            prompt += (f"\n\nYour previous reply was unusable ({error}).\n"
+                       "Reply again: ONE complete JSON object.")
+        try:
+            gen = complete(prompt, base_url=base_url,
+                           max_length=ASK_TOKENS,
+                           grammar=grammar, stage="ask",
+                           prompt_version=ASK_VERSION, attempt=attempt,
+                           seed=seed)
+        except Exception as e:  # noqa: BLE001 — transport failure: no retry
+            state.working = ""          # R-3.8: the marker never sticks
+            raise CreatorError(
+                f"the question step failed ({e}) — try again.") from e
+        gens.append(gen)
         doc = parse_json(gen.text)
-        if not isinstance(doc, dict):
-            raise ValueError("not a JSON object")
-        question = doc.get("question")
-        options = doc.get("options")
-        if not isinstance(question, str) or not question.strip():
-            raise ValueError('"question" must be a non-empty string')
-        if (not isinstance(options, list)
-                or not (2 <= len(options) <= 3)
-                or not all(isinstance(o, str) and o.strip() for o in options)):
-            raise ValueError('"options" must be 2-3 non-empty strings')
-    except CreatorError:
-        state.working = ""
-        raise
-    except Exception as e:  # noqa: BLE001 — one message for the user
-        state.working = ""
-        raise CreatorError(f"the question step failed ({e}) — try again.") from e
+        try:
+            if not isinstance(doc, dict):
+                raise ValueError("not a JSON object")
+            question = doc.get("question")
+            options = doc.get("options")
+            if not isinstance(question, str) or not question.strip():
+                raise ValueError('"question" must be a non-empty string')
+            if (not isinstance(options, list)
+                    or not (2 <= len(options) <= 3)
+                    or not all(isinstance(o, str) and o.strip()
+                               for o in options)):
+                raise ValueError('"options" must be 2-3 non-empty strings')
+        except ValueError as e:
+            if attempt == 0:
+                error = str(e)
+                continue
+            state.working = ""
+            raise CreatorError(
+                f"the question step failed ({e}) — try again.") from e
+        break
+    for g in gens:                 # call records land on success only
+        _log_call(state, g)
     state.working = ""
-    _log_call(state, gen)
     turn = InterviewTurn(role="ai", text=question.strip(),
                          options=[o.strip() for o in options],
                          aspect=aspect.key)

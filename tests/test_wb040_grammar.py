@@ -66,6 +66,25 @@ class RecordGrammarBindingTests(unittest.TestCase):
                       self.grammar)
 
 
+class StructureTests(unittest.TestCase):
+    """The live e2e caught this class (2026-12-06): the record root lacked
+    the nested braces around the members, so the grammar legally forced
+    {"set":"purpose":...} — grammar-legal, invalid JSON."""
+
+    def test_record_root_nests_the_set_object(self) -> None:
+        g = creator_grammar.get_record_grammar()
+        root = next(ln for ln in g.splitlines() if ln.startswith("root"))
+        self.assertIn('":" "{" setBody "}" "}"', root)
+
+    def test_question_root_is_flat(self) -> None:
+        g = creator_grammar.get_question_grammar()
+        root = next(ln for ln in g.splitlines() if ln.startswith("root"))
+        self.assertEqual(
+            root,
+            'root ::= "{" q "question" q ":" string "," q "options" q ":"'
+            ' optionsArray "}"')
+
+
 class NoRuntimeGenerationTests(unittest.TestCase):
     """The WB-008 directive: the grammar text is static — no schema
     introspection builds it."""
