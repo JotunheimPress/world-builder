@@ -592,8 +592,8 @@ def build_app():
         # STALE builds — the old code matched any same-slug dir with a tscn,
         # so a previous build of the same scene name was reported as the new
         # one ("built: study-20261204-223138" for a fresh Build).
-        if after is not None:
-            newer = [d for d in dirs if d.stat().st_mtime > after]
+        if after_mtime is not None:
+            newer = [d for d in dirs if d.stat().st_mtime > after_mtime]
             newest = newer[-1] if newer else None
         return {
             "ok": True,
