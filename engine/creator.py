@@ -232,7 +232,10 @@ def _validate_value(aspect: Aspect, value: Any) -> Any:
     return out
 
 
-def validated_set(doc: Any, asked: str) -> dict[str, Any]:
+def validated_set(doc: Any, asked: Optional[str] = None) -> dict[str, Any]:
+    """The record call's `set` object, every value checked (R-3.4). Raises
+    ValueError with a short reason for the retry round. `asked` is None for
+    digest calls (no single asked aspect — any non-empty set is fine)."""
     """The record call's `set` object, every value checked (R-3.4). Raises
     ValueError with a short reason for the retry round."""
     if not isinstance(doc, dict) or not isinstance(doc.get("set"), dict):
@@ -240,7 +243,7 @@ def validated_set(doc: Any, asked: str) -> dict[str, Any]:
     members = doc["set"]
     if not members:
         raise ValueError('"set" is empty')
-    if asked not in members:
+    if asked is not None and asked not in members:
         raise ValueError(f'"set" must include the asked aspect "{asked}"')
     out: dict[str, Any] = {}
     for key, value in members.items():
@@ -626,3 +629,114 @@ def save_definition(project_dir: str, state: Interview, prompt: str,
     path.write_text(json.dumps(doc, indent=2, ensure_ascii=False),
                     encoding="utf-8")
     return path
+
+# ---------------------------------------------------------------------------
+# R-7.1 — live state IO (<project>/interview.json) and source text storage
+# ---------------------------------------------------------------------------
+INTERVIEW_FILE = "interview.json"
+SOURCE_DIR = "interview_sources"
+
+
+def load_state(project_dir: str) -> Optional[Interview]:
+    """The project's live interview state, or None when none was started
+    (spec R-7.1: `<project>/interview.json`)."""
+    path = userdata.project_path(project_dir) / INTERVIEW_FILE
+    if not path.is_file():
+        return None
+    try:
+        return Interview.model_validate_json(
+            path.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001 — a corrupt state is user-facing
+        raise CreatorError(
+            f"the interview state file is damaged ({e}) — delete "
+            f"{INTERVIEW_FILE} in the project folder to start over.") from e
+
+
+def store_state(project_dir: str, state: Interview) -> Path:
+    """Persist the live state (including the `working` marker) — the step
+    that outlives a dropped stream (spec R-7.4)."""
+    state.updated_at = datetime.now().isoformat(timespec="seconds")
+    path = userdata.project_path(project_dir) / INTERVIEW_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(state.model_dump_json(indent=2), encoding="utf-8")
+    return path
+
+
+def save_source_text(project_dir: str, source: InterviewSource,
+                     text: str) -> Path:
+    """A source's raw text beside the state (`interview_sources/<id>.txt`)."""
+    d = userdata.project_path(project_dir) / SOURCE_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / f"{source.id}.txt"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+# ---------------------------------------------------------------------------
+# R-3.7/R-7 — the source digest (reuses the record grammar: a text aspect's
+# note is one string, a list aspect's note is an array of phrases — so
+# validated_set checks digest output with the exact same code path)
+# ---------------------------------------------------------------------------
+DIGEST_TOKENS = 900
+DIGEST_VERSION = "wb040-digest-1"
+
+DIGEST_RULES = (
+    "You read a reference document for an interview that plans a single\n"
+    "room for a 3D scene builder. Reply with ONE JSON object and nothing\n"
+    "else:\n"
+    '{"set": {aspect_key: value, ...}}\n'
+    "Keys must be from: purpose, size, mood, light, objects, occupants,\n"
+    "exits, materials. A text aspect's value is ONE string saying what the\n"
+    "document states about it; a list aspect's value is an array of short\n"
+    "phrases (max 8, each max 600 chars), one per item the document lists.\n"
+    "- Record ONLY what the document states. Never invent, never fill gaps\n"
+    "  from your own imagination (the READ_THEN_ASK rule).\n"
+    "- Omit every aspect the document says nothing about.\n"
+    '- An empty {"set": {}} is a valid reply when the document is not\n'
+    "  about the scene.\n"
+    "- Valid JSON only; no markdown; no comments."
+)
+
+
+def build_digest_prompt(state: Interview, name: str, text: str) -> str:
+    settled = "\n".join(_draft_lines(state)) or "(nothing settled yet)"
+    return (
+        f"{DIGEST_RULES}\n\n"
+        f"Settled so far (do not contradict these; note conflicts as part\n"
+        f"of the value text):\n{settled}\n\n"
+        f"The document, {name!r}:\n{text}"
+    )
+
+
+def digest_source(state: Interview, name: str, text: str,
+                  base_url: str = DEFAULT_BASE_URL,
+                  seed: Optional[int] = None) -> InterviewSource:
+    """Read one source document: the digest call notes what it says per
+    aspect, open aspects are filled as `source` (READ_THEN_ASK — never
+    invented), and the interview advances (spec R-3.7). The state is
+    unchanged on failure (R-3.8)."""
+    state.working = f"Reading {name}..."
+    try:
+        gen = complete(build_digest_prompt(state, name, text),
+                       base_url=base_url, max_length=DIGEST_TOKENS,
+                       grammar=creator_grammar.get_record_grammar(),
+                       stage="digest", prompt_version=DIGEST_VERSION,
+                       seed=seed)
+        values = validated_set(parse_json(gen.text), asked=None)
+    except CreatorError:
+        state.working = ""
+        raise
+    except Exception as e:  # noqa: BLE001 — one message for the user
+        state.working = ""
+        raise CreatorError(
+            f"reading {name} failed ({e}) — try again.") from e
+    source = InterviewSource(
+        name=name, chars=len(text),
+        notes={k: (v if isinstance(v, list) else [v])
+               for k, v in values.items()},
+        digested=True)
+    state.sources.append(source)
+    state.working = ""
+    _log_call(state, gen)
+    after_source(state, source)
+    return source

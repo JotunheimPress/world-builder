@@ -46,6 +46,7 @@ from ui.plan_view import PlanView
 from ui.themes import apply as apply_theme
 from ui.themes import current as current_theme
 from ui.themes import picker_html
+from bff.creator import Creator
 from bff.generate import Generate
 
 # NB: wapyt ships notifications as the SUBPACKAGE wapyt.message; the
@@ -54,6 +55,13 @@ from bff.generate import Generate
 from wapyt.message import toast
 
 APP_ENTRYPOINT = "WorldBuilder"
+
+
+def _esc(text) -> str:
+    """HTML-escape for interview-rendered strings (labels, answers)."""
+    return (str(text or "").replace("&", "&amp;")
+            .replace("<", "&lt;").replace(">", "&gt;")
+            .replace('"', "&quot;"))
 
 
 class WorldBuilder(MainWindow):
@@ -65,7 +73,7 @@ class WorldBuilder(MainWindow):
         ]),
     ])
 
-    SCREENS = ("scene", "plan", "confirm", "history")
+    SCREENS = ("scene", "create", "plan", "confirm", "history")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -88,6 +96,14 @@ class WorldBuilder(MainWindow):
         # opinions are ALWAYS ON — the checkbox is gone. Identical prompt
         # skips the repeat opinion (same scene, no new opinion needed).
         self._last_auto_id: str | None = None  # prompt|seed identity (WB-030)
+        # WB-040: the guided interview — the project dir it belongs
+        # to, the live state, the server-sent aspect labels, the
+        # review payload, and the busy guard
+        self._creator_project: str | None = None
+        self._creator_state: dict | None = None
+        self._creator_labels: dict = {}
+        self._creator_review: dict | None = None
+        self._creator_busy = False
         self._needs_placement: list[dict] = []  # WB-031 R-2.2 (needs tray)
         # WB-031 R-3 (user feedback): history screen state — the generation
         # this staging scene came from (sent to the builder with Build so the
@@ -149,6 +165,8 @@ class WorldBuilder(MainWindow):
             items=[
                 SidebarHeading(label="Builder"),
                 SidebarItem(id="scene", label="Scene", icon="mdi-text-box-edit-outline"),
+                SidebarItem(id="create", label="Guided Scene",
+                                icon="mdi-chat-question-outline"),
                 SidebarItem(id="plan", label="Plan", icon="mdi-vector-square"),
                 SidebarItem(id="confirm", label="Confirm", icon="mdi-clipboard-check-outline"),
                 SidebarItem(id="history", label="History", icon="mdi-history"),
@@ -176,7 +194,7 @@ class WorldBuilder(MainWindow):
             "<label for='wb-title' style='font-size:13px'><b>Title</b></label>"
             "<input id='wb-title' value='Sample Scene' style='width:320px;font-size:13px' "
             "title='becomes the project folder name under "
-            "~/jotunheimPress/world-builder/'></div>"
+            "~/jotunheimPress/world-builder/'><button id='wb-guided' style='padding:4px 10px' title='a guided interview: one aspect at a time, with suggested answers'>Guided Scene Generation</button></div>"
             "<label for='wb-prompt' style='font-size:13px'><b>Prompt</b></label>"
             "<textarea id='wb-prompt' rows='4' style='width:100%;box-sizing:border-box;"
             "font-family:sans-serif;font-size:14px' placeholder='Describe the scene…'>"
@@ -208,6 +226,8 @@ class WorldBuilder(MainWindow):
             "<div id='wb-status'></div>"
             "<div id='wb-summary'></div>"
             "</div>"
+            "<div id='wb-screen-create' style='display:none'>"
+            "<div id='wb-create-body' style='padding:4px 2px'></div></div>"
             "<div id='wb-screen-plan' style='display:none'>"
             "<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap;"
             "margin:6px 0'>"
@@ -290,6 +310,19 @@ class WorldBuilder(MainWindow):
         if history_host is not None:
             self._proxies.append(create_proxy(self._on_history_click))
             history_host.addEventListener("click", self._proxies[-1])
+        # WB-040 R-7.3: the Guided Scene Generation control (beside the
+        # prompt box) opens the interview screen; the panel's clicks are
+        # delegated on its container (the history-list pattern).
+        guided_btn = get_el("wb-guided")
+        if guided_btn is not None:
+            self._proxies.append(create_proxy(
+                lambda *_: (self.go("create"),
+                            spawn(self._creator_open(), "creator-open"))))
+            guided_btn.addEventListener("click", self._proxies[-1])
+        create_host = get_el("wb-create-body")
+        if create_host is not None:
+            self._proxies.append(create_proxy(self._on_create_click))
+            create_host.addEventListener("click", self._proxies[-1])
 
         # WB-036: the add-object controls and the needs-placement tray are
         # RETIRED — the drawio pane is the single plan-edit surface; objects
@@ -437,7 +470,9 @@ class WorldBuilder(MainWindow):
         self.screen_id = screen_id
         if js.location.hash != f"#/{screen_id}":
             js.location.hash = f"#/{screen_id}"
-        if screen_id == "plan":
+        if screen_id == "create":
+            spawn(self._creator_open(), "creator-open")
+        elif screen_id == "plan":
             spawn(self._load_plan_pane(), "plan-pane")
             self._render_needs_tray()
         elif screen_id == "confirm":
@@ -1840,3 +1875,263 @@ class WorldBuilder(MainWindow):
         rd["y"] = (rd.get("y", 0.0) + step) % 360.0
         self._flash("applying…", ok=None)
         spawn(self._review(), "review")
+
+    # ------------------------------------------------------------------
+    # WB-040 — Guided Scene Generation (the interview screen; spec R-7.3)
+    # ------------------------------------------------------------------
+    async def _creator_begin(self) -> None:
+        """Start (or resume) the interview for the Title's project."""
+        title_el = get_el("wb-title")
+        title = (title_el.value if title_el is not None else "") or ""
+        out = await Creator().begin(title.strip() or "Sample Scene")
+        if not out.get("ok"):
+            toast(out.get("error") or "could not start the interview")
+            return
+        self._creator_project = out.get("project_dir")
+        self._creator_state = out.get("state")
+        self._creator_labels = out.get("labels") or {}
+        self._creator_review = None
+        self._creator_render()
+
+    async def _creator_open(self) -> None:
+        """Enter hook for the create screen."""
+        if not self._creator_project:
+            self._creator_render_start()
+            return
+        out = await Creator().state(self._creator_project)
+        if not out.get("ok"):
+            toast(out.get("error") or "could not load the interview")
+            self._creator_render_start()
+            return
+        self._creator_state = out.get("state")
+        self._creator_labels = out.get("labels") or self._creator_labels
+        self._creator_review = None
+        self._creator_render()
+
+    def _creator_render_start(self) -> None:
+        body = get_el("wb-create-body")
+        if body is None:
+            return
+        body.innerHTML = (
+            "<div style='max-width:720px;font-size:14px;line-height:1.5'>"
+            "<b>Guided Scene Generation</b>"
+            "<p style='opacity:0.8'>Voluspa asks about the scene one aspect "
+            "at a time &mdash; what happens here, how big it is, how it is "
+            "lit &mdash; with suggested answers. Every field shows who "
+            "decided it. When you are happy, review the prompt and "
+            "generate.</p>"
+            "<button data-act='start' style='padding:8px 16px'>"
+            "Start the interview</button>"
+            "<p style='opacity:0.6;font-size:12px'>The interview belongs to "
+            "the Title on the Scene screen &mdash; the same Title reopens "
+            "the same interview.</p></div>")
+
+    def _creator_render(self) -> None:
+        body = get_el("wb-create-body")
+        st = self._creator_state
+        if body is None:
+            return
+        if st is None:
+            self._creator_render_start()
+            return
+        if self._creator_review is not None:
+            body.innerHTML = self._creator_review_html()
+            return
+        parts = ["<div style='max-width:860px'>",
+                 self._creator_transcript_html(st),
+                 self._creator_question_html(st),
+                 self._creator_offer_html(st),
+                 self._creator_source_html(),
+                 self._creator_draft_html(st)]
+        if self._creator_busy:
+            parts.append("<div style='opacity:0.7;font-size:13px;"
+                         "margin-top:6px'>working&hellip;</div>")
+        parts.append("</div>")
+        body.innerHTML = "".join(parts)
+    def _creator_transcript_html(self, st: dict) -> str:
+        turns = st.get("turns") or []
+        if not turns:
+            return ""
+        rows = []
+        for t in turns[-12:]:
+            who = "Voluspa" if t.get("role") == "ai" else "You"
+            style = ("opacity:0.85" if t.get("role") == "ai"
+                     else "opacity:0.65")
+            rows.append(f"<div style='{style};font-size:13px'>"
+                        f"<b>{_esc(who)}:</b> {_esc(t.get('text'))}</div>")
+        return ("<div style='margin-bottom:10px;border-left:3px solid "
+                "rgba(127,127,127,0.35);padding-left:10px'>"
+                + "".join(rows) + "</div>")
+
+    def _creator_question_html(self, st: dict) -> str:
+        key = st.get("current") or ""
+        if not key:
+            return ""
+        info = (self._creator_labels.get(key) or {})
+        label = info.get("label") or key
+        qturn = None
+        for t in reversed(st.get("turns") or []):
+            if t.get("role") == "ai" and t.get("aspect") == key:
+                qturn = t
+                break
+        parts = [f"<div style='font-size:15px;margin:6px 0'><b>"
+                 f"{_esc(label)}</b></div>"]
+        if qturn is not None:
+            parts.append(f"<div style='font-size:14px'>"
+                         f"{_esc(qturn.get('text'))}</div>")
+            for opt in (qturn.get("options") or []):
+                parts.append(
+                    "<button data-act='opt' data-text=\"" + _esc(opt)
+                    + "\" style='display:block;margin:4px 0;padding:6px 12px;"
+                      "text-align:left'>" + _esc(opt) + "</button>")
+        parts.append(
+            "<div style='display:flex;gap:8px;margin-top:8px;flex-wrap:wrap'>"
+            "<input id='wb-create-answer' placeholder='or write your own…' "
+            "style='flex:1;min-width:240px;padding:6px'>"
+            "<button data-act='answer' style='padding:6px 12px'>Answer"
+            "</button>"
+            "<button data-act='decide' title='Voluspa fills this one, "
+            "marked as hers' style='padding:6px 12px'>You decide</button>"
+            "<button data-act='skip' title='leave it out of the prompt' "
+            "style='padding:6px 12px'>Skip</button></div>")
+        return ("<div style='border:1px solid rgba(127,127,127,0.3);"
+                "border-radius:6px;padding:10px;margin-bottom:10px'>"
+                + "".join(parts) + "</div>")
+    def _creator_review_html(self) -> str:
+        r = self._creator_review or {}
+        warnings = r.get("warnings") or []
+        if warnings:
+            wrows = "".join(
+                "<div style='font-size:13px;color:#b26a00'>&#9888; "
+                + _esc(w) + "</div>" for w in warnings)
+        else:
+            wrows = ("<div style='font-size:13px;color:#2e7d32'>"
+                     "No warnings.</div>")
+        prompt = r.get("prompt") or ""
+        return (
+            "<div style='max-width:860px'>"
+            "<b>Review before anything expensive runs</b>"
+            "<div style='opacity:0.7;font-size:12px;margin:4px 0'>"
+            "this prompt is what Voluspa will read; the interview stays "
+            "open until you save or generate</div>"
+            "<textarea readonly rows='8' style='width:100%;font-size:13px;"
+            "border:1px solid rgba(127,127,127,0.3);border-radius:6px;"
+            "padding:8px'>" + _esc(prompt) + "</textarea>"
+            "<div style='margin:8px 0'>" + wrows + "</div>"
+            "<div style='display:flex;gap:8px'>"
+            "<button data-act='ggenerate' style='padding:8px 16px'>"
+            "Generate scene</button>"
+            "<button data-act='gsave' style='padding:8px 16px'>"
+            "Save to definition file</button>"
+            "<button data-act='back' style='padding:8px 16px'>"
+            "Back to the interview</button></div></div>")
+    def _on_create_click(self, ev) -> None:
+        """Delegated clicks for the create screen (the history-list pattern)."""
+        btn = closest(ev, "[data-act]")
+        if btn is None:
+            return
+        act = attr(btn, "data-act")
+        if act == "start":
+            spawn(self._creator_begin(), "creator")
+        elif act == "opt":
+            spawn(self._creator_answer(str(attr(btn, "data-text"))),
+                  "creator")
+        elif act == "answer":
+            el = get_el("wb-create-answer")
+            text = (el.value if el is not None else "").strip()
+            if text:
+                spawn(self._creator_answer(text), "creator")
+        elif act == "decide":
+            spawn(self._creator_answer("", action="decide"), "creator")
+        elif act == "skip":
+            spawn(self._creator_answer("", action="skip"), "creator")
+        elif act == "deeper":
+            spawn(self._creator_answer("", action="deeper"), "creator")
+        elif act == "generate":
+            spawn(self._creator_answer("", action="generate"), "creator")
+        elif act == "source":
+            name = get_el("wb-create-source-name")
+            text = get_el("wb-create-source-text")
+            body = (text.value if text is not None else "").strip()
+            if body:
+                spawn(self._creator_source(
+                    (name.value if name is not None else "") or "source.txt",
+                    body), "creator")
+        elif act == "back":
+            self._creator_review = None
+            self._creator_render()
+        elif act == "gsave":
+            spawn(self._creator_save(), "creator")
+        elif act == "ggenerate":
+            self._creator_generate_from_review()
+
+    async def _creator_answer(self, text: str, action: str = "answer") -> None:
+        if not self._creator_project or self._creator_busy:
+            return
+        self._creator_busy = True
+        try:
+            async for ev in Creator().answer(self._creator_project, text,
+                                             action):
+                self._creator_handle_event(ev)
+        finally:
+            self._creator_busy = False
+
+    async def _creator_source(self, name: str, text: str) -> None:
+        if not self._creator_project or self._creator_busy:
+            return
+        self._creator_busy = True
+        try:
+            async for ev in Creator().source(self._creator_project, name,
+                                             text):
+                self._creator_handle_event(ev)
+        finally:
+            self._creator_busy = False
+
+    def _creator_handle_event(self, ev: dict) -> None:
+        kind = (ev or {}).get("type")
+        if kind == "result":
+            self._creator_state = ev.get("state")
+            self._creator_labels = ev.get("labels") or self._creator_labels
+            if (self._creator_state or {}).get("status") == "offered" \
+                    and not (self._creator_state or {}).get("current"):
+                spawn(self._creator_review_load(), "creator-review")
+            else:
+                self._creator_review = None
+                self._creator_render()
+        elif kind == "error":
+            toast(ev.get("error") or "the step failed")
+            spawn(self._creator_refresh(), "creator")
+
+    async def _creator_refresh(self) -> None:
+        if not self._creator_project:
+            return
+        out = await Creator().state(self._creator_project)
+        if out.get("ok"):
+            self._creator_state = out.get("state")
+            self._creator_labels = out.get("labels") or self._creator_labels
+            self._creator_render()
+
+    async def _creator_review_load(self) -> None:
+        out = await Creator().review(self._creator_project)
+        if out.get("ok"):
+            self._creator_review = out
+        self._creator_render()
+
+    def _creator_generate_from_review(self) -> None:
+        """The review page's primary button: the compiled prompt goes to
+        the EXISTING generation flow (D-1 — downstream unchanged)."""
+        prompt = (self._creator_review or {}).get("prompt") or ""
+        pel = get_el("wb-prompt")
+        if pel is not None and prompt:
+            pel.value = prompt
+        self.go("scene")
+        spawn(self._generate(), "generate")
+
+    async def _creator_save(self) -> None:
+        out = await Creator().save(self._creator_project)
+        if out.get("ok"):
+            self._creator_state = out.get("state")
+            toast("definition saved: " + str(out.get("path") or ""))
+            self._creator_render()
+        else:
+            toast(out.get("error") or "save failed")
