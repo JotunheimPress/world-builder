@@ -73,7 +73,7 @@ class WorldBuilder(MainWindow):
         ]),
     ])
 
-    SCREENS = ("scene", "create", "plan", "confirm", "history")
+    SCREENS = ("create", "scene", "plan", "confirm", "history")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -152,8 +152,6 @@ class WorldBuilder(MainWindow):
                           tooltip="Self-check: DOM elements, plan module, scene state, plan render"),
             ToolbarText(id="status", text="backend: unknown"),
             ToolbarSeparator(),
-            ToolbarButton(id="generate", label="Generate scene", icon="mdi-auto-fix",
-                          variant="primary", tooltip="prompt -> intent -> solver -> catalog -> scene JSON"),
             ToolbarText(id="genstatus", text=""),
         ]))
         self.toolbar.on_click(self._on_toolbar)
@@ -161,18 +159,18 @@ class WorldBuilder(MainWindow):
         # WB-031 R-1: left navigation pane (stack-ui shape) + theme foot.
         self.sidebar = self.add_sidebar("nav", SidebarConfig(
             collapse_button=True,
-            active="scene",
+            active="create",
             items=[
                 SidebarHeading(label="Builder"),
-                SidebarItem(id="scene", label="Scene", icon="mdi-text-box-edit-outline"),
                 SidebarItem(id="create", label="Guided Scene",
-                                icon="mdi-chat-question-outline"),
+                            icon="mdi-chat-question-outline"),
+                SidebarItem(id="scene", label="Scene", icon="mdi-text-box-edit-outline"),
                 SidebarItem(id="plan", label="Plan", icon="mdi-vector-square"),
                 SidebarItem(id="confirm", label="Confirm", icon="mdi-clipboard-check-outline"),
                 SidebarItem(id="history", label="History", icon="mdi-history"),
             ],
         ))
-        self.sidebar.on_select(lambda p: self.go((p or {}).get("id") or "scene"))
+        self.sidebar.on_select(lambda p: self.go((p or {}).get("id") or "create"))
         # WB-031 amendment (user feedback 2026-11-22): theme swatches live at
         # the FAR RIGHT of the header toolbar row — the sidebar foot clipped
         # them (only four of the six swatches were visible). The toolbar's
@@ -189,25 +187,12 @@ class WorldBuilder(MainWindow):
             "main",
             "<div style='padding:16px;font-family:sans-serif;display:flex;"
             "flex-direction:column;gap:10px;height:100%;box-sizing:border-box'>"
-            "<div id='wb-title-row' style='display:flex;gap:8px;"
-            "align-items:center'>"
+            "<div id='wb-title-row' style='display:flex;gap:10px;"
+            "align-items:center;flex-wrap:wrap'>"
             "<label for='wb-title' style='font-size:13px'><b>Title</b></label>"
-            "<input id='wb-title' value='Sample Scene' style='width:320px;font-size:13px' "
+            "<input id='wb-title' value='Sample Scene' style='width:300px;font-size:13px' "
             "title='becomes the project folder name under "
-            "~/jotunheimPress/world-builder/'><button id='wb-guided' style='padding:4px 10px' title='a guided interview: one aspect at a time, with suggested answers'>Guided Scene Generation</button></div>"
-            "<label for='wb-prompt' style='font-size:13px'><b>Prompt</b></label>"
-            "<textarea id='wb-prompt' rows='4' style='width:100%;box-sizing:border-box;"
-            "font-family:sans-serif;font-size:14px' placeholder='Describe the scene…'>"
-            "A good-sized common room in a fantasy-style tavern with round wooden "
-            "tables and 2-3 wooden chairs at each. The room is twice as long as it "
-            "is wide. A large stone fireplace can be seen along one of the longer "
-            "walls, the main door is on the opposite wall, and a kitchen door is on "
-            "one of the short walls. There are two windows on the same wall as the "
-            "fireplace, one on each side of the fireplace. There are sconces giving "
-            "off light on the wall with the main door, one on each side of the "
-            "door. There is a chandelier hanging from the middle of the ceiling "
-            "that also give off some light.</textarea>"
-            "<div style='display:flex;gap:12px;align-items:center;font-size:13px'>"
+            "~/jotunheimPress/world-builder/'>"
             "<label title='Strict: the verification pass feeds objects the request "
             "does not imply into the claim-driven repair (they are never "
             "silently deleted). Loose: extras are reported in the notes but "
@@ -216,10 +201,6 @@ class WorldBuilder(MainWindow):
             "<option value='strict'>Strict</option></select></label>"
             "<label title='The seed steers the LLM&apos;s word-choice randomness during the intent read. Same prompt + same seed = the same scene. Blank = fresh randomness each run. Negative and positive values behave identically — it is just a number, there is no &quot;fewer objects&quot; mode.'>seed <input id='wb-seed' type='number' style='width:90px' "
             "placeholder='random'/></label>"
-            "<span style='opacity:0.6'>Seed pins the LLM's randomness — same prompt + same seed → "
-            "the same scene; blank = random each run; negative/positive behave the same. "
-            "The layout solver is deterministic, so for a genuinely different room change the "
-            "<i>prompt</i>, not just the seed.</span>"
             "<span style='flex:1'></span></div>"
             "<div id='wb-banner'></div>"
             "<div id='wb-screen-scene'>"
@@ -310,15 +291,9 @@ class WorldBuilder(MainWindow):
         if history_host is not None:
             self._proxies.append(create_proxy(self._on_history_click))
             history_host.addEventListener("click", self._proxies[-1])
-        # WB-040 R-7.3: the Guided Scene Generation control (beside the
-        # prompt box) opens the interview screen; the panel's clicks are
-        # delegated on its container (the history-list pattern).
-        guided_btn = get_el("wb-guided")
-        if guided_btn is not None:
-            self._proxies.append(create_proxy(
-                lambda *_: (self.go("create"),
-                            spawn(self._creator_open(), "creator-open"))))
-            guided_btn.addEventListener("click", self._proxies[-1])
+        # WB-040 R-7.3 (amended): the guided screen IS the landing screen —
+        # its enter hook fires from go(); the panel's clicks are delegated
+        # on its container (the history-list pattern).
         create_host = get_el("wb-create-body")
         if create_host is not None:
             self._proxies.append(create_proxy(self._on_create_click))
@@ -375,7 +350,7 @@ class WorldBuilder(MainWindow):
         # WB-031 R-1: hash routing + per-screen enter hooks.
         self._proxies.append(create_proxy(self._on_hashchange))
         js.window.addEventListener("hashchange", self._proxies[-1])
-        self.go((js.location.hash or "#/scene").lstrip("#/") or "scene")
+        self.go((js.location.hash or "#/create").lstrip("#/") or "create")
 
         # A-3: continuous health poll — first check immediately, then 5 s.
         spawn(self._health_loop(), "health")
@@ -403,11 +378,6 @@ class WorldBuilder(MainWindow):
         self._scene = data["scene"]
         self._needs_placement = list(data.get("needs_placement") or [])
         self._current_history_id = data.get("history_id")
-        # the restored lineage's own prompt travels with the payload — the
-        # textarea must not keep the previous (or default) request text
-        prompt_el = get_el("wb-prompt")
-        if prompt_el is not None:
-            prompt_el.value = str(data.get("prompt") or "")
         self._render_scene({
             "scene": self._scene,
             "resolved": data.get("resolved") or {},
@@ -458,7 +428,7 @@ class WorldBuilder(MainWindow):
     def go(self, screen_id: str) -> None:
         """WB-031 R-2: switch the main-panel screen (hash-routed)."""
         if screen_id not in self.SCREENS:
-            screen_id = "scene"
+            screen_id = "create"
         if self.screen_id == screen_id:
             return
         for sid in self.SCREENS:
@@ -482,7 +452,7 @@ class WorldBuilder(MainWindow):
             spawn(self._render_history(), "history")
 
     def _on_hashchange(self, *_e) -> None:
-        target = (js.location.hash or "").lstrip("#/") or "scene"
+        target = (js.location.hash or "").lstrip("#/") or "create"
         if target != self.screen_id:
             self.go(target)
 
@@ -510,8 +480,6 @@ class WorldBuilder(MainWindow):
         item = (p or {}).get("id")
         if item == "ping":
             spawn(self._check_health(report=True), "ping")
-        elif item == "generate":
-            spawn(self._generate(), "generate")
         elif item == "to-builder":
             spawn(self._send_to_builder(), "to-builder")
         elif item == "diag":
@@ -630,14 +598,15 @@ class WorldBuilder(MainWindow):
 
     # ---- generation flow (spec §4) -------------------------------------
 
-    async def _generate(self):
+    async def _generate(self, prompt: str = ""):
         if self._backend_ok is False:
             toast("KoboldCPP is down — Generate is disabled. It will "
                     "re-enable automatically when the backend returns.")
             return
-        prompt = (js.document.getElementById("wb-prompt").value or "").strip()
+        prompt = (prompt or "").strip()
         if not prompt:
-            toast("Enter a scene description first.")
+            toast("No scene prompt to generate from — finish the guided "
+                  "interview first.")
             return
         seed_raw = js.document.getElementById("wb-seed").value
         seed = int(seed_raw) if seed_raw else None
@@ -1464,10 +1433,6 @@ class WorldBuilder(MainWindow):
             self._flash(f"restore failed: {data.get('error', 'not found')}", ok=False)
             toast(f"restore failed: {data.get('error', 'not found')}")
             return
-        # the restored lineage's own prompt travels with the payload
-        prompt_el = get_el("wb-prompt")
-        if prompt_el is not None:
-            prompt_el.value = str(data.get("prompt") or "")
         self._render_scene({
             "scene": data.get("scene") or {},
             "resolved": data.get("resolved") or {},
@@ -2199,11 +2164,12 @@ class WorldBuilder(MainWindow):
         """The review page's primary button: the compiled prompt goes to
         the EXISTING generation flow (D-1 — downstream unchanged)."""
         prompt = (self._creator_review or {}).get("prompt") or ""
-        pel = get_el("wb-prompt")
-        if pel is not None and prompt:
-            pel.value = prompt
+        if not prompt:
+            toast("nothing to generate — the interview has no settled "
+                  "prompt yet")
+            return
         self.go("scene")
-        spawn(self._generate(), "generate")
+        spawn(self._generate(prompt), "generate")
 
     async def _creator_ask(self) -> None:
         """Fetch the next question (the engine picks the aspect)."""

@@ -154,6 +154,19 @@ extraction, solver, claims, Build) plus a structured draft of what was settled
 - **R-7.5** The direct prompt path is untouched: default view and behavior are
   unchanged when the interview is not used.
 
+### R-7a — amendment (owner decision, browser pass 2026-12-06)
+
+The owner redefined the entry experience after seeing it live: **Guided
+Scene Generation is the landing screen** (the Scene screen becomes the
+results view, reached after generation). The free-text prompt box is
+**dropped** — generation is entered only through the interview's review
+page, whose compiled prompt goes straight into the existing pipeline.
+`interpretation` and `seed` moved beside the Title on the landing screen;
+the toolbar Generate button and the "Guided Scene Generation" entry button
+are gone with them. This supersedes R-7.3's "control beside the prompt box"
+and R-7.5's "direct prompt path untouched" (design D-8's quick-path framing
+no longer holds; the interview IS the path).
+
 ### R-8 — Transport discipline
 
 - **R-8.1** Ask/record calls use `engine.llm.complete` with the step's grammar,
