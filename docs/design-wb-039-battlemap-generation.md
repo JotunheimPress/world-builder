@@ -96,3 +96,41 @@ restores with the lineage like the other artifacts.
 Editing the generated map in the plan pane; video/animation (Iguana
 Animate); per-object sprite generation; prompt templates per game
 system (phase 2+).
+
+## Amendment 2026-12-06 — integration details from npc_maker
+
+A review of npc_maker's live ComfyUI integration (`services/comfy/
+client.py` + `graphs.py`, `services/gpu.py`, `services/jobs.py`)
+against this design showed behaviours the D-4/D-5 contract as written
+lacks. The phase-1 adapter is a **port of npc_maker's stack** — same MIT
+ecosystem, same backend protocol, already proven against the live
+service — amended with:
+
+- **D-7 — Model-file pre-flight and fallback.** Before queueing, the
+  adapter asks ComfyUI what is installed (`/object_info/<Loader>`) and
+  checks every file the workflow loads; a missing model falls back to a
+  configured fallback workflow rather than failing the job (npc_maker's
+  preset-fallback pattern).
+- **D-8 — Cancel means interrupt.** Cancelling a map job takes the
+  prompt off ComfyUI's queue if it is waiting and interrupts it if it is
+  drawing — ComfyUI only ever interrupts the prompt named, never another
+  app's. A failed or timed-out job interrupts too, before the GPU is
+  handed back.
+- **D-9 — Lost-job detection.** Several consecutive polls that find the
+  prompt in neither history nor queue mean ComfyUI restarted and dropped
+  it: the job fails with that reason instead of hanging to the timeout.
+- **D-10 — One GPU turn.** Every draw — like every text generation —
+  holds the process GPU turn (the npc_maker `services/gpu.py` pattern),
+  so World Builder never stacks two loads on the GPU alongside NPC Maker
+  and Iguana Studio doing the same.
+- **D-11 — Provenance with the artifact.** The seed, the assembled
+  prompt, and the model family/checkpoint are saved as a small JSON
+  beside `map/<slug>-<stamp>.png`, so any map is regenerable and every
+  failure is diagnosable against exactly what was sent.
+- **D-12 — Test transport.** The client takes an injectable HTTP
+  transport; offline tests run against a fake ComfyUI server (npc_maker's
+  `tests/fake_comfy_server.py` pattern), no GPU needed.
+
+This resolves open question 3: ComfyUI direct is the phase-1 default
+because that is what the port gives us; an Iguana Studio adapter can
+still slot in behind the same contract later.

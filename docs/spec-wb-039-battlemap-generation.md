@@ -114,3 +114,33 @@ Confirm; 3D Scene builds exactly as before.
 Map editing in the plan pane; video (Iguana Animate); per-object
 sprites; per-game-system prompt templates; Iguana Studio adapter
 (contract defined, adapter later).
+
+## R-8 — Integration hardening (amendment 2026-12-06)
+
+Design amendment in `design-wb-039-battlemap-generation.md` (D-7–D-12),
+from a review of npc_maker's live ComfyUI integration. The phase-1
+adapter **ports npc_maker's `services/comfy/`** client and graph builder
+rather than starting from the bare R-4 contract.
+
+- **R-8.1** — Pre-flight: before submit, `GET /object_info/<Loader>` for
+  each loader kind the workflow needs; a missing file raises
+  `NotInstalled` and the job falls back to the configured fallback
+  workflow; with no fallback configured, the Map button reports the
+  missing model and the rest of World Builder is unaffected.
+- **R-8.2** — Cancel: the job's cancel hook dequeues (`POST /queue`
+  delete) or interrupts (`POST /interrupt`) its own prompt_id only;
+  the failure and timeout paths interrupt before returning.
+- **R-8.3** — Lost-job detection: consecutive polls finding the prompt
+  in neither history nor queue fail the job as "ComfyUI lost the
+  drawing" rather than waiting for the timeout.
+- **R-8.4** — GPU turn: the draw holds the process-wide GPU lock shared
+  with KoboldCPP calls (the npc_maker `services/gpu.py` pattern).
+- **R-8.5** — Provenance JSON saved beside the PNG: seed, positive
+  prompt, model family and checkpoint, workflow id, created_at.
+- **R-8.6** — The client accepts an injectable HTTP transport; R-7.3's
+  stub server exercises the real client code, not a mock of it.
+- **R-8.7** — Offline tests extend R-7.3 with: pre-flight missing-file +
+  fallback, cancel/interrupt, lost-job detection, history-forget.
+
+Acceptance A-1 extends accordingly: all R-7 **and R-8** offline tests
+pass.
