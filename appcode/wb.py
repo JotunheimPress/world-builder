@@ -1915,16 +1915,22 @@ class WorldBuilder(MainWindow):
         body.innerHTML = (
             "<div style='max-width:720px;font-size:14px;line-height:1.5'>"
             "<b>Guided Scene Generation</b>"
-            "<p style='opacity:0.8'>Voluspa asks about the scene one aspect "
-            "at a time &mdash; what happens here, how big it is, how it is "
-            "lit &mdash; with suggested answers. Every field shows who "
-            "decided it. When you are happy, review the prompt and "
-            "generate.</p>"
+            "<p style='opacity:0.8'>Voluspa interviews you about your "
+            "scene, one thing at a time &mdash; what happens here, how big "
+            "it is, how it is lit, what is in it &mdash; always with "
+            "suggested answers, so you never face a blank page.</p>"
+            "<p style='opacity:0.8'>Answer in your own words, click a "
+            "suggestion, tell her <i>You decide</i>, or <i>Skip</i> "
+            "anything you don't care about. You can paste reference text "
+            "at any point; it fills fields, it never invents them. When "
+            "the required parts are covered you review the finished "
+            "prompt, then generate the scene or save it as a file.</p>"
+            "<p style='opacity:0.65;font-size:12px'>You can close this "
+            "page at any time &mdash; the interview continues where you "
+            "left off. Everything is stored with <i>who decided it</i>: "
+            "you, Voluspa, or a source document.</p>"
             "<button data-act='start' style='padding:8px 16px'>"
-            "Start the interview</button>"
-            "<p style='opacity:0.6;font-size:12px'>The interview belongs to "
-            "the Title on the Scene screen &mdash; the same Title reopens "
-            "the same interview.</p></div>")
+            "Start the interview</button></div>")
 
     def _creator_render(self) -> None:
         body = get_el("wb-create-body")
@@ -1938,16 +1944,23 @@ class WorldBuilder(MainWindow):
             body.innerHTML = self._creator_review_html()
             return
         parts = ["<div style='max-width:860px'>",
+                 "<div style='font-size:12px;opacity:0.75;margin-bottom:8px'>"
+                 "Voluspa is writing your scene prompt with you: she asks "
+                 "about one thing at a time &mdash; answer in your own "
+                 "words, click a suggestion, or tell her to decide. Every "
+                 "settled field is listed below with who decided it.</div>",
                  self._creator_transcript_html(st),
                  self._creator_question_html(st),
                  self._creator_offer_html(st),
-                 self._creator_source_html(),
-                 self._creator_draft_html(st)]
+                 self._creator_draft_html(st),
+                 self._creator_source_html()]
         if self._creator_busy:
             parts.append("<div style='opacity:0.7;font-size:13px;"
-                         "margin-top:6px'>working&hellip;</div>")
+                         "margin-top:6px'>Voluspa is thinking&hellip;"
+                         "</div>")
         parts.append("</div>")
         body.innerHTML = "".join(parts)
+        spawn(self._creator_ensure_question(), "creator-ask")
     def _creator_transcript_html(self, st: dict) -> str:
         turns = st.get("turns") or []
         if not turns:
@@ -1976,14 +1989,20 @@ class WorldBuilder(MainWindow):
                 break
         parts = [f"<div style='font-size:15px;margin:6px 0'><b>"
                  f"{_esc(label)}</b></div>"]
-        if qturn is not None:
-            parts.append(f"<div style='font-size:14px'>"
-                         f"{_esc(qturn.get('text'))}</div>")
-            for opt in (qturn.get("options") or []):
-                parts.append(
-                    "<button data-act='opt' data-text=\"" + _esc(opt)
-                    + "\" style='display:block;margin:4px 0;padding:6px 12px;"
-                      "text-align:left'>" + _esc(opt) + "</button>")
+        if qturn is None:
+            parts.append("<div style='opacity:0.7;font-size:13px'>"
+                         "Voluspa is thinking of her question&hellip;"
+                         "</div>")
+            return ("<div style='border:1px solid "
+                    "rgba(127,127,127,0.3);border-radius:6px;padding:10px;"
+                    "margin-bottom:10px'>" + "".join(parts) + "</div>")
+        parts.append(f"<div style='font-size:14px'>"
+                     f"{_esc(qturn.get('text'))}</div>")
+        for opt in (qturn.get("options") or []):
+            parts.append(
+                "<button data-act='opt' data-text=\"" + _esc(opt)
+                + "\" style='display:block;margin:4px 0;padding:6px 12px;"
+                  "text-align:left'>" + _esc(opt) + "</button>")
         parts.append(
             "<div style='display:flex;gap:8px;margin-top:8px;flex-wrap:wrap'>"
             "<input id='wb-create-answer' placeholder='or write your own…' "
@@ -1993,7 +2012,10 @@ class WorldBuilder(MainWindow):
             "<button data-act='decide' title='Voluspa fills this one, "
             "marked as hers' style='padding:6px 12px'>You decide</button>"
             "<button data-act='skip' title='leave it out of the prompt' "
-            "style='padding:6px 12px'>Skip</button></div>")
+            "style='padding:6px 12px'>Skip</button></div>"
+            "<div style='font-size:12px;opacity:0.65;margin-top:4px'>"
+            "Answer in your own words, click a suggestion, or make "
+            "Voluspa decide. Skip leaves this out of the prompt.</div>")
         return ("<div style='border:1px solid rgba(127,127,127,0.3);"
                 "border-radius:6px;padding:10px;margin-bottom:10px'>"
                 + "".join(parts) + "</div>")
@@ -2015,9 +2037,11 @@ class WorldBuilder(MainWindow):
     def _creator_source_html(self) -> str:
         return ("<div style='border:1px dashed rgba(127,127,127,0.35);"
                 "border-radius:6px;padding:10px;margin:10px 0'>"
-                "<div style='font-size:13px'><b>Add a source</b> "
-                "<span style='opacity:0.6'>&mdash; a module paragraph, world "
-                "notes; it fills fields, it never invents them</span></div>"
+                "<div style='font-size:13px'><b>Add a source (optional)"
+                "</b> <span style='opacity:0.6'>&mdash; paste a module "
+                "paragraph or your world notes and Voluspa reads it once: "
+                "it fills only what the text clearly says, and those "
+                "fields are marked as from the source</span></div>"
                 "<div style='display:flex;gap:8px;margin-top:6px'>"
                 "<input id='wb-create-source-name' placeholder='name' "
                 "style='width:160px;padding:4px'>"
@@ -2180,6 +2204,34 @@ class WorldBuilder(MainWindow):
             pel.value = prompt
         self.go("scene")
         spawn(self._generate(), "generate")
+
+    async def _creator_ask(self) -> None:
+        """Fetch the next question (the engine picks the aspect)."""
+        if not self._creator_project or self._creator_busy:
+            return
+        self._creator_busy = True
+        try:
+            async for ev in Creator().ask(self._creator_project):
+                self._creator_handle_event(ev)
+        finally:
+            self._creator_busy = False
+
+    async def _creator_ensure_question(self) -> None:
+        """The interview must never sit without a question to answer: after
+        Start, after every recorded step, and on reopen, if we are still in
+        the asking state and no AI turn for the current aspect is on
+        screen, fetch the next question (R-7.3's never-idle rule, UI
+        side)."""
+        st = self._creator_state
+        if (not st or self._creator_review is not None
+                or st.get("status") != "asking" or self._creator_busy):
+            return
+        key = st.get("current") or ""
+        if key and any(turn.get("role") == "ai"
+                       and turn.get("aspect") == key
+                       for turn in st.get("turns") or []):
+            return                      # the question is already on screen
+        await self._creator_ask()
 
     async def _creator_save(self) -> None:
         out = await Creator().save(self._creator_project)
