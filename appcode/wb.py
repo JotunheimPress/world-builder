@@ -1997,6 +1997,60 @@ class WorldBuilder(MainWindow):
         return ("<div style='border:1px solid rgba(127,127,127,0.3);"
                 "border-radius:6px;padding:10px;margin-bottom:10px'>"
                 + "".join(parts) + "</div>")
+    def _creator_offer_html(self, st: dict) -> str:
+        if st.get("status") != "offered" or st.get("current"):
+            return ""
+        buttons = ["<button data-act='generate' "
+                   "style='padding:8px 16px'>Generate now</button>"]
+        if not st.get("deeper"):
+            buttons.append(
+                "<button data-act='deeper' title='also ask about occupants, "
+                "exits and materials' style='padding:8px 16px'>"
+                "Go deeper</button>")
+        return ("<div style='margin:10px 0;display:flex;gap:8px'>"
+                "<span style='opacity:0.8;font-size:13px;align-self:center'>"
+                "The required aspects are covered.</span>" + "".join(buttons)
+                + "</div>")
+
+    def _creator_source_html(self) -> str:
+        return ("<div style='border:1px dashed rgba(127,127,127,0.35);"
+                "border-radius:6px;padding:10px;margin:10px 0'>"
+                "<div style='font-size:13px'><b>Add a source</b> "
+                "<span style='opacity:0.6'>&mdash; a module paragraph, world "
+                "notes; it fills fields, it never invents them</span></div>"
+                "<div style='display:flex;gap:8px;margin-top:6px'>"
+                "<input id='wb-create-source-name' placeholder='name' "
+                "style='width:160px;padding:4px'>"
+                "<textarea id='wb-create-source-text' rows='3' "
+                "placeholder='paste the text…' style='flex:1'></textarea>"
+                "</div>"
+                "<button data-act='source' style='margin-top:6px;"
+                "padding:6px 12px'>Read it</button></div>")
+
+    def _creator_draft_html(self, st: dict) -> str:
+        colors = {"yours": "#2e7d32", "ai": "#1565c0",
+                  "source": "#6a1b9a", "skipped": "#757575"}
+        rows = []
+        for key, info in (self._creator_labels or {}).items():
+            a = (st.get("aspects") or {}).get(key) or {}
+            status = a.get("status") or "open"
+            if status == "open":
+                continue
+            value = a.get("value")
+            shown = ("; ".join(value) if isinstance(value, list)
+                     else str(value or ""))
+            color = colors.get(status, "#757575")
+            note = f" &middot; {_esc(a.get('note'))}" if a.get("note") else ""
+            rows.append(
+                f"<div style='font-size:13px;margin:3px 0'>"
+                f"<span style='color:{color};font-weight:bold'>"
+                f"[{_esc(status)}]</span> <b>{_esc(info.get('label'))}</b>"
+                f"{note}: {_esc(shown)}</div>")
+        if not rows:
+            return ""
+        return ("<div style='margin-top:10px'><b style='font-size:13px'>"
+                "The draft so far</b>" + "".join(rows) + "</div>")
+
     def _creator_review_html(self) -> str:
         r = self._creator_review or {}
         warnings = r.get("warnings") or []
