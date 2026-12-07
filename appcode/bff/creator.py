@@ -83,7 +83,7 @@ class Creator:
 
         import userdata
 
-        out = []
+        in_progress, completed = [], []
         root = userdata.user_root()
         if root.is_dir():
             for d in sorted(root.iterdir()):
@@ -93,16 +93,74 @@ class Creator:
                     st = creator.load_state(d.name)
                 except creator.CreatorError:
                     continue          # a damaged state is not resume-worthy
-                if st is None or st.status not in ("asking", "offered"):
-                    continue          # saved interviews are done
-                settled = sum(1 for a in st.aspects.values()
-                              if a.status != "open")
-                out.append({"project_dir": d.name, "title": st.title,
-                            "status": st.status, "settled": settled,
-                            "total": len(st.aspects), "working": st.working,
-                            "updated_at": st.updated_at})
-        out.sort(key=lambda x: x.get("updated_at") or "", reverse=True)
-        return {"ok": True, "interviews": out}
+                if st is None:
+                    continue
+                if st.status in ("asking", "offered"):
+                    settled = sum(1 for a in st.aspects.values()
+                                  if a.status != "open")
+                    in_progress.append(
+                        {"project_dir": d.name, "title": st.title,
+                         "status": st.status, "settled": settled,
+                         "total": len(st.aspects), "working": st.working,
+                         "updated_at": st.updated_at})
+                elif st.status == "saved":
+                    # a finished interview: its definition is the artifact,
+                    # and it stays findable (R-7d — a saved interview must
+                    # not vanish from the UI)
+                    defs = sorted(userdata.project_path(d.name).glob(
+                        "definitions/*.json"),
+                        key=lambda f: f.stat().st_mtime)
+                    completed.append(
+                        {"project_dir": d.name, "title": st.title,
+                         "definition": str(defs[-1]) if defs else "",
+                         "updated_at": st.updated_at})
+        in_progress.sort(key=lambda x: x.get("updated_at") or "",
+                         reverse=True)
+        completed.sort(key=lambda x: x.get("updated_at") or "",
+                       reverse=True)
+        return {"ok": True, "interviews": in_progress,
+                "completed": completed}
+
+    async def reopen(self, project_dir: str) -> dict:
+        """A saved interview goes back to `offered` — the user wants to
+        keep iterating after having filed the definition (R-7d)."""
+        from engine import creator
+
+        try:
+            d = _check_project(project_dir)
+            st = creator.load_state(d)
+            if st is None:
+                return {"ok": False, "error": "no interview here yet."}
+            if st.status != "saved":
+                return {"ok": False,
+                        "error": "only a saved interview can be reopened."}
+            st.status = "offered"
+            creator.store_state(d, st)
+        except (creator.CreatorError, ValueError) as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "project_dir": d, "state": st.model_dump(),
+                "labels": _labels()}
+
+    async def definition_prompt(self, project_dir: str) -> dict:
+        """The newest definition file's prompt — Generate-from-definition
+        feeds it straight into the existing pipeline (R-7d)."""
+        import json
+
+        import userdata
+
+        try:
+            d = _check_project(project_dir)
+            defs = sorted(
+                userdata.project_path(d).glob("definitions/*.json"),
+                key=lambda f: f.stat().st_mtime)
+            if not defs:
+                return {"ok": False,
+                        "error": "no definition file in this project yet."}
+            doc = json.loads(defs[-1].read_text(encoding="utf-8"))
+        except (ValueError, OSError) as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "prompt": doc.get("prompt") or "",
+                "path": str(defs[-1])}
 
     async def start_over(self, project_dir: str) -> dict:
         """Throw out the live interview: archive its state file (never

@@ -106,6 +106,8 @@ class WorldBuilder(MainWindow):
         self._creator_busy = False
         # WB-040 R-7b: in-progress interviews found on a cold load
         self._creator_pendings: list = []
+        # R-7d: saved (completed) interviews, with their definitions
+        self._creator_completed: list = []
         # an error halts the auto-fetch chain until the user acts again
         self._creator_halt = False
         self._needs_placement: list[dict] = []  # WB-031 R-2.2 (needs tray)
@@ -1870,6 +1872,8 @@ class WorldBuilder(MainWindow):
             out = await Creator().pending()
             self._creator_pendings = (out.get("interviews") or []) \
                 if out.get("ok") else []
+            self._creator_completed = (out.get("completed") or []) \
+                if out.get("ok") else []
             self._creator_render_start()
             return
         out = await Creator().state(self._creator_project)
@@ -1913,7 +1917,31 @@ class WorldBuilder(MainWindow):
                      "<div style='margin-bottom:14px'>"
                      "<b style='font-size:13px'>Continue where you left "
                      "off</b>" + "".join(rows) + "</div>")
-        body.innerHTML = pend_html + (
+        crows = []
+        for it in (self._creator_completed or []):
+            crows.append(
+                "<div style='display:flex;gap:8px;align-items:center;"
+                "border:1px solid rgba(127,127,127,0.3);border-radius:6px;"
+                "padding:8px;margin:6px 0'>"
+                "<div style='flex:1'><b>" + _esc(it.get("title"))
+                + "</b><div style='font-size:12px;opacity:0.7'>definition "
+                "saved &middot; last touched "
+                + _esc(str(it.get("updated_at") or "")[:16])
+                + "</div></div>"
+                "<button data-act='gen-def' data-project='"
+                + _esc(it.get("project_dir")) + "' title='generate a "
+                "scene from the saved definition's prompt' "
+                "style='padding:6px 12px'>Generate from definition"
+                "</button>"
+                "<button data-act='reopen' data-project='"
+                + _esc(it.get("project_dir")) + "' title='keep iterating: "
+                "the interview goes back to offered' "
+                "style='padding:6px 12px'>Reopen interview</button></div>")
+        comp_html = ("" if not crows else
+                     "<div style='margin-bottom:14px'>"
+                     "<b style='font-size:13px'>Completed</b>"
+                     + "".join(crows) + "</div>")
+        body.innerHTML = pend_html + comp_html + (
             "<div style='max-width:720px;font-size:14px;line-height:1.5'>"
             "<b>Guided Scene Generation</b>"
             "<p style='opacity:0.8'>Voluspa interviews you about your "
@@ -2205,6 +2233,12 @@ class WorldBuilder(MainWindow):
         elif act == "back":
             self._creator_review = None
             self._creator_render()
+        elif act == "gen-def":
+            spawn(self._creator_generate_definition(
+                str(attr(btn, "data-project"))), "creator")
+        elif act == "reopen":
+            spawn(self._creator_reopen(
+                str(attr(btn, "data-project"))), "creator")
         elif act == "resume":
             spawn(self._creator_resume(
                 str(attr(btn, "data-project"))), "creator")
@@ -2335,6 +2369,27 @@ class WorldBuilder(MainWindow):
                        for turn in st.get("turns") or []):
             return                      # the question is already on screen
         await self._creator_ask()
+
+    async def _creator_generate_definition(self, project_dir: str) -> None:
+        """Generate straight from a saved definition's prompt (R-7d)."""
+        out = await Creator().definition_prompt(project_dir)
+        if not out.get("ok"):
+            toast(out.get("error") or "no definition found")
+            return
+        self.go("scene")
+        spawn(self._generate(out.get("prompt") or ""), "generate")
+
+    async def _creator_reopen(self, project_dir: str) -> None:
+        """Reopen a saved interview: back to offered, keep iterating."""
+        out = await Creator().reopen(project_dir)
+        if not out.get("ok"):
+            toast(out.get("error") or "could not reopen")
+            return
+        self._creator_project = out.get("project_dir") or project_dir
+        self._creator_state = out.get("state")
+        self._creator_labels = out.get("labels") or self._creator_labels
+        self._creator_review = None
+        self._creator_render()
 
     async def _creator_resume(self, project_dir: str) -> None:
         """Resume one pending interview from the cold-load card."""

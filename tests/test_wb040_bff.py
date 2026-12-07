@@ -274,6 +274,36 @@ class ResumeAndStartOverTests(BffTestCase):
         self.assertTrue(out["labels"]["purpose"]["required"])
         self.assertFalse(out["labels"]["materials"]["required"])
 
+    def test_saved_interviews_are_completed_and_findable(self) -> None:
+        """R-7d: a saved interview must not vanish from the UI — it shows
+        in pending()'s completed list with its definition, can be reopened
+        (back to offered) and can generate from its definition."""
+        self.start()
+        self.drive_one()
+        saved = asyncio.run(self.creator.save(self.project))
+        out = asyncio.run(self.creator.pending())
+        names = {i["project_dir"] for i in out["interviews"]}
+        self.assertNotIn(self.project, names)
+        comp = {c["project_dir"]: c for c in out["completed"]}
+        self.assertIn(self.project, comp)
+        self.assertTrue(comp[self.project]["definition"])
+        # reopen: back to offered, values intact
+        out = asyncio.run(self.creator.reopen(self.project))
+        self.assertTrue(out["ok"])
+        st = self.start()["state"]
+        self.assertEqual(st["status"], "offered")
+        self.assertEqual(st["aspects"]["purpose"]["status"], "yours")
+        # generate-from-definition: the saved prompt comes back
+        out = asyncio.run(self.creator.definition_prompt(self.project))
+        self.assertTrue(out["ok"])
+        self.assertIn("What happens here", out["prompt"])
+
+    def test_reopen_refuses_a_live_interview(self) -> None:
+        self.start()
+        out = asyncio.run(self.creator.reopen(self.project))
+        self.assertFalse(out["ok"])
+        self.assertIn("saved", out["error"])
+
     def test_start_over_rejects_bad_project(self) -> None:
         out = asyncio.run(self.creator.start_over("../escape"))
         self.assertFalse(out["ok"])

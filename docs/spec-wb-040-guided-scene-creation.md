@@ -220,6 +220,16 @@ failure degrades to one toast, never a storm.
   visible — `Progress: 62% (5 of 8) | Standard 5/5 | Go deeper 0/3`.
   The labels payload now carries each aspect's `required` flag.
 
+### R-7d — amendment (live pass, 2026-12-07)
+
+A **saved** interview must not vanish from the UI. The cold-load card has
+a **Completed** section (BFF `pending()` now splits `interviews` — asking/
+offered — from `completed` — saved, with the newest definition file's
+path). Each completed row offers **Generate from definition** (BFF
+`definition_prompt`: the newest definition's prompt goes straight into the
+existing pipeline) and **Reopen interview** (BFF `reopen`: status `saved`
+routes back to `offered`, values intact, for further iteration).
+
 ## 3. Validation
 
 - **`tests/test_wb040_creator.py`** (offline; fake `complete()`, the
