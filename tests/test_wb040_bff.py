@@ -256,6 +256,24 @@ class ResumeAndStartOverTests(BffTestCase):
         evs = self.stream(lambda: self.creator.ask(self.project))
         self.assertEqual(evs[-1]["type"], "result")
 
+    def test_save_uses_an_edited_prompt(self) -> None:
+        """R-7c: the review box is editable; the edited text is what the
+        definition file records."""
+        self.start()
+        self.drive_one()
+        out = asyncio.run(self.creator.save(self.project,
+                                            "edited prompt text"))
+        self.assertTrue(out["ok"])
+        doc = json.loads(Path(out["path"]).read_text(encoding="utf-8"))
+        self.assertEqual(doc["prompt"], "edited prompt text")
+
+    def test_labels_carry_the_required_flag(self) -> None:
+        """R-7c: the progress line needs to know which aspects are the
+        Standard set and which are the Go deeper set."""
+        out = asyncio.run(self.creator.state(self.project, "Feast hall"))
+        self.assertTrue(out["labels"]["purpose"]["required"])
+        self.assertFalse(out["labels"]["materials"]["required"])
+
     def test_start_over_rejects_bad_project(self) -> None:
         out = asyncio.run(self.creator.start_over("../escape"))
         self.assertFalse(out["ok"])

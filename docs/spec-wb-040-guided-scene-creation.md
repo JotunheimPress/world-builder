@@ -205,6 +205,21 @@ obeyed. Local engine steps leave no marker behind, and the UI halts its
 auto-fetch chain after an error until the user acts again — a persistent
 failure degrades to one toast, never a storm.
 
+### R-7c — amendment (owner decisions, browser pass 2026-12-07)
+
+- **The review prompt is editable** — the box is the final draft: the
+  edited text is what *Generate scene* sends and what *Save to definition
+  file* records (BFF `save(project, prompt)`).
+- **Review layout**: buttons directly under the prompt box; the button
+  explanations as a bulleted list below them; catalog warnings last.
+- **Back to the interview** appears only while aspects remain open (it
+  leads to Go deeper); when everything is settled it is hidden — there is
+  nothing for it to return to.
+- **Progress line** during the interview: a percentage over the full
+  available set (5 Standard + 3 Go deeper = 8), with the break kept
+  visible — `Progress: 62% (5 of 8) | Standard 5/5 | Go deeper 0/3`.
+  The labels payload now carries each aspect's `required` flag.
+
 ## 3. Validation
 
 - **`tests/test_wb040_creator.py`** (offline; fake `complete()`, the

@@ -1950,6 +1950,7 @@ class WorldBuilder(MainWindow):
                  "about one thing at a time &mdash; answer in your own "
                  "words, click a suggestion, or tell her to decide. Every "
                  "settled field is listed below with who decided it.</div>",
+                 self._creator_progress_html(st),
                  self._creator_transcript_html(st),
                  self._creator_question_html(st),
                  self._creator_offer_html(st),
@@ -2102,37 +2103,73 @@ class WorldBuilder(MainWindow):
             wrows = ("<div style='font-size:13px;color:#2e7d32'>"
                      "No warnings.</div>")
         prompt = r.get("prompt") or ""
+        st = r.get("state") or {}
+        left = any((a or {}).get("status") == "open"
+                   for a in (st.get("aspects") or {}).values())
+        back = ("" if not left else
+                "<button data-act='back' style='padding:8px 16px'>"
+                "Back to the interview</button>")
         return (
             "<div style='max-width:860px'>"
             "<b>Review before anything expensive runs</b>"
             "<div style='opacity:0.7;font-size:12px;margin:4px 0'>"
             "the required aspects are covered (or you chose to finish "
-            "early) &mdash; this is the prompt Voluspa compiled from your "
-            "answers; the interview stays open until you save or "
-            "generate</div>"
-            "<textarea readonly rows='8' style='width:100%;font-size:13px;"
-            "border:1px solid rgba(127,127,127,0.3);border-radius:6px;"
-            "padding:8px'>" + _esc(prompt) + "</textarea>"
-            "<div style='margin:8px 0'>" + wrows + "</div>"
-            "<div style='display:flex;gap:8px'>"
+            "early) — this is the prompt Voluspa compiled from your "
+            "answers; edit it freely, the edited text is what generates "
+            "and what saves</div>"
+            "<textarea id='wb-review-prompt' rows='8' style='width:100%;"
+            "font-size:13px;border:1px solid rgba(127,127,127,0.3);"
+            "border-radius:6px;padding:8px;font-family:sans-serif'>"
+            + _esc(prompt) + "</textarea>"
+            "<div style='display:flex;gap:8px;margin:8px 0'>"
             "<button data-act='ggenerate' style='padding:8px 16px'>"
             "Generate scene</button>"
             "<button data-act='gsave' style='padding:8px 16px'>"
             "Save to definition file</button>"
-            "<button data-act='back' style='padding:8px 16px'>"
-            "Back to the interview</button>"
+            + back +
             "<button data-act='start-over' title='throw this draft out "
             "(archived, not deleted) and start over' style='padding:8px "
-            "16px'>Start over</button>"
-            "<div style='font-size:12px;opacity:0.65;margin-top:6px'>"
-            "<b>Generate scene</b> runs the full pipeline now. "
-            "<b>Save to definition file</b> writes this interview's "
-            "record &mdash; the prompt plus who decided every field "
-            "&mdash; into the project's definitions folder as a snapshot "
-            "you can generate from later; it generates nothing and does "
-            "not touch the object catalog. <b>Back to the interview</b> "
-            "keeps going (Go deeper adds the optional aspects).</div>"
-            "</div></div>")
+            "16px'>Start over</button></div>"
+            "<ul style='font-size:12px;opacity:0.65;margin:6px 0;"
+            "padding-left:18px'>"
+            "<li><b>Generate scene</b> runs the full pipeline now "
+            "(intent to solver to catalog to scene).</li>"
+            "<li><b>Save to definition file</b> writes this interview's "
+            "record — the prompt as edited plus who decided every "
+            "field — into the project's definitions folder as a "
+            "snapshot you can generate from later; it generates nothing "
+            "and does not touch the object catalog.</li>"
+            + ("" if not left else
+               "<li><b>Back to the interview</b> keeps going — Go "
+               "deeper adds the optional aspects.</li>") +
+            "</ul>"
+            "<div style='margin-top:6px'><b style='font-size:12px'>"
+            "Catalog warnings</b></div>"
+            "<div style='margin:4px 0'>" + wrows + "</div>"
+            "</div>")
+
+    def _creator_progress_html(self, st: dict) -> str:
+        """Progress through the available questions (R-7c): the percentage
+        uses the full total (Standard + Go deeper) with the break between
+        the two kept visible."""
+        req_t = opt_t = req_d = opt_d = 0
+        for key, info in (self._creator_labels or {}).items():
+            a = (st.get("aspects") or {}).get(key) or {}
+            settled = a.get("status") not in (None, "open")
+            if (info or {}).get("required"):
+                req_t += 1
+                req_d += 1 if settled else 0
+            else:
+                opt_t += 1
+                opt_d += 1 if settled else 0
+        total, done = req_t + opt_t, req_d + opt_d
+        pct = round(100 * done / total) if total else 0
+        return ("<div style='font-size:12px;margin-bottom:8px'>"
+                "<b>Progress: " + str(pct) + "%</b> (" + str(done) + " of "
+                + str(total) + " questions) — Standard "
+                + str(req_d) + "/" + str(req_t) + " | Go deeper "
+                + str(opt_d) + "/" + str(opt_t) + "</div>")
+
     def _on_create_click(self, ev) -> None:
         """Delegated clicks for the create screen (the history-list pattern)."""
         btn = closest(ev, "[data-act]")
@@ -2253,7 +2290,12 @@ class WorldBuilder(MainWindow):
     def _creator_generate_from_review(self) -> None:
         """The review page's primary button: the compiled prompt goes to
         the EXISTING generation flow (D-1 — downstream unchanged)."""
-        prompt = (self._creator_review or {}).get("prompt") or ""
+        prompt = ""
+        el = get_el("wb-review-prompt")
+        if el is not None:
+            prompt = (el.value or "").strip()
+        if not prompt:
+            prompt = (self._creator_review or {}).get("prompt") or ""
         if not prompt:
             toast("nothing to generate — the interview has no settled "
                   "prompt yet")
@@ -2320,7 +2362,11 @@ class WorldBuilder(MainWindow):
         self._creator_render()
 
     async def _creator_save(self) -> None:
-        out = await Creator().save(self._creator_project)
+        prompt = ""
+        el = get_el("wb-review-prompt")
+        if el is not None:
+            prompt = (el.value or "").strip()
+        out = await Creator().save(self._creator_project, prompt)
         if out.get("ok"):
             self._creator_state = out.get("state")
             toast("definition saved: " + str(out.get("path") or ""))

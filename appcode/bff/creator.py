@@ -44,7 +44,8 @@ def _labels() -> dict:
     """Aspect key -> label/shape, so the page never hardcodes the kind."""
     from engine.creator import SCENE_KIND
 
-    return {a.key: {"label": a.label, "shape": a.shape}
+    return {a.key: {"label": a.label, "shape": a.shape,
+                    "required": a.required}
             for a in SCENE_KIND}
 
 
@@ -188,9 +189,10 @@ class Creator:
                 "warnings": warnings, "state": st.model_dump(),
                 "labels": _labels()}
 
-    async def save(self, project_dir: str) -> dict:
+    async def save(self, project_dir: str, prompt: str = "") -> dict:
         """Write the definition file (snapshot convention) and mark the
-        interview saved (spec R-6/R-7.3)."""
+        interview saved (spec R-6/R-7.3). `prompt` is the review page's
+        possibly-edited text (R-7c); empty means compile from the state."""
         from engine import creator
 
         try:
@@ -198,7 +200,7 @@ class Creator:
             st = creator.load_state(d)
             if st is None:
                 return {"ok": False, "error": "no interview here yet."}
-            prompt = creator.compile_prompt(st)
+            prompt = (prompt or "").strip() or creator.compile_prompt(st)
             intent = creator.compile_intent(st)
             path = creator.save_definition(d, st, prompt, intent)
             st.status = "saved"
