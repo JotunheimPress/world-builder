@@ -182,6 +182,19 @@ no longer holds; the interview IS the path).
   and the interview stays usable — retry the step.
 - **R-8.3** Prompt versions `wb040-ask-1` / `wb040-record-1`.
 
+### R-7b — amendment (owner decisions, browser pass 2026-12-07)
+
+- **Discovery:** every cold load of the create screen lists in-progress
+  interviews across the user root (BFF `pending()`: status `asking` or
+  `offered`, with title / progress / last-touched) behind a Resume button —
+  a refresh can never again hide a live draft.
+- **Start over** is available at every step (question panel, offer panel,
+  review page, resume card): discarding **archives** the state file as
+  `interview-<timestamp>.json` in the project folder — never deleted
+  (R-6.3) — and starts a fresh interview with the same title. The archived
+  files are what the planned History-page File Explorer will list (the
+  owner's deferred home for saved/discarded interviews).
+
 ## 3. Validation
 
 - **`tests/test_wb040_creator.py`** (offline; fake `complete()`, the

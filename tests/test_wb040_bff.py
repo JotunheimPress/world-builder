@@ -185,3 +185,56 @@ class CreatorBffTests(BffTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResumeAndStartOverTests(BffTestCase):
+    """R-7b: cold-load discovery (pending) and Start over (archive +
+    fresh), the owner's browser-pass decisions of 2026-12-07."""
+
+    def test_pending_lists_only_unfinished(self) -> None:
+        self.project = "proj-a"
+        self.start()
+        self.drive_one()
+        self.project = "proj-b"
+        self.start()
+        out = asyncio.run(self.creator.pending())
+        self.assertTrue(out["ok"])
+        names = {i["project_dir"] for i in out["interviews"]}
+        self.assertIn("proj-a", names)
+        self.assertIn("proj-b", names)
+        # a saved interview is done — never listed
+        asyncio.run(self.creator.save("proj-b"))
+        out = asyncio.run(self.creator.pending())
+        names = {i["project_dir"] for i in out["interviews"]}
+        self.assertNotIn("proj-b", names)
+
+    def test_pending_reports_progress(self) -> None:
+        self.start()
+        self.drive_one()
+        out = asyncio.run(self.creator.pending())
+        row = next(i for i in out["interviews"]
+                   if i["project_dir"] == self.project)
+        self.assertEqual(row["settled"], 1)
+        self.assertEqual(row["status"], "asking")
+        self.assertEqual(row["title"], "Feast hall")
+
+    def test_start_over_archives_and_freshens(self) -> None:
+        self.start()
+        self.drive_one()
+        before = self.start()["state"]
+        self.assertEqual(len(before["turns"]), 2)
+        out = asyncio.run(self.creator.start_over(self.project))
+        self.assertTrue(out["ok"])
+        fresh = out["state"]
+        self.assertEqual(fresh["turns"], [])
+        self.assertEqual(fresh["status"], "asking")
+        self.assertEqual(fresh["title"], before["title"])
+        self.assertNotEqual(fresh["id"], before["id"])
+        # the old draft is archived beside the state file, never deleted
+        d = (Path(self._tmp.name) / "world-builder" / self.project)
+        self.assertTrue(list(d.glob("interview-*.json")))
+        self.assertTrue((d / "interview.json").is_file())
+
+    def test_start_over_rejects_bad_project(self) -> None:
+        out = asyncio.run(self.creator.start_over("../escape"))
+        self.assertFalse(out["ok"])

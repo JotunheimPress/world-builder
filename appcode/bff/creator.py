@@ -73,6 +73,68 @@ class Creator:
         return {"ok": True, "project_dir": d, "state": st.model_dump(),
                 "labels": _labels()}
 
+    async def pending(self) -> dict:
+        """In-progress interviews across the user root (status asking or
+        offered) — the resume card's data. A cold page load has no idea
+        which project it was interviewing; this is how it finds out
+        (R-7b: discovery, 2026-12-07)."""
+        from engine import creator
+
+        import userdata
+
+        out = []
+        root = userdata.user_root()
+        if root.is_dir():
+            for d in sorted(root.iterdir()):
+                if not d.is_dir():
+                    continue
+                try:
+                    st = creator.load_state(d.name)
+                except creator.CreatorError:
+                    continue          # a damaged state is not resume-worthy
+                if st is None or st.status not in ("asking", "offered"):
+                    continue          # saved interviews are done
+                settled = sum(1 for a in st.aspects.values()
+                              if a.status != "open")
+                out.append({"project_dir": d.name, "title": st.title,
+                            "status": st.status, "settled": settled,
+                            "total": len(st.aspects), "working": st.working,
+                            "updated_at": st.updated_at})
+        out.sort(key=lambda x: x.get("updated_at") or "", reverse=True)
+        return {"ok": True, "interviews": out}
+
+    async def start_over(self, project_dir: str) -> dict:
+        """Throw out the live interview: archive its state file (never
+        deleted — `interview-<stamp>.json` beside it, which the future
+        History-page File Explorer lists) and start a fresh one with the
+        same title (R-7b, owner decision 2026-12-07)."""
+        from engine import creator
+
+        import userdata
+
+        try:
+            d = _check_project(project_dir)
+            st = creator.load_state(d)
+            if st is not None:
+                src = userdata.project_path(d) / creator.INTERVIEW_FILE
+                stamp = (st.updated_at or "archived")
+                for ch in ("-", ":", "T"):
+                    stamp = stamp.replace(ch, "")
+                dest = userdata.project_path(d) / f"interview-{stamp}.json"
+                n = 2
+                while dest.exists():      # snapshot convention
+                    dest = userdata.project_path(d) / (
+                        f"interview-{stamp}-{n}.json")
+                    n += 1
+                src.rename(dest)
+            fresh = creator.new_interview(
+                title=(st.title if st is not None else ""))
+            creator.store_state(d, fresh)
+        except (creator.CreatorError, ValueError) as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "project_dir": d, "state": fresh.model_dump(),
+                "labels": _labels()}
+
     async def state(self, project_dir: str, title: str = "") -> dict:
         """The interview state; starts one when none exists (R-7.1)."""
         from engine import creator
@@ -85,7 +147,8 @@ class Creator:
                 creator.store_state(d, st)
         except (creator.CreatorError, ValueError) as e:
             return {"ok": False, "error": str(e)}
-        return {"ok": True, "state": st.model_dump(), "labels": _labels()}
+        return {"ok": True, "project_dir": d, "state": st.model_dump(),
+                "labels": _labels()}
 
     async def edit(self, project_dir: str, key: str, value) -> dict:
         """A hand edit from the draft panel — it becomes the user's own."""
@@ -100,7 +163,8 @@ class Creator:
             creator.store_state(d, st)
         except (creator.CreatorError, ValueError) as e:
             return {"ok": False, "error": str(e)}
-        return {"ok": True, "state": st.model_dump(), "labels": _labels()}
+        return {"ok": True, "project_dir": d, "state": st.model_dump(),
+                "labels": _labels()}
 
     async def review(self, project_dir: str) -> dict:
         """Compile + dry-run for the review page — no LLM, no state change

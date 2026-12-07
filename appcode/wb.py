@@ -104,6 +104,8 @@ class WorldBuilder(MainWindow):
         self._creator_labels: dict = {}
         self._creator_review: dict | None = None
         self._creator_busy = False
+        # WB-040 R-7b: in-progress interviews found on a cold load
+        self._creator_pendings: list = []
         self._needs_placement: list[dict] = []  # WB-031 R-2.2 (needs tray)
         # WB-031 R-3 (user feedback): history screen state — the generation
         # this staging scene came from (sent to the builder with Build so the
@@ -1860,6 +1862,12 @@ class WorldBuilder(MainWindow):
     async def _creator_open(self) -> None:
         """Enter hook for the create screen."""
         if not self._creator_project:
+            # R-7b discovery: a cold load lost the page-side project id —
+            # ask the user root what is still in progress before showing
+            # the start screen, so a refresh can never hide a live draft
+            out = await Creator().pending()
+            self._creator_pendings = (out.get("interviews") or []) \
+                if out.get("ok") else []
             self._creator_render_start()
             return
         out = await Creator().state(self._creator_project)
@@ -1876,7 +1884,34 @@ class WorldBuilder(MainWindow):
         body = get_el("wb-create-body")
         if body is None:
             return
-        body.innerHTML = (
+        pend = self._creator_pendings or []
+        rows = []
+        for it in pend:
+            prog = (str(it.get("settled", 0)) + "/"
+                    + str(it.get("total", 8)) + " aspects settled")
+            rows.append(
+                "<div style='display:flex;gap:8px;align-items:center;"
+                "border:1px solid rgba(127,127,127,0.3);border-radius:6px;"
+                "padding:8px;margin:6px 0'>"
+                "<div style='flex:1'><b>" + _esc(it.get("title"))
+                + "</b><div style='font-size:12px;opacity:0.7'>"
+                + _esc(prog) + " &middot; "
+                + _esc(it.get("status")) + " &middot; last touched "
+                + _esc(str(it.get("updated_at") or "")[:16])
+                + "</div></div>"
+                "<button data-act='resume' data-project='"
+                + _esc(it.get("project_dir")) + "' "
+                "style='padding:6px 12px'>Resume</button>"
+                "<button data-act='fresh' data-project='"
+                + _esc(it.get("project_dir")) + "' title='throw this "
+                "draft out (archived, not deleted) and start a fresh "
+                "interview for it' style='padding:6px 12px'>Start "
+                "fresh</button></div>")
+        pend_html = ("" if not rows else
+                     "<div style='margin-bottom:14px'>"
+                     "<b style='font-size:13px'>Continue where you left "
+                     "off</b>" + "".join(rows) + "</div>")
+        body.innerHTML = pend_html + (
             "<div style='max-width:720px;font-size:14px;line-height:1.5'>"
             "<b>Guided Scene Generation</b>"
             "<p style='opacity:0.8'>Voluspa interviews you about your "
@@ -1985,7 +2020,10 @@ class WorldBuilder(MainWindow):
             "fills whatever is still open (marked as hers) and you go "
             "straight to the review' style='padding:4px 10px;"
             "font-size:12px'>Finish early &mdash; Voluspa fills the "
-            "rest</button></div>")
+            "rest</button> "
+            "<button data-act='start-over' title='throw this draft out "
+            "(archived, not deleted) and start over' style='padding:4px "
+            "10px;font-size:12px'>Start over</button></div>")
         return ("<div style='border:1px solid rgba(127,127,127,0.3);"
                 "border-radius:6px;padding:10px;margin-bottom:10px'>"
                 + "".join(parts) + "</div>")
@@ -1993,7 +2031,10 @@ class WorldBuilder(MainWindow):
         if st.get("status") != "offered" or st.get("current"):
             return ""
         buttons = ["<button data-act='generate' "
-                   "style='padding:8px 16px'>Generate now</button>"]
+                   "style='padding:8px 16px'>Generate now</button>",
+                   "<button data-act='start-over' title='throw this "
+                   "draft out (archived, not deleted) and start over' "
+                   "style='padding:8px 16px'>Start over</button>"]
         if not st.get("deeper"):
             buttons.append(
                 "<button data-act='deeper' title='also ask about occupants, "
@@ -2078,6 +2119,9 @@ class WorldBuilder(MainWindow):
             "Save to definition file</button>"
             "<button data-act='back' style='padding:8px 16px'>"
             "Back to the interview</button>"
+            "<button data-act='start-over' title='throw this draft out "
+            "(archived, not deleted) and start over' style='padding:8px "
+            "16px'>Start over</button>"
             "<div style='font-size:12px;opacity:0.65;margin-top:6px'>"
             "<b>Generate scene</b> runs the full pipeline now. "
             "<b>Save to definition file</b> writes this interview's "
@@ -2122,6 +2166,18 @@ class WorldBuilder(MainWindow):
         elif act == "back":
             self._creator_review = None
             self._creator_render()
+        elif act == "resume":
+            spawn(self._creator_resume(
+                str(attr(btn, "data-project"))), "creator")
+        elif act == "fresh":
+            spawn(self._creator_start_fresh(
+                str(attr(btn, "data-project"))), "creator")
+        elif act == "start-over":
+            if js.confirm("Throw out this draft and start the interview "
+                          "over? The current draft is archived, not "
+                          "deleted."):
+                spawn(self._creator_start_fresh(
+                    self._creator_project or ""), "creator")
         elif act == "gsave":
             spawn(self._creator_save(), "creator")
         elif act == "ggenerate":
@@ -2229,6 +2285,31 @@ class WorldBuilder(MainWindow):
                        for turn in st.get("turns") or []):
             return                      # the question is already on screen
         await self._creator_ask()
+
+    async def _creator_resume(self, project_dir: str) -> None:
+        """Resume one pending interview from the cold-load card."""
+        out = await Creator().state(project_dir)
+        if not out.get("ok"):
+            toast(out.get("error") or "could not load that interview")
+            return
+        self._creator_project = out.get("project_dir") or project_dir
+        self._creator_state = out.get("state")
+        self._creator_labels = out.get("labels") or self._creator_labels
+        self._creator_review = None
+        self._creator_render()
+
+    async def _creator_start_fresh(self, project_dir: str) -> None:
+        """Archive the live draft and start a fresh interview for the
+        same project (R-7b's Start over, at every step)."""
+        out = await Creator().start_over(project_dir)
+        if not out.get("ok"):
+            toast(out.get("error") or "could not start over")
+            return
+        self._creator_project = out.get("project_dir") or project_dir
+        self._creator_state = out.get("state")
+        self._creator_labels = out.get("labels") or self._creator_labels
+        self._creator_review = None
+        self._creator_render()
 
     async def _creator_save(self) -> None:
         out = await Creator().save(self._creator_project)
