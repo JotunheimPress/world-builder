@@ -617,9 +617,19 @@ class WorldBuilder(MainWindow):
         seed = int(seed_raw) if seed_raw else None
 
         self._busy = True  # R-A3: selection locked until reveal completes
-        self._set_gen("Generating... (local LLM, 30-60s)")
+        self._set_gen("Generating... (local LLM, 30-120s)")
         detail_pre = js.document.getElementById("wb-detail")
         detail_pre.textContent = "generating…"
+        # R-7c live pass: the Scene screen must never sit blank while the
+        # pipeline works — the progress lives here, not just the toolbar
+        status_el = js.document.getElementById("wb-status")
+        if status_el is not None:
+            status_el.innerHTML = (
+                "<div style='font-size:14px;padding:12px;border:1px solid "
+                "rgba(127,127,127,0.3);border-radius:6px'>"
+                "&#9881; Generating your scene &mdash; this takes 30&ndash;120 "
+                "seconds with the local LLM. Progress: "
+                "<b id='wb-gen-live'>starting…</b></div>")
         data: dict | None = None
         try:
             # WB-029 slice 4 (R-16/R-17): streamed pass progress + heartbeat
@@ -630,7 +640,11 @@ class WorldBuilder(MainWindow):
                     continue
                 kind = ev.get("type")
                 if kind == "progress":
-                    self._set_gen(f"{ev.get('message', '')}…")
+                    message = f"{ev.get('message', '')}…"
+                    self._set_gen(message)
+                    live = js.document.getElementById("wb-gen-live")
+                    if live is not None:
+                        live.textContent = message
                 elif kind == "tick":
                     self._set_gen(
                         f"Generating... ({ev.get('elapsed', 0):.0f}s, local LLM)"
@@ -2389,6 +2403,12 @@ class WorldBuilder(MainWindow):
         self._creator_state = out.get("state")
         self._creator_labels = out.get("labels") or self._creator_labels
         self._creator_review = None
+        title = (out.get("state") or {}).get("title") or ""
+        if title:
+            title_el = get_el("wb-title")
+            if title_el is not None:
+                title_el.value = title
+            self._project_title = title
         self._creator_render()
 
     async def _creator_resume(self, project_dir: str) -> None:
@@ -2401,6 +2421,12 @@ class WorldBuilder(MainWindow):
         self._creator_state = out.get("state")
         self._creator_labels = out.get("labels") or self._creator_labels
         self._creator_review = None
+        title = (out.get("state") or {}).get("title") or ""
+        if title:
+            title_el = get_el("wb-title")
+            if title_el is not None:
+                title_el.value = title
+            self._project_title = title
         self._creator_render()
 
     async def _creator_start_fresh(self, project_dir: str) -> None:
@@ -2414,6 +2440,12 @@ class WorldBuilder(MainWindow):
         self._creator_state = out.get("state")
         self._creator_labels = out.get("labels") or self._creator_labels
         self._creator_review = None
+        title = (out.get("state") or {}).get("title") or ""
+        if title:
+            title_el = get_el("wb-title")
+            if title_el is not None:
+                title_el.value = title
+            self._project_title = title
         self._creator_render()
 
     async def _creator_save(self) -> None:

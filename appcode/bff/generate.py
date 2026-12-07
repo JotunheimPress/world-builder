@@ -16,6 +16,7 @@ is guarded: a progress failure must never fail generation (spec R-14).
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import time
 
@@ -59,6 +60,8 @@ class Generate:
 
                 box["payload"] = build_payload(result, prompt)
             except Exception as e:  # noqa: BLE001 — surfaced as the error event
+                logging.getLogger(__name__).warning(
+                    "generate stream failed: %r", e)
                 box["error"] = e
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, {"type": "done"})
