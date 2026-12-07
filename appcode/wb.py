@@ -706,6 +706,17 @@ class WorldBuilder(MainWindow):
             toast("generate failed: see details")
             return
 
+        # R-7c: the bar earned its 100% — show it for a beat before the
+        # reveal whisks the user to the plan
+        self._gen_pct = 100
+        bar = js.document.getElementById("wb-gen-bar")
+        if bar is not None:
+            bar.style.width = "100%"
+        live = js.document.getElementById("wb-gen-live")
+        if live is not None:
+            live.textContent = "complete"
+        await asyncio.sleep(0.7)
+
         self._busy = False  # R-A3: unlock selection once the scene lands
         self._resolved = data.get("resolved") or {}  # WB-026 R-1
         self._needs_placement = list(data.get("needs_placement") or [])
