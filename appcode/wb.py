@@ -164,7 +164,6 @@ class WorldBuilder(MainWindow):
                 SidebarHeading(label="Builder"),
                 SidebarItem(id="create", label="Guided Scene",
                             icon="mdi-chat-question-outline"),
-                SidebarItem(id="scene", label="Scene", icon="mdi-text-box-edit-outline"),
                 SidebarItem(id="plan", label="Plan", icon="mdi-vector-square"),
                 SidebarItem(id="confirm", label="Confirm", icon="mdi-clipboard-check-outline"),
                 SidebarItem(id="history", label="History", icon="mdi-history"),
@@ -2000,13 +1999,16 @@ class WorldBuilder(MainWindow):
                 + "</div>")
 
     def _creator_source_html(self) -> str:
-        return ("<div style='border:1px dashed rgba(127,127,127,0.35);"
-                "border-radius:6px;padding:10px;margin:10px 0'>"
-                "<div style='font-size:13px'><b>Add a source (optional)"
-                "</b> <span style='opacity:0.6'>&mdash; paste a module "
-                "paragraph or your world notes and Voluspa reads it once: "
-                "it fills only what the text clearly says, and those "
-                "fields are marked as from the source</span></div>"
+        return ("<details style='border:1px dashed "
+                "rgba(127,127,127,0.35);border-radius:6px;padding:8px;"
+                "margin:10px 0'>"
+                "<summary style='font-size:13px;cursor:pointer'>"
+                "Add a source (optional)</summary>"
+                "<div style='font-size:12px;opacity:0.7;margin:6px 0'>"
+                "Paste a module paragraph or your world notes &mdash; "
+                "Voluspa reads it once and fills only what the text "
+                "clearly says; those fields are marked as from the "
+                "source.</div>"
                 "<div style='display:flex;gap:8px;margin-top:6px'>"
                 "<input id='wb-create-source-name' placeholder='name' "
                 "style='width:160px;padding:4px'>"
@@ -2014,7 +2016,7 @@ class WorldBuilder(MainWindow):
                 "placeholder='paste the text…' style='flex:1'></textarea>"
                 "</div>"
                 "<button data-act='source' style='margin-top:6px;"
-                "padding:6px 12px'>Read it</button></div>")
+                "padding:6px 12px'>Read it</button></details>")
 
     def _creator_draft_html(self, st: dict) -> str:
         colors = {"yours": "#2e7d32", "ai": "#1565c0",
@@ -2112,23 +2114,32 @@ class WorldBuilder(MainWindow):
         if not self._creator_project or self._creator_busy:
             return
         self._creator_busy = True
+        self._set_gen("Interview: writing down your answer…")
         try:
             async for ev in Creator().answer(self._creator_project, text,
                                              action):
                 self._creator_handle_event(ev)
         finally:
             self._creator_busy = False
+        # the result event fired while busy was still set, so the ensure
+        # spawned from render was a no-op — chain the next question from
+        # HERE, after the guard clears (the 2026-12-06 live-pass deadlock)
+        self._set_gen("Ready (local LLM, 30-60s)")
+        await self._creator_ensure_question()
 
     async def _creator_source(self, name: str, text: str) -> None:
         if not self._creator_project or self._creator_busy:
             return
         self._creator_busy = True
+        self._set_gen("Interview: reading the source…")
         try:
             async for ev in Creator().source(self._creator_project, name,
                                              text):
                 self._creator_handle_event(ev)
         finally:
             self._creator_busy = False
+        self._set_gen("Ready (local LLM, 30-60s)")
+        await self._creator_ensure_question()
 
     def _creator_handle_event(self, ev: dict) -> None:
         kind = (ev or {}).get("type")
@@ -2176,11 +2187,14 @@ class WorldBuilder(MainWindow):
         if not self._creator_project or self._creator_busy:
             return
         self._creator_busy = True
+        self._set_gen("Interview: asking the next question…")
         try:
             async for ev in Creator().ask(self._creator_project):
                 self._creator_handle_event(ev)
         finally:
             self._creator_busy = False
+        self._set_gen("Ready (local LLM, 30-60s)")
+        await self._creator_ensure_question()
 
     async def _creator_ensure_question(self) -> None:
         """The interview must never sit without a question to answer: after
