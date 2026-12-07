@@ -195,6 +195,16 @@ no longer holds; the interview IS the path).
   files are what the planned History-page File Explorer will list (the
   owner's deferred home for saved/discarded interviews).
 
+### R-7.4a — amendment (live pass, 2026-12-07)
+
+The `working` marker is **advisory**; the step lock is authoritative. A
+stored marker without a held lock is stale (a local action such as Skip or
+Go deeper once persisted one, deadlocking the interview with an
+"already running" retry loop) and is overwritten by the next step, not
+obeyed. Local engine steps leave no marker behind, and the UI halts its
+auto-fetch chain after an error until the user acts again — a persistent
+failure degrades to one toast, never a storm.
+
 ## 3. Validation
 
 - **`tests/test_wb040_creator.py`** (offline; fake `complete()`, the

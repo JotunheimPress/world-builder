@@ -302,6 +302,18 @@ class LoopTests(EngineTestCase):
         self.assertEqual(self.state.turns, [])
         self.assertEqual(self.state.calls, [])
 
+    def test_local_steps_clear_a_stale_working_marker(self) -> None:
+        """Live-pass lesson: skip/go-deeper are local (no model call) and
+        once persisted the pre-step marker, deadlocking the interview."""
+        self.llm.push(QUESTION)
+        creator.ask(self.state)
+        self.state.working = "Working on the interview..."
+        creator.skip(self.state)
+        self.assertEqual(self.state.working, "")
+        self.state.working = "Working on the interview..."
+        creator.go_deeper(self.state)
+        self.assertEqual(self.state.working, "")
+
     def test_edit_becomes_yours_and_validates(self) -> None:
         creator.edit(self.state, "purpose", "a smuggler's cellar")
         self.assertEqual(self.state.aspects["purpose"].status, "yours")

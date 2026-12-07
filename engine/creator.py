@@ -472,6 +472,7 @@ def skip(state: Interview) -> None:
     state.turns.append(InterviewTurn(role="you",
                                      text="(skipped)", aspect=aspect.key))
     state.current = ""
+    state.working = ""      # a local step leaves no marker behind
     _advance(state)
 
 
@@ -479,6 +480,7 @@ def go_deeper(state: Interview) -> None:
     """Unlock the optional aspects (spec R-3.6)."""
     state.deeper = True
     state.turns.append(InterviewTurn(role="you", text=GO_DEEPER))
+    state.working = ""      # a local step leaves no marker behind
     _advance(state)
 
 

@@ -277,7 +277,11 @@ class Creator:
             yield {"type": "error",
                    "error": "no interview here yet — start one first."}
             return
-        if st.working:
+        if st.working and _STEP_LOCK.locked():
+            # the file marker is advisory; the step lock is what actually
+            # knows a step is running. A marker without a held lock is
+            # STALE (a local action once persisted one: live pass
+            # 2026-12-07) — this step simply overwrites it.
             yield {"type": "error",
                    "error": f"a step is already running ({st.working}) — "
                             "wait for it or reopen the page."}
@@ -297,7 +301,7 @@ class Creator:
 
         # persist the in-flight marker BEFORE the call (R-7.4): the engine
         # overwrites it with its own label at step entry
-        st.working = st.working or "Working on the interview..."
+        st.working = "Working on the interview..."   # stale markers die here
         creator.store_state(d, st)
         t0 = time.monotonic()
         task = loop.run_in_executor(None, guarded)

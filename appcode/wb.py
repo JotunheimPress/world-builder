@@ -106,6 +106,8 @@ class WorldBuilder(MainWindow):
         self._creator_busy = False
         # WB-040 R-7b: in-progress interviews found on a cold load
         self._creator_pendings: list = []
+        # an error halts the auto-fetch chain until the user acts again
+        self._creator_halt = False
         self._needs_placement: list[dict] = []  # WB-031 R-2.2 (needs tray)
         # WB-031 R-3 (user feedback): history screen state — the generation
         # this staging scene came from (sent to the builder with Build so the
@@ -2186,6 +2188,7 @@ class WorldBuilder(MainWindow):
     async def _creator_answer(self, text: str, action: str = "answer") -> None:
         if not self._creator_project or self._creator_busy:
             return
+        self._creator_halt = False
         self._creator_busy = True
         self._set_gen("Interview: writing down your answer…")
         try:
@@ -2203,6 +2206,7 @@ class WorldBuilder(MainWindow):
     async def _creator_source(self, name: str, text: str) -> None:
         if not self._creator_project or self._creator_busy:
             return
+        self._creator_halt = False
         self._creator_busy = True
         self._set_gen("Interview: reading the source…")
         try:
@@ -2217,6 +2221,7 @@ class WorldBuilder(MainWindow):
     def _creator_handle_event(self, ev: dict) -> None:
         kind = (ev or {}).get("type")
         if kind == "result":
+            self._creator_halt = False
             self._creator_state = ev.get("state")
             self._creator_labels = ev.get("labels") or self._creator_labels
             if (self._creator_state or {}).get("status") == "offered" \
@@ -2226,6 +2231,7 @@ class WorldBuilder(MainWindow):
                 self._creator_review = None
                 self._creator_render()
         elif kind == "error":
+            self._creator_halt = True   # no auto-retry after a failure
             toast(ev.get("error") or "the step failed")
             spawn(self._creator_refresh(), "creator")
 
@@ -2259,6 +2265,7 @@ class WorldBuilder(MainWindow):
         """Fetch the next question (the engine picks the aspect)."""
         if not self._creator_project or self._creator_busy:
             return
+        self._creator_halt = False
         self._creator_busy = True
         self._set_gen("Interview: asking the next question…")
         try:
@@ -2277,7 +2284,8 @@ class WorldBuilder(MainWindow):
         side)."""
         st = self._creator_state
         if (not st or self._creator_review is not None
-                or st.get("status") != "asking" or self._creator_busy):
+                or st.get("status") != "asking" or self._creator_busy
+                or self._creator_halt):
             return
         key = st.get("current") or ""
         if key and any(turn.get("role") == "ai"

@@ -124,17 +124,26 @@ class CreatorBffTests(BffTestCase):
         self.assertEqual(st["turns"], [])
         self.assertEqual(st["calls"], [])        # nothing logged on failure
 
-    def test_in_flight_marker_blocks_parallel_steps(self) -> None:
-        """R-7.4: a step in flight is visible on disk; the next step is
-        refused until the state is clean again."""
+    def test_in_flight_step_blocks_parallel_steps(self) -> None:
+        """R-7.4, amended 2026-12-07: the STEP LOCK is authoritative — a
+        step in flight (lock held) refuses parallel steps; a stored marker
+        without a held lock is stale and is overwritten instead."""
         from engine.creator import store_state, load_state
+        from bff import creator as bff_module
         self.start()
         st = load_state(self.project)
         st.working = "Asking about the purpose..."
         store_state(self.project, st)
-        evs = self.stream(lambda: self.creator.ask(self.project))
-        self.assertEqual(evs[-1]["type"], "error")
-        self.assertIn("already running", evs[-1]["error"])
+        self.llm.push(QUESTION)
+        lock = bff_module._STEP_LOCK
+        acquired = lock.acquire(blocking=False)
+        try:
+            evs = self.stream(lambda: self.creator.ask(self.project))
+            self.assertEqual(evs[-1]["type"], "error")
+            self.assertIn("already running", evs[-1]["error"])
+        finally:
+            if acquired:
+                lock.release()
 
     def test_source_digest_fills_and_saves_text(self) -> None:
         self.start()
@@ -234,6 +243,18 @@ class ResumeAndStartOverTests(BffTestCase):
         d = (Path(self._tmp.name) / "world-builder" / self.project)
         self.assertTrue(list(d.glob("interview-*.json")))
         self.assertTrue((d / "interview.json").is_file())
+
+    def test_stale_marker_does_not_block_a_step(self) -> None:
+        """The stored marker is advisory: with no step actually holding
+        the lock, a stale marker is overwritten and the step proceeds."""
+        from engine.creator import store_state, load_state
+        self.start()
+        st = load_state(self.project)
+        st.working = "Working on the interview..."
+        store_state(self.project, st)
+        self.llm.push(QUESTION)
+        evs = self.stream(lambda: self.creator.ask(self.project))
+        self.assertEqual(evs[-1]["type"], "result")
 
     def test_start_over_rejects_bad_project(self) -> None:
         out = asyncio.run(self.creator.start_over("../escape"))
