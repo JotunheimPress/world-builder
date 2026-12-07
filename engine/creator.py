@@ -627,8 +627,12 @@ def dry_run(state: Interview,
             if st is None or not isinstance(st.value, list):
                 continue
             for phrase in st.value:
-                head = _slug(phrase).split("_")[-1] if _slug(phrase) else ""
-                forms = {head, head[:-1] if head.endswith("s") else head}
+                toks = [w for w in _slug(phrase).split("_") if w]
+                forms = set()
+                for w in toks:
+                    forms.add(w)
+                    if w.endswith("s"):
+                        forms.add(w[:-1])
                 known = any(f == t or f in (als or [])
                             for f in forms for t, als in catalog.items())
                 if not known:

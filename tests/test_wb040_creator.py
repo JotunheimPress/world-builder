@@ -365,6 +365,17 @@ class CompileTests(EngineTestCase):
         self.assertTrue(any("crystal ball" in w for w in warnings))
         self.assertFalse(any("chairs" in w for w in warnings))
 
+    def test_dry_run_matches_any_word_not_just_head(self) -> None:
+        """Live-pass lesson: 'a sturdy round wooden table surrounded by
+        mismatched stools' contains a known type (table) — the head-noun
+        match warned anyway."""
+        catalog = {"table": [], "stool": []}
+        self.state.aspects["objects"].status = "yours"
+        self.state.aspects["objects"].value = [
+            "a sturdy round wooden table surrounded by mismatched stools"]
+        warnings = creator.dry_run(self.state, catalog=catalog)
+        self.assertEqual([w for w in warnings if "catalog" in w], [])
+
     def test_dry_run_clean_when_settled(self) -> None:
         self._ready_state()
         catalog = {"singer": [], "door": [], "table": [],

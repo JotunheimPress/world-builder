@@ -1979,7 +1979,13 @@ class WorldBuilder(MainWindow):
             "style='padding:6px 12px'>Skip</button></div>"
             "<div style='font-size:12px;opacity:0.65;margin-top:4px'>"
             "Answer in your own words, click a suggestion, or make "
-            "Voluspa decide. Skip leaves this out of the prompt.</div>")
+            "Voluspa decide. Skip leaves this out of the prompt.</div>"
+            "<div style='margin-top:6px'>"
+            "<button data-act='generate' title='stop asking: Voluspa "
+            "fills whatever is still open (marked as hers) and you go "
+            "straight to the review' style='padding:4px 10px;"
+            "font-size:12px'>Finish early &mdash; Voluspa fills the "
+            "rest</button></div>")
         return ("<div style='border:1px solid rgba(127,127,127,0.3);"
                 "border-radius:6px;padding:10px;margin-bottom:10px'>"
                 + "".join(parts) + "</div>")
@@ -2057,8 +2063,10 @@ class WorldBuilder(MainWindow):
             "<div style='max-width:860px'>"
             "<b>Review before anything expensive runs</b>"
             "<div style='opacity:0.7;font-size:12px;margin:4px 0'>"
-            "this prompt is what Voluspa will read; the interview stays "
-            "open until you save or generate</div>"
+            "the required aspects are covered (or you chose to finish "
+            "early) &mdash; this is the prompt Voluspa compiled from your "
+            "answers; the interview stays open until you save or "
+            "generate</div>"
             "<textarea readonly rows='8' style='width:100%;font-size:13px;"
             "border:1px solid rgba(127,127,127,0.3);border-radius:6px;"
             "padding:8px'>" + _esc(prompt) + "</textarea>"
@@ -2069,7 +2077,16 @@ class WorldBuilder(MainWindow):
             "<button data-act='gsave' style='padding:8px 16px'>"
             "Save to definition file</button>"
             "<button data-act='back' style='padding:8px 16px'>"
-            "Back to the interview</button></div></div>")
+            "Back to the interview</button>"
+            "<div style='font-size:12px;opacity:0.65;margin-top:6px'>"
+            "<b>Generate scene</b> runs the full pipeline now. "
+            "<b>Save to definition file</b> writes this interview's "
+            "record &mdash; the prompt plus who decided every field "
+            "&mdash; into the project's definitions folder as a snapshot "
+            "you can generate from later; it generates nothing and does "
+            "not touch the object catalog. <b>Back to the interview</b> "
+            "keeps going (Go deeper adds the optional aspects).</div>"
+            "</div></div>")
     def _on_create_click(self, ev) -> None:
         """Delegated clicks for the create screen (the history-list pattern)."""
         btn = closest(ev, "[data-act]")
