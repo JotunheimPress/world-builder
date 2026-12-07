@@ -603,7 +603,8 @@ class WorldBuilder(MainWindow):
 
     # ---- generation flow (spec §4) -------------------------------------
 
-    async def _generate(self, prompt: str = ""):
+    async def _generate(self, prompt: str = "",
+                        project_title: str = ""):
         if self._backend_ok is False:
             toast("KoboldCPP is down — Generate is disabled. It will "
                     "re-enable automatically when the backend returns.")
@@ -622,33 +623,59 @@ class WorldBuilder(MainWindow):
         detail_pre.textContent = "generating…"
         # R-7c live pass: the Scene screen must never sit blank while the
         # pipeline works — the progress lives here, not just the toolbar
+        self._gen_pct = 4
         status_el = js.document.getElementById("wb-status")
         if status_el is not None:
             status_el.innerHTML = (
                 "<div style='font-size:14px;padding:12px;border:1px solid "
                 "rgba(127,127,127,0.3);border-radius:6px'>"
-                "&#9881; Generating your scene &mdash; this takes 30&ndash;120 "
-                "seconds with the local LLM. Progress: "
-                "<b id='wb-gen-live'>starting…</b></div>")
+                "<span class='wb-spin'>&#9881;</span> Generating your "
+                "scene &mdash; this takes 30&ndash;120 seconds with the local "
+                "LLM."
+                "<div style='background:rgba(127,127,127,0.25);"
+                "border-radius:4px;height:10px;margin:8px 0 4px'>"
+                "<div id='wb-gen-bar' style='background:#2e7d32;height:10px;"
+                "border-radius:4px;width:4%;transition:width .5s'></div>"
+                "</div>"
+                "Progress: <b id='wb-gen-live'>starting…</b></div>")
         data: dict | None = None
         try:
             # WB-029 slice 4 (R-16/R-17): streamed pass progress + heartbeat
             # ticks, terminal result/error event. Single action slot: _busy.
             async for ev in Generate().run(prompt, seed,
-                                           self._interpretation):
+                                           self._interpretation,
+                                           self._project_title):
                 if not isinstance(ev, dict):
                     continue
                 kind = ev.get("type")
                 if kind == "progress":
                     message = f"{ev.get('message', '')}…"
+                    low = message.lower()
+                    for needle, floor in (
+                        ("loading rules", 8), ("intent call running", 15),
+                        ("intent parsed", 45), ("solver pass", 55),
+                        ("building prompt", 10), ("one-shot llm call", 25),
+                        ("repair attempt", 80), ("claim checks", 96),
+                        ("scene validated", 93),
+                    ):
+                        if needle in low:
+                            self._gen_pct = max(self._gen_pct, floor)
+                            break
                     self._set_gen(message)
                     live = js.document.getElementById("wb-gen-live")
                     if live is not None:
                         live.textContent = message
+                    bar = js.document.getElementById("wb-gen-bar")
+                    if bar is not None:
+                        bar.style.width = f"{self._gen_pct}%"
                 elif kind == "tick":
+                    self._gen_pct = min(self._gen_pct + 1, 90)
                     self._set_gen(
                         f"Generating... ({ev.get('elapsed', 0):.0f}s, local LLM)"
                     )
+                    bar = js.document.getElementById("wb-gen-bar")
+                    if bar is not None:
+                        bar.style.width = f"{self._gen_pct}%"
                 elif kind == "error":
                     self._busy = False
                     self._set_gen("Generate failed")
@@ -2386,6 +2413,15 @@ class WorldBuilder(MainWindow):
 
     async def _creator_generate_definition(self, project_dir: str) -> None:
         """Generate straight from a saved definition's prompt (R-7d)."""
+        # the Title follows the project — the History row names it
+        row = next((c for c in (self._creator_completed or [])
+                    if c.get("project_dir") == project_dir), None)
+        title = (row or {}).get("title") or ""
+        if title:
+            title_el = get_el("wb-title")
+            if title_el is not None:
+                title_el.value = title
+            self._project_title = title
         out = await Creator().definition_prompt(project_dir)
         if not out.get("ok"):
             toast(out.get("error") or "no definition found")

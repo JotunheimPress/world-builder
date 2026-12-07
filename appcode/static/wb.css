@@ -89,3 +89,7 @@ body {
 .wapyt-toolbar-sep { background: var(--line) !important; }
 .wapyt-toolbar-text { opacity: 1; color: var(--mut); font-size: 12.5px; }
 
+
+/* WB-040: generation spinner */
+.wb-spin { display: inline-block; animation: wb-rotate 1.2s linear infinite; }
+@keyframes wb-rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }

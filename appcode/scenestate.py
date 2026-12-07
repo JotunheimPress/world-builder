@@ -59,7 +59,8 @@ def resolved_map(scene: SceneDescription) -> dict:
     }
 
 
-def build_payload(result, prompt: str) -> dict:
+def build_payload(result, prompt: str,
+                  project_title: str = "") -> dict:
     """Assemble the generation response: catalog apply + resolved map + meta.
 
     ``result`` is an ``engine.scene_pipeline.SceneResult``. The catalog
@@ -83,6 +84,10 @@ def build_payload(result, prompt: str) -> dict:
         "resolved": resolved,
         "claim_notes": list(getattr(result, "claim_notes", None) or []),
         "claim_findings": list(getattr(result, "claim_findings", None) or []),
+        # R-7c: the project title travels with the generation — the History
+        # row and the lineage name from it (fill-if-empty at review still
+        # applies downstream)
+        "project_title": (project_title or "").strip(),
     }
     hid = record_generated(payload)
     if hid:

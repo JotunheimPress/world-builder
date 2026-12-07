@@ -29,7 +29,8 @@ _TICK_SECONDS = 10.0  # well under the 30 s idle cap
 class Generate:
 
     @bff_stream()
-    async def run(self, prompt: str, seed=None, interpretation: str = "loose"):
+    async def run(self, prompt: str, seed=None, interpretation: str = "loose",
+                  project_title: str = ""):
         strict = interpretation == "strict"  # WB-036 R-7 (default Loose)
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
@@ -58,7 +59,8 @@ class Generate:
                 )
                 from scenestate import build_payload
 
-                box["payload"] = build_payload(result, prompt)
+                box["payload"] = build_payload(result, prompt,
+                                               project_title=project_title)
             except Exception as e:  # noqa: BLE001 — surfaced as the error event
                 logging.getLogger(__name__).warning(
                     "generate stream failed: %r", e)
