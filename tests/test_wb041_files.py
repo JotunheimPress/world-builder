@@ -87,10 +87,14 @@ class FilesTests(unittest.TestCase):
         self.assertEqual(groups["build"]["label"], "Godot builds (1)")
         self.assertEqual(groups["interview-archived"]["label"],
                          "Archived interviews (1)")
-        self.assertEqual(groups["source"]["label"], "Sources (1)")
         self.assertEqual(sorted(groups),
                          ["build", "definition", "interview-archived",
-                          "map", "source"])
+                          "map", "source"])   # R-2a: no Other group
+        self.assertEqual(pa["title"], "Test Scene")   # R-2a: row matching
+        builds = groups["build"]["items"][0]
+        self.assertGreaterEqual(builds.get("files", 0), 1)  # file counts
+
+        self.assertEqual(groups["source"]["label"], "Sources (1)")
 
 
     def test_preview_text_and_binary(self) -> None:

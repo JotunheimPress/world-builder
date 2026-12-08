@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 
 from pytincture.dataclass import backend_for_frontend
@@ -105,17 +106,22 @@ class Files:
                             and parts[2] == "scenes":
                         continue          # folded into its build row below
                     kind, label = _kind_and_label(rel)
+                    if kind == "other":
+                        continue          # machinery, not artifacts (R-2a)
                     if kind == "interview-live":
                         status, turns = "", 0
+                        title = ""
                         try:
                             doc = json.loads(
                                 f.read_text(encoding="utf-8"))
                             status = doc.get("status") or ""
                             turns = len(doc.get("turns") or [])
+                            title = doc.get("title") or ""
                         except Exception:  # noqa: BLE001 — shown, not fatal
                             status = "unreadable"
                         live = {"id": rel, "label": label, "kind": kind,
                                 "status": status, "turns": turns,
+                                "title": title,
                                 "size": f.stat().st_size,
                                 "mtime": f.stat().st_mtime}
                         continue
@@ -127,19 +133,22 @@ class Files:
                          "mtime": f.stat().st_mtime})
                 for bd in build_dirs:
                     brel = bd.relative_to(root).as_posix()
+                    files = sum(1 for x in bd.rglob("*") if x.is_file())
                     groups.setdefault("build", []).append(
                         {"id": brel, "label": bd.name, "kind": "build",
-                         "size": 0, "mtime": bd.stat().st_mtime})
+                         "files": files, "size": 0,
+                         "mtime": bd.stat().st_mtime})
                 if live is None and not any(groups.values()):
                     continue          # an empty project folder: skip
+                title = (live or {}).get("title") \
+                    or re.sub(r"-\d{8}$", "", d.name).replace("-", " ")
                 children = []
                 for kind, label in (("definition", "Definitions"),
                                     ("map", "Maps"),
                                     ("build", "Godot builds"),
                                     ("interview-archived",
                                      "Archived interviews"),
-                                    ("source", "Sources"),
-                                    ("other", "Other files")):
+                                    ("source", "Sources")):
                     items = groups.get(kind) or []
                     if not items:
                         continue
@@ -153,6 +162,7 @@ class Files:
                 count = (sum(len(g) for g in groups.values())
                          + (1 if live else 0))
                 projects.append({"id": d.name, "label": d.name,
+                                 "title": title.strip(),
                                  "kind": "project", "count": count,
                                  "mtime": d.stat().st_mtime,
                                  "items": children})

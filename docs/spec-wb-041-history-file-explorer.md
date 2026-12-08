@@ -66,6 +66,23 @@ images later); project-folder deletion is phase 2.
   build-directory delete, project-root refusal), traversal refusal.
 - Browser pass for the tree UX after the slices land.
 
+### R-2a — amendment (owner decisions, live pass 2026-12-08)
+
+- The tree is **fused into the History rows**: each row's title toggles
+  the collapsible file listing beneath it (Restore/Delete stay inline and
+  visible when collapsed); the standalone Your-files section is gone.
+  Only the **newest row per project** carries the tree — older
+  generations of the same project stay plain rows.
+- Row→folder matching: the row's `built` id against the project's build
+  names first, then the normalized project title.
+- The **Other files** group is dropped — Godot scaffolding and editor
+  cache are machinery, not artifacts. Godot-build rows carry their file
+  count; their single delete removes the whole build (already the case).
+- Previews open in a **floating overlay** (fixed-position, plain HTML —
+  same widget-avoidance as the tree) with **Prev/Next slideshow** over
+  the project's files in list order, a position indicator, and the
+  delete/generate actions inside.
+
 ## Phase 2+ (out of scope now)
 
 Project-folder deletion; PNG/thumbnail previews; drawio restore into the
