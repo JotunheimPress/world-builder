@@ -55,7 +55,11 @@ both on one screen makes the store distinction visible instead of
 documented.
 
 **D-3 — The tree.** One `wapyt.Tree`, `filterable`, one node per project
-folder (badge: artifact counts), children grouped by kind —
+folder (badge: artifact counts), children grouped by kind — *(phase-1
+amendment, 2026-12-08: the tree ships as plain collapsible HTML with
+click delegation first — the WB-031 lesson is that wapyt widgets mounted
+inside hidden screen containers misbehave, and the History screen is one;
+swapping to the widget happens once it is proven to mount there)* —
 Definitions / Maps (drawio+png pairs as one row) / Godot builds /
 Interviews (live `interview.json` shown as "live · N turns", archives as
 "archived") / Sources — with `on_activate` opening a preview and per-row

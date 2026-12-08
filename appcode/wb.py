@@ -47,6 +47,7 @@ from ui.themes import apply as apply_theme
 from ui.themes import current as current_theme
 from ui.themes import picker_html
 from bff.creator import Creator
+from bff.files import Files
 from bff.generate import Generate
 
 # NB: wapyt ships notifications as the SUBPACKAGE wapyt.message; the
@@ -110,6 +111,9 @@ class WorldBuilder(MainWindow):
         self._creator_completed: list = []
         # an error halts the auto-fetch chain until the user acts again
         self._creator_halt = False
+        # WB-041: the file explorer's selection + delete-armed state
+        self._files_current: dict | None = None
+        self._files_armed: str | None = None
         self._needs_placement: list[dict] = []  # WB-031 R-2.2 (needs tray)
         # WB-031 R-3 (user feedback): history screen state — the generation
         # this staging scene came from (sent to the builder with Build so the
@@ -261,7 +265,14 @@ class WorldBuilder(MainWindow):
             "<div style='font-size:13px;display:flex;gap:8px;align-items:center;"
             "margin:6px 0'><b>History</b>"
             "<span style='opacity:0.6'>past scenes - restore into the plan view</span></div>"
-            "<div id='wb-history-list'></div></div>",
+            "<div id='wb-history-list'></div></div>"
+            "<div style='margin-top:14px'><b style='font-size:13px'>"
+            "Your files</b> <span style='opacity:0.6;font-size:12px'>"
+            "everything the apps saved under "
+            "~/jotunheimPress/world-builder/ &mdash; click a file to "
+            "preview it</span></div>"
+            "<div id='wb-files-tree'></div>"
+            "<div id='wb-files-preview' style='margin-top:8px'></div>",
         )
 
         # Amendment A R-A1: initial lifecycle state
@@ -303,6 +314,13 @@ class WorldBuilder(MainWindow):
         if create_host is not None:
             self._proxies.append(create_proxy(self._on_create_click))
             create_host.addEventListener("click", self._proxies[-1])
+
+        # WB-041: the Your files tree + its preview pane (same delegation
+        # pattern; the pane's action buttons live there too)
+        files_host = get_el("wb-files-tree")
+        if files_host is not None:
+            self._proxies.append(create_proxy(self._on_files_click))
+            files_host.addEventListener("click", self._proxies[-1])
 
         # WB-036: the add-object controls and the needs-placement tray are
         # RETIRED — the drawio pane is the single plan-edit surface; objects
@@ -455,6 +473,7 @@ class WorldBuilder(MainWindow):
             spawn(self._load_confirm_png(), "confirm-png")
         elif screen_id == "history":
             spawn(self._render_history(), "history")
+            spawn(self._load_files_tree(), "files")
 
     def _on_hashchange(self, *_e) -> None:
         target = (js.location.hash or "").lstrip("#/") or "create"
@@ -2495,7 +2514,192 @@ class WorldBuilder(MainWindow):
             self._project_title = title
         self._creator_render()
 
+    # ------------------------------------------------------------------
+    # WB-041 — the History-page File Explorer (Your files)
+    # ------------------------------------------------------------------
+    async def _load_files_tree(self) -> None:
+        out = await Files().tree()
+        host = get_el("wb-files-tree")
+        if host is None:
+            return
+        if not out.get("ok"):
+            host.innerHTML = ("<div style='font-size:13px;opacity:0.7'>"
+                              + _esc(out.get("error")
+                                     or "could not list files") + "</div>")
+            return
+        projects = out.get("projects") or []
+        self._files_current = None
+        self._files_armed = None
+        prev = get_el("wb-files-preview")
+        if prev is not None:
+            prev.innerHTML = ""
+        if not projects:
+            host.innerHTML = ("<div style='font-size:13px;opacity:0.7'>"
+                              "Nothing saved yet — interviews, definitions "
+                              "and maps appear here as you work.</div>")
+            return
+        parts = []
+        for proj in projects:
+            kids = []
+            for child in proj.get("items") or []:
+                kids.append(self._files_node_html(child))
+            parts.append(
+                "<details style='margin:4px 0'>"
+                "<summary style='font-size:13px;cursor:pointer'>"
+                "<span class='mdi-folder-outline'></span> <b>"
+                + _esc(proj.get("label")) + "</b> <span "
+                "style='opacity:0.6;font-size:12px'>("
+                + str(proj.get("count", 0)) + " items)</span></summary>"
+                + "".join(kids) + "</details>")
+        host.innerHTML = "".join(parts)
+
+    def _files_node_html(self, node: dict) -> str:
+        "One tree node: the live interview, a group, or a file row."
+        kind = node.get("kind") or ""
+        if kind == "group":
+            kids = "".join(self._files_node_html(k)
+                           for k in node.get("items") or [])
+            return ("<details style='margin:2px 0 2px 18px'>"
+                    "<summary style='font-size:12px;cursor:pointer;"
+                    "opacity:0.85'>"
+                    "<span class='mdi-folder-outline'></span> "
+                    + _esc(node.get("label")) + "</summary>"
+                    + kids + "</details>")
+        if kind == "interview-live":
+            label = ("Live interview — " + str(node.get("status") or "?")
+                     + ", " + str(node.get("turns") or 0) + " turns")
+            return ("<div style='font-size:12px;padding:2px 0 2px 18px'>"
+                    "<span class='mdi-chat-question-outline'></span> <b>"
+                    + _esc(label) + "</b> <span style='opacity:0.6'>"
+                    "(never deleted here — Start over archives it)"
+                    "</span></div>")
+        icons = {"definition": "mdi-file-document-outline",
+                 "map": "mdi-map-outline",
+                 "build": "mdi-cube-outline",
+                 "interview-archived": "mdi-chat-question-outline",
+                 "source": "mdi-file-text-outline",
+                 "other": "mdi-file-outline"}
+        icon = icons.get(kind, "mdi-file-outline")
+        size = node.get("size") or 0
+        size_bit = (f"{size / 1024:.1f} KB" if size >= 1024
+                    else f"{size} B")
+        return ("<div data-f-act='open' data-f-path='"
+                + _esc(node.get("id")) + "' data-f-kind='" + _esc(kind)
+                + "' style='font-size:12px;padding:2px 0 2px 18px;"
+                "cursor:pointer'>"
+                "<span class='" + icon + "'></span> "
+                + _esc(node.get("label"))
+                + f" <span style='opacity:0.55'>{size_bit}</span></div>")
+
+    def _on_files_click(self, ev) -> None:
+        """Delegated clicks for the Your files tree + preview pane."""
+        btn = closest(ev, "[data-f-act]")
+        if btn is None:
+            return
+        act = attr(btn, "data-f-act")
+        path = str(attr(btn, "data-f-path"))
+        if act == "open":
+            spawn(self._files_open(path, str(attr(btn, "data-f-kind"))),
+                  "files")
+        elif act == "del":
+            if self._files_armed == path:
+                spawn(self._files_delete(path), "files")
+            else:
+                self._files_armed = path
+                kind = (self._files_current or {}).get("kind", "")
+                spawn(self._files_open(path, kind), "files")
+        elif act == "del-yes":
+            spawn(self._files_delete(path), "files")
+        elif act == "gen":
+            spawn(self._files_generate(path), "files")
+        elif act == "close":
+            self._files_armed = None
+            self._files_current = None
+            prev = get_el("wb-files-preview")
+            if prev is not None:
+                prev.innerHTML = ""
+
+    async def _files_open(self, path: str, kind: str) -> None:
+        out = await Files().preview(path)
+        if not out.get("ok"):
+            toast(out.get("error") or "could not open the file")
+            return
+        self._files_current = {"path": path,
+                               "kind": kind or out.get("kind")}
+        self._files_render_preview(out)
+
+    def _files_render_preview(self, out: dict) -> None:
+        prev = get_el("wb-files-preview")
+        if prev is None:
+            return
+        path = str(out.get("path") or "")
+        armed = self._files_armed == path
+        kind = (self._files_current or {}).get("kind", "")
+        if armed:
+            confirm = ("<div style='font-size:13px;color:#b26a00'>"
+                       "Really delete this artifact? This cannot be "
+                       "undone.</div>"
+                       "<button data-f-act='del-yes' data-f-path='"
+                       + _esc(path) + "' style='padding:6px 12px;"
+                       "color:#b3261e'>Yes, delete it</button>"
+                       "<button data-f-act='close' style='padding:6px 12px;"
+                       "margin-left:6px'>Cancel</button>")
+        else:
+            confirm = ("<button data-f-act='del' data-f-path='"
+                       + _esc(path) + "' style='padding:6px 12px;"
+                       "color:#b3261e'>Delete</button>")
+        generate = ("" if kind != "definition" else
+                    "<button data-f-act='gen' data-f-path='"
+                    + _esc(path) + "' style='padding:6px 12px;"
+                    "margin-left:6px'>Generate from this definition"
+                    "</button>")
+        if out.get("previewable"):
+            body = ("<pre style='font-size:12px;background:"
+                    "rgba(127,127,127,0.12);padding:8px;border-radius:6px;"
+                    "white-space:pre-wrap;max-height:320px;overflow:auto'>"
+                    + _esc(out.get("text"))
+                    + ("&hellip; (truncated)" if out.get("truncated")
+                       else "") + "</pre>")
+        else:
+            body = ("<div style='font-size:13px;opacity:0.7'>Binary file ("
+                    + str(out.get("size", 0)) + " bytes) &mdash; no "
+                    "preview yet.</div>")
+        prev.innerHTML = (
+            "<div style='border:1px solid rgba(127,127,127,0.3);"
+            "border-radius:6px;padding:10px'>"
+            "<b style='font-size:12px'>" + _esc(path) + "</b>"
+            + body
+            + "<div style='display:flex;gap:6px;margin-top:8px'>"
+            + confirm + generate
+            + "<button data-f-act='close' style='padding:6px 12px;"
+            "margin-left:6px'>Close</button></div></div>")
+
+    async def _files_delete(self, path: str) -> None:
+        out = await Files().delete(path)
+        self._files_armed = None
+        if not out.get("ok"):
+            toast(out.get("error") or "delete failed")
+            return
+        toast("deleted: " + ", ".join(out.get("removed") or [path]))
+        await self._load_files_tree()
+
+    async def _files_generate(self, path: str) -> None:
+        out = await Files().definition_prompt(path)
+        if not out.get("ok"):
+            toast(out.get("error") or "could not read the definition")
+            return
+        title = out.get("title") or ""
+        if title:
+            title_el = get_el("wb-title")
+            if title_el is not None:
+                title_el.value = title
+            self._project_title = title
+        self.go("scene")
+        spawn(self._generate(out.get("prompt") or ""), "generate")
+
     async def _creator_save(self) -> None:
+        """The review page's Save: writes the definition file (snapshot
+        convention) and marks the interview saved (spec R-6/R-7.3)."""
         prompt = ""
         el = get_el("wb-review-prompt")
         if el is not None:
