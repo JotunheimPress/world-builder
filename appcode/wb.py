@@ -1496,10 +1496,12 @@ class WorldBuilder(MainWindow):
                 proj = next((p for p in projects
                              if self._files_norm(p.get("title") or "")
                              == key), None)
+            folder = ""
             collapsible = ""
             title_html = "<b>" + _esc(ptitle or name) + "</b>"
             if proj is not None and proj["id"] not in claimed:
                 claimed.add(proj["id"])
+                folder = proj["id"]
                 collapsible = self._files_row_tree_html(proj)
                 title_html = ("<b style='cursor:pointer' data-f-act='toggle'"
                               " data-f-folder='" + _esc(proj["id"])
@@ -1515,8 +1517,10 @@ class WorldBuilder(MainWindow):
                 f"<span style='flex:1'></span>"
                 f"<button data-h-id='{hid}' class='wb-history-restore'>Restore"
                 f"</button>"
-                f"<button data-h-id='{hid}' class='wb-history-delete'>Delete"
-                f"</button></div>{collapsible}</div>"
+                f"<button data-h-id='{hid}' class='wb-history-delete'"
+                f" data-h-folder='{_esc(folder)}' data-h-built='{_esc(built_name)}'"
+                f">Delete</button></div>{collapsible}</div>"
+                f"{collapsible}</div>"
             )
         host.innerHTML = (
             "<div style='display:flex;gap:8px;align-items:center;"
@@ -1575,8 +1579,15 @@ class WorldBuilder(MainWindow):
                 "classes:", str(target.className))
             btn = closest(ev, ".wb-history-delete")
             if btn is not None:
-                spawn(self._delete_history(attr(btn, "data-h-id")),
-                      "history delete")
+                if attr(btn, "data-armed") != "1":
+                    btn.setAttribute("data-armed", "1")
+                    btn.textContent = "Really delete?"
+                    return
+                spawn(self._delete_history(
+                    str(attr(btn, "data-h-id")),
+                    str(attr(btn, "data-h-folder") or ""),
+                    str(attr(btn, "data-h-built") or "")),
+                    "history delete")
                 return
             if closest(ev, ".wb-history-clear") is not None:
                 spawn(self._clear_history(), "history clear")
@@ -1592,8 +1603,12 @@ class WorldBuilder(MainWindow):
             js.console.error(f"wb: history click handler failed: {e!r}")
             toast(f"history click failed: {e}")
 
-    async def _delete_history(self, history_id: str) -> None:
-        """WB-031 R-3: remove one history row, then refresh the screen."""
+    async def _delete_history(self, history_id: str,
+                              folder: str = "", built: str = "") -> None:
+        """WB-031 R-3 + WB-041 R-2a: remove one history row — and the
+        generation's exported godot build with it (that build is
+        unambiguously the generation's artifact; drawio snapshots are
+        project-level and shared, so they stay)."""
         from pyodide.http import pyfetch
 
         # WB-035 live fix: an empty id produced DELETE /api/scene/history/
@@ -1618,6 +1633,14 @@ class WorldBuilder(MainWindow):
         if self._current_history_id == history_id:
             # the staging scene's row is gone — Build no longer marks it
             self._current_history_id = None
+        removed = ["history record"]
+        if folder and built:
+            out = await Files().delete(
+                folder + "/godot/scenes/" + built)
+            if out.get("ok"):
+                removed += out.get("removed") or []
+        self._flash("deleted: " + ", ".join(removed), ok=True)
+        toast("deleted: " + ", ".join(removed))
         await self._render_history()
 
     async def _clear_history(self) -> None:
@@ -2599,7 +2622,8 @@ class WorldBuilder(MainWindow):
                     + _esc(folder) + "' data-f-path='"
                     + _esc(item.get("id")) + "' data-f-kind='"
                     + _esc(item.get("kind"))
-                    + "' style='font-size:12px;padding:2px 0;cursor:pointer'>"
+                    + "' style='font-size:12px;padding:2px 0 2px 34px;"
+                    "cursor:pointer'>"
                     + _esc(item.get("label"))
                     + f" <span style='opacity:0.55'>{size_bit}{files_bit}"
                     + "</span></div>")
