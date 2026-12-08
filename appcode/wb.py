@@ -112,7 +112,9 @@ class WorldBuilder(MainWindow):
         # an error halts the auto-fetch chain until the user acts again
         self._creator_halt = False
         # WB-041: the explorer's slideshow + delete-armed state
-        self._files_slides: dict = {}       # folder -> [file entries]
+        self._files_slides: dict = {}
+        # the pending confirm-modal action (history delete etc.)
+        self._confirm_action: dict | None = None       # folder -> [file entries]
         self._files_slide_folder: str | None = None
         self._files_slide_i = 0
         self._files_armed: str | None = None
@@ -271,11 +273,18 @@ class WorldBuilder(MainWindow):
             "<div id='wb-files-overlay' style='display:none;position:fixed;"
             "inset:0;background:rgba(0,0,0,0.5);z-index:9999'>"
             "<div id='wb-files-overlay-box' style='position:absolute;top:50%;"
-            "left:50%;transform:translate(-50%,-50%);max-width:720px;"
+            "left:50%;transform:translate(-50%,-50%);max-width:900px;"
             "width:92%;max-height:80vh;overflow:auto;background:"
             "rgba(24,24,28,0.97);color:#eee;border:1px solid "
             "rgba(127,127,127,0.4);border-radius:8px;padding:14px;"
-            "box-shadow:0 8px 30px rgba(0,0,0,0.5)'></div></div>",
+            "box-shadow:0 8px 30px rgba(0,0,0,0.5)'></div></div>"
+            "<div id='wb-confirm-overlay' style='display:none;position:fixed;"
+            "inset:0;background:rgba(0,0,0,0.5);z-index:10000'>"
+            "<div id='wb-confirm-box' style='position:absolute;top:38%;"
+            "left:50%;transform:translate(-50%,-50%);max-width:520px;"
+            "width:80%;background:rgba(24,24,28,0.97);color:#eee;border:1px "
+            "solid rgba(127,127,127,0.4);border-radius:8px;padding:16px;"
+            "box-shadow:0 8px 30px rgba(0,0,0,0.5)'></div></div></div>",
         )
 
         # Amendment A R-A1: initial lifecycle state
@@ -325,6 +334,10 @@ class WorldBuilder(MainWindow):
         if overlay is not None:
             self._proxies.append(create_proxy(self._on_files_click))
             overlay.addEventListener("click", self._proxies[-1])
+        confirm_overlay = get_el("wb-confirm-overlay")
+        if confirm_overlay is not None:
+            self._proxies.append(create_proxy(self._on_confirm_click))
+            confirm_overlay.addEventListener("click", self._proxies[-1])
 
         # WB-036: the add-object controls and the needs-placement tray are
         # RETIRED — the drawio pane is the single plan-edit surface; objects
@@ -1579,15 +1592,17 @@ class WorldBuilder(MainWindow):
                 "classes:", str(target.className))
             btn = closest(ev, ".wb-history-delete")
             if btn is not None:
-                if attr(btn, "data-armed") != "1":
-                    btn.setAttribute("data-armed", "1")
-                    btn.textContent = "Really delete?"
-                    return
-                spawn(self._delete_history(
-                    str(attr(btn, "data-h-id")),
-                    str(attr(btn, "data-h-folder") or ""),
-                    str(attr(btn, "data-h-built") or "")),
-                    "history delete")
+                hid = str(attr(btn, "data-h-id"))
+                folder = str(attr(btn, "data-h-folder") or "")
+                built = str(attr(btn, "data-h-built") or "")
+                message = ("Delete this history record? The generation's "
+                           "exported build is removed with it. Drawio "
+                           "snapshots and other project files stay."
+                           if folder and built else
+                           "Delete this history record?")
+                self._confirm_show(message, {"kind": "history",
+                                             "hid": hid, "folder": folder,
+                                             "built": built})
                 return
             if closest(ev, ".wb-history-clear") is not None:
                 spawn(self._clear_history(), "history clear")
@@ -2743,14 +2758,15 @@ class WorldBuilder(MainWindow):
         folder = self._files_slide_folder or ""
         armed = self._files_armed == path
         if armed:
-            del_ui = ("<div style='font-size:13px;color:#ff8a80'>"
-                      "Really delete this artifact? This cannot be undone."
-                      "</div>"
-                      "<button data-f-act='del-yes' data-f-path='" + path
+            warn = ("<div style='font-size:13px;color:#ff8a80;"
+                    "margin-bottom:6px'>Really delete this artifact? This "
+                    "cannot be undone.</div>")
+            del_ui = ("<button data-f-act='del-yes' data-f-path='" + path
                       + "' data-f-folder='" + folder
                       + "' style='padding:6px 12px;color:#ff8a80'>"
                       "Yes, delete it</button>")
         else:
+            warn = ""
             del_ui = ("<button data-f-act='del' data-f-path='" + path
                       + "' data-f-folder='" + folder
                       + "' style='padding:6px 12px;color:#ff8a80'>"
@@ -2768,7 +2784,8 @@ class WorldBuilder(MainWindow):
             "<button data-f-act='close' style='padding:4px 10px'>"
             "&#10005;</button></div>"
             "<div style='margin:8px 0'>" + body + "</div>"
-            "<div style='display:flex;gap:6px;align-items:center'>"
+            + warn
+            + "<div style='display:flex;gap:6px;align-items:center'>"
             "<button data-f-act='prev' style='padding:6px 12px'>&#8249; "
             "Prev</button>"
             "<button data-f-act='next' style='padding:6px 12px'>Next "
@@ -2797,6 +2814,40 @@ class WorldBuilder(MainWindow):
             self._project_title = title
         self.go("scene")
         spawn(self._generate(out.get("prompt") or ""), "generate")
+    def _confirm_show(self, message: str, action: dict) -> None:
+        """The generic confirm modal (R-2a live pass): no more trapped
+        armed buttons — Confirm and Cancel are always available."""
+        self._confirm_action = action
+        box = get_el("wb-confirm-box")
+        overlay = get_el("wb-confirm-overlay")
+        if box is None or overlay is None:
+            return
+        box.innerHTML = (
+            "<div style='font-size:14px;line-height:1.5'>" + _esc(message)
+            + "</div>"
+            "<div style='display:flex;gap:8px;margin-top:12px'>"
+            "<button data-c-act='yes' style='padding:6px 16px;"
+            "color:#ff8a80'>Confirm</button>"
+            "<button data-c-act='cancel' style='padding:6px 16px;"
+            "margin-left:6px'>Cancel</button></div>")
+        overlay.style.display = "block"
+
+    def _on_confirm_click(self, ev) -> None:
+        btn = closest(ev, "[data-c-act]")
+        if btn is None:
+            return
+        act = attr(btn, "data-c-act")
+        overlay = get_el("wb-confirm-overlay")
+        action = self._confirm_action or {}
+        self._confirm_action = None
+        if overlay is not None:
+            overlay.style.display = "none"
+        if act == "yes" and action.get("kind") == "history":
+            spawn(self._delete_history(
+                str(action.get("hid") or ""),
+                str(action.get("folder") or ""),
+                str(action.get("built") or "")), "history delete")
+
     async def _creator_save(self) -> None:
         """The review page's Save: writes the definition file (snapshot
         convention) and marks the interview saved (spec R-6/R-7.3)."""
