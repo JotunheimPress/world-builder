@@ -55,12 +55,15 @@ class GenerationStore:
 @dataclass
 class Steps:
     """The pipeline behind seven async callables (R-13: the same path the page
-    uses). `generate` answers a full history payload (scene included);
-    `save_drawio` mints the project folder on first save (A-1: that's when the
-    generation gains its `project_id`); `await_build` polls the outbox for the
-    builder's `scene_001.tscn` and answers the build dir's name or None."""
+    uses). `generate` answers a full history payload (scene included); `render`
+    answers `{"xml": …, "scene": …}` — the drawio XML **and the applied model**
+    (render → `from_drawio` merge, the page's plan-apply semantics: the merged
+    model is what the Godot builder consumes, floors and all); `save_drawio`
+    mints the project folder on first save (A-1: that's when the generation
+    gains its `project_id`); `await_build` polls the outbox for the builder's
+    `scene_001.tscn` and answers the build dir's name or None."""
     generate: Callable[[str, str, Optional[int]], Awaitable[dict]]
-    render: Callable[[dict, str], Awaitable[str]]
+    render: Callable[[dict, str], Awaitable[dict]]
     save_drawio: Callable[[Optional[str], str, str], Awaitable[dict]]
     handoff: Callable[[dict, str], Awaitable[dict]]
     await_build: Callable[[float, float], Awaitable[Optional[str]]]
@@ -162,8 +165,15 @@ class GenerationRunner:
         scene = payload.get("scene") or {}
         title = (payload.get("project_title") or scene.get("name") or "Scene").strip()
 
-        xml = await self.steps.render(scene, title)
-        saved = await self.steps.save_drawio(None, title, xml)
+        xml = (await self.steps.render(scene, title))
+        applied = xml.get("scene") if isinstance(xml, dict) else None
+        xml_text = xml.get("xml") if isinstance(xml, dict) else xml
+        if applied is not None:
+            # the applied model is what the builder consumes and what History
+            # restores — store it, so a failed build still leaves the truth
+            self.store.patch(hid, {"scene": applied})
+            scene = applied
+        saved = await self.steps.save_drawio(None, title, xml_text)
         await self._patch(hid, project_title=title, project_dir=saved["project_dir"],
                           drawio_file=saved["path"], api_status="building",
                           api_stage="waiting for the Godot build")
@@ -262,12 +272,12 @@ def real_steps(intent_mode: bool = True, strict: bool = False) -> Steps:
                                          intent_mode=use_intent, strict=strict)
         return scenestate.build_payload(result, text)
 
-    async def render(scene: dict, title: str) -> str:
+    async def render(scene: dict, title: str) -> dict:
         import math
 
         import scenestate
         from engine.catalog import apply_catalog
-        from engine.drawio import to_drawio
+        from engine.drawio import from_drawio, to_drawio
         from models.schema import SceneDescription
 
         applied, _notes = apply_catalog(scene)
@@ -279,7 +289,12 @@ def real_steps(intent_mode: bool = True, strict: bool = False) -> Steps:
                 obj.position.x = r["position"]["x"]
                 obj.position.z = r["position"]["z"]
                 obj.rotation_deg.y = math.degrees(r["yaw"])   # radians → degrees
-        return to_drawio(model, title)
+        xml = to_drawio(model, title)
+        # the page's plan-apply semantics: the pane's XML merged back onto the
+        # model — floors, ceilings and shell the builder requires come from
+        # this round-trip, not from the raw generation
+        merged, _warns = from_drawio(xml, base=model)
+        return {"xml": xml, "scene": merged.model_dump()}
 
     async def save_drawio(project_dir: Optional[str], title: str, xml: str) -> dict:
         from datetime import datetime

@@ -914,6 +914,11 @@ def _light_position(
                 max(0.3, sy - m.height - LIGHT_EMITTER_RISE),
                 light.position.z,
             )
+        elif m.anchor == "floor":
+            # a floor-anchored emitter stands at its mount height above the
+            # floor — the brazier's flame (WB-042 live-run finding: the wall
+            # plane dict below has no "floor" and raised KeyError)
+            raw = (light.position.x, m.height + LIGHT_EMITTER_RISE, light.position.z)
         else:
             plane = {
                 "wall_north": -sz / 2,

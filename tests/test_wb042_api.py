@@ -342,7 +342,7 @@ def fake_steps(root: Path, gate: dict | None = None):
                 "prompt": text, "input_mode": mode}
 
     async def render(scene, title):
-        return "<mxfile/>"
+        return {"xml": "<mxfile/>", "scene": scene}
 
     async def save_drawio(project_dir, title, xml):
         folder = root / "the-golden-goose-tavern-20261209"
