@@ -603,6 +603,21 @@ def build_app():
             "mtime": newest.stat().st_mtime if newest else None,
         }
 
+    # WB-042: the /api/v1 router for cross-app callers (design-wb-042-api.md).
+    # The page and its BFF modules are untouched; the API rides the same app.
+    from engine import apiauth
+    from engine.api import build_router
+    from engine.api import install as install_problem_handlers
+
+    _api_deps = apiauth.default_deps()
+    if _api_deps.generations is not None:
+        # R-18: a process restart leaves nothing running — sweep the in-flight
+        # generations to `failed`/`interrupted` before any caller can ask.
+        _api_deps.generations.mark_interrupted()
+    _api_router = build_router(_api_deps)
+    application.include_router(_api_router)
+    install_problem_handlers(application)
+
     return application
 
 

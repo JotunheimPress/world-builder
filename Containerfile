@@ -59,6 +59,24 @@ COPY --from=muninn-git /muninn /muninn
 RUN pip wheel --no-cache-dir --no-deps /muninn -w /wheels/server \
     && ls /wheels/server/muninn-*.whl
 
+# ── bifrost, the shared auth package (WB-042 R-7; ../bifrost) ────────────────
+# PRIVATE as muninn is: run-podman.sh passes the local checkout; the pinned
+# clone is the fallback.
+#   podman build --build-context bifrost-src=../bifrost .
+FROM docker.io/library/python:3.13-slim AS bifrost-git
+ARG BIFROST_REPO=https://github.com/JotunheimPress/bifrost.git
+# The commit npc_maker's Containerfile pins (2026-12); bump with it, deliberately.
+ARG BIFROST_REF=8d01517d8e3939fca370fb093f7a4fabfe35f460
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN git clone --filter=blob:none "$BIFROST_REPO" /src \
+    && git -C /src checkout --quiet "$BIFROST_REF" \
+    && rm -rf /src/.git
+
+FROM scratch AS bifrost-src
+COPY --from=bifrost-git /src /
+
+
 # ── the app ──────────────────────────────────────────────────────────────────
 FROM docker.io/library/python:3.13-slim
 
@@ -83,6 +101,10 @@ COPY --from=muninn-wheels /wheels/server /wheels/server-muninn
 RUN pip install --no-cache-dir --no-deps /wheels/server-muninn/muninn-*.whl \
         /wheels/server/wapyt-*.whl \
     && pip install --no-cache-dir -r requirements.txt
+# Bifrost (WB-042 R-7): verifying jp-auth tokens for /api/v1. The [fastapi]
+# extra is httpx + fastapi pins bifrost itself needs.
+COPY --from=bifrost-src / /tmp/bifrost
+RUN pip install --no-cache-dir "/tmp/bifrost[fastapi]" && rm -rf /tmp/bifrost
 
 # Copy application source. appcode/ carries the browser page (Pyodide + wapyt)
 # and its dev wheel; engine/models/godot_builder are the server-side packages.
