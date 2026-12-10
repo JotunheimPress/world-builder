@@ -232,11 +232,30 @@ class Files:
         removed = []
         try:
             if target.is_dir():
-                if not (len(parts) == 4 and parts[1] == "godot"
-                        and parts[2] == "scenes"):
-                    return {"ok": False,
-                            "error": "folder deletion is phase 2"}
-                shutil.rmtree(target)
+                if len(parts) == 1:
+                    # WB-041 phase 2 (R-P2.1): a project folder goes only
+                    # when no History row references it and no live
+                    # interview lives there — the orphan-cleanup door.
+                    import scenestate
+
+                    rows = [r for r in scenestate.list_generated()
+                            if (r.get("project_dir") or "") == parts[0]]
+                    if rows:
+                        return {"ok": False, "error":
+                                f"{len(rows)} history scene(s) still use "
+                                "this project — delete those rows first"}
+                    if (target / "interview.json").exists():
+                        return {"ok": False, "error":
+                                "this project has a live interview — "
+                                "start over or delete it first"}
+                    shutil.rmtree(target)
+                elif not (len(parts) == 4 and parts[1] == "godot"
+                          and parts[2] == "scenes"):
+                    return {"ok": False, "error":
+                            "only whole projects and godot build folders "
+                            "delete as folders"}
+                else:
+                    shutil.rmtree(target)
                 removed.append(rel)
             else:
                 target.unlink()

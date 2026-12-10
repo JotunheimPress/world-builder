@@ -138,7 +138,9 @@ class FilesTests(unittest.TestCase):
     def test_delete_refuses_project_folder_and_traversal(self) -> None:
         out = asyncio.run(self.files.delete("proj-a"))
         self.assertFalse(out["ok"])
-        self.assertIn("phase 2", out["error"])
+        # phase 2: proj-a has a live interview — the refusal now names it
+        # (a folder with no rows and no interview deletes)
+        self.assertIn("live interview", out["error"])
         out = asyncio.run(self.files.delete("../proj-a"))
         self.assertFalse(out["ok"])
 

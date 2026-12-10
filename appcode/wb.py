@@ -1500,8 +1500,17 @@ class WorldBuilder(MainWindow):
             name = item.get("name", "")
             built_name = built.rsplit("/", 1)[-1].split(".")[0] if built \
                 else ""
-            proj = None
+            # WB-041 phase 2 (R-P2.2): the Delete confirm tells the truth —
+            # how many rows share this project folder and how many files it
+            # holds, so "the folder goes with the last row" is predictable.
             pdir = item.get("project_dir") or ""
+            shared = sum(1 for it2 in items
+                         if (it2.get("project_dir") or "") == pdir) if pdir else 0
+            pfiles = 0
+            if pdir:
+                pfiles = next((int(p.get("count") or 0) for p in projects
+                               if p.get("id") == pdir), 0)
+            proj = None
             if pdir:
                 # WB-042: the record KNOWS its project folder (the API job
                 # patches it; the page's flow sets it at plan_save) — exact
@@ -1538,8 +1547,8 @@ class WorldBuilder(MainWindow):
                 f"</button>"
                 f"<button data-h-id='{hid}' class='wb-history-delete'"
                 f" data-h-folder='{_esc(folder)}' data-h-built='{_esc(built_name)}'"
-                f">Delete</button></div>{collapsible}</div>"
-                f"{collapsible}</div>"
+                f" data-h-pdir='{_esc(pdir)}' data-h-shared='{shared}'"
+                f" data-h-files='{pfiles}'>Delete</button></div>{collapsible}</div>"
             )
         host.innerHTML = (
             "<div style='display:flex;gap:8px;align-items:center;"
@@ -1601,11 +1610,21 @@ class WorldBuilder(MainWindow):
                 hid = str(attr(btn, "data-h-id"))
                 folder = str(attr(btn, "data-h-folder") or "")
                 built = str(attr(btn, "data-h-built") or "")
-                message = ("Delete this history record? The generation's "
-                           "exported build is removed with it. Drawio "
-                           "snapshots and other project files stay."
-                           if folder and built else
-                           "Delete this history record?")
+                pdir = str(attr(btn, "data-h-pdir") or "")
+                shared = int(str(attr(btn, "data-h-shared")) or "0")
+                pfiles = int(str(attr(btn, "data-h-files")) or "0")
+                if pdir and shared <= 1:
+                    # WB-041 phase 2 (R-P2.2): the last scene of a project —
+                    # the folder goes with it; say so before the confirm.
+                    message = ("Delete this history record? It is the last "
+                               "scene in its project: the project folder "
+                               f"and its {pfiles} files go with it.")
+                elif folder and built:
+                    message = ("Delete this history record? The generation's "
+                               "exported build is removed with it. Drawio "
+                               "snapshots and other project files stay.")
+                else:
+                    message = "Delete this history record?"
                 self._confirm_show(message, {"kind": "history",
                                              "hid": hid, "folder": folder,
                                              "built": built})
@@ -1626,10 +1645,12 @@ class WorldBuilder(MainWindow):
 
     async def _delete_history(self, history_id: str,
                               folder: str = "", built: str = "") -> None:
-        """WB-031 R-3 + WB-041 R-2a: remove one history row — and the
-        generation's exported godot build with it (that build is
-        unambiguously the generation's artifact; drawio snapshots are
-        project-level and shared, so they stay)."""
+        """WB-031 R-3 + WB-041 R-2a + phase 2 R-P2.2: remove one history
+        row. The server chains the whole project folder when this was the
+        last row referencing it and no live interview lives there;
+        otherwise the generation's exported godot build goes with the row
+        (that build is unambiguously the generation's artifact; drawio
+        snapshots are project-level and shared, so they stay)."""
         from pyodide.http import pyfetch
 
         # WB-035 live fix: an empty id produced DELETE /api/scene/history/
@@ -1655,13 +1676,21 @@ class WorldBuilder(MainWindow):
             # the staging scene's row is gone — Build no longer marks it
             self._current_history_id = None
         removed = ["history record"]
-        if folder and built:
+        if data.get("folder_removed"):
+            # WB-041 phase 2 (R-P2.2): the server removed the whole project
+            # folder (last row, no live interview) — everything is gone.
+            removed.append(f"the project folder "
+                           f"({data.get('files', 0)} files)")
+        elif folder and built:
             out = await Files().delete(
                 folder + "/godot/scenes/" + built)
             if out.get("ok"):
                 removed += out.get("removed") or []
-        self._flash("deleted: " + ", ".join(removed), ok=True)
-        toast("deleted: " + ", ".join(removed))
+        text = "deleted: " + ", ".join(removed)
+        if data.get("note"):
+            text += " — " + data["note"]
+        self._flash(text, ok=True)
+        toast(text)
         await self._render_history()
 
     async def _clear_history(self) -> None:

@@ -272,10 +272,11 @@ def build_app():
 
     @application.delete("/api/scene/history/{history_id}")
     def scene_history_delete(history_id: str):
-        """WB-031 R-3 (user feedback): per-row delete on the History screen."""
-        if not scenestate.delete_generated(history_id):
-            return {"ok": False, "error": "history entry not found"}
-        return {"ok": True, "deleted": history_id}
+        """WB-031 R-3 (user feedback): per-row delete on the History screen.
+        WB-041 phase 2 (R-P2.2): the project folder chains when this was the
+        last row referencing it (and no live interview lives there) — the
+        answer says exactly what was removed."""
+        return scenestate.delete_generated_and_folder(history_id)
 
     @application.delete("/api/scene/history/")
     def scene_history_delete_empty():
