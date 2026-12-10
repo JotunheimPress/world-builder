@@ -32,10 +32,12 @@ done
 # ---- Build image if missing or rebuild requested -----------
 if [[ "$REBUILD" -eq 1 ]] || ! podman image exists "$IMAGE"; then
   echo "==> Building image $IMAGE …"
-  podman build --format docker -t "$IMAGE" -f "$SCRIPT_DIR/Containerfile" "$SCRIPT_DIR"
+  podman build --format docker --build-context "bifrost-src=$SCRIPT_DIR/../bifrost" \
+    -t "$IMAGE" -f "$SCRIPT_DIR/Containerfile" "$SCRIPT_DIR"
 elif [[ "$BONLY" -eq 1 ]]; then
   echo "==> Rebuilding image $IMAGE (code may have changed) …"
-  podman build --format docker -t "$IMAGE" -f "$SCRIPT_DIR/Containerfile" "$SCRIPT_DIR"
+  podman build --format docker --build-context "bifrost-src=$SCRIPT_DIR/../bifrost" \
+    -t "$IMAGE" -f "$SCRIPT_DIR/Containerfile" "$SCRIPT_DIR"
 fi
 if [[ "$BONLY" -eq 1 ]]; then
   echo "✓ image $IMAGE ready (--build-only: not starting)"
@@ -72,11 +74,13 @@ fi
 if podman network exists "$NETWORK"; then
   NET_ARG="--network=$NETWORK"
   KOBOLD_URL="http://koboldcpp:5001"
+  JP_AUTH_URL_VAL="http://jp-auth:8080"
   echo "==> Joining network: $NETWORK (KoboldCPP reachable by container name)"
 else
   # Fallback: host networking — localhost:5001 works directly
   NET_ARG="--network=host"
   KOBOLD_URL="http://localhost:5001"
+  JP_AUTH_URL_VAL="${JP_AUTH_URL:-http://localhost:8080}"
   echo "==> Network '$NETWORK' not found; falling back to host networking"
 fi
 
@@ -89,6 +93,8 @@ podman run -d \
   -p "${PORT}:7860" \
   -e "KOBOLD_URL=${KOBOLD_URL}" \
   -e "FORTUNA_URL=http://fortuna:8009" \
+  -e "JP_AUTH_URL=${JP_AUTH_URL_VAL}" \
+  -e "WB_API_AUTH=${WB_API_AUTH:-1}" \
   -v "$SCRIPT_DIR/data:/app/data:z" \
   -v "$USER_ROOT:/root/jotunheimPress:z" \
   -e "JOTUNHEIM_USER_ROOT=/root/jotunheimPress" \

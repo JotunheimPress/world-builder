@@ -327,3 +327,27 @@ def unrouted_routes(app) -> list[tuple]:
                     missing.append((method, path))
     return missing
 
+
+# ---- the committed OpenAPI document (spec R-6) ------------------------------------------------------
+def openapi_document() -> dict:
+    """The router's OpenAPI document — regenerated with
+    `.venv/bin/python -m engine.api > openapi/v1.json` and kept under a drift
+    test. The stubs never run; only the schema matters."""
+    from fastapi import FastAPI
+
+    async def _stub_verify(request, given=None):        # pragma: no cover - schema only
+        return {"subject": "stub"}
+
+    app = FastAPI(title="world-builder", version="1")
+    app.include_router(build_router(WBDeps(verify=_stub_verify,
+                                           projects_root=lambda: Path("/"))))
+    return app.openapi()
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    print(json.dumps(openapi_document(), indent=2))
+

@@ -9,9 +9,15 @@ slice 2's routes use; `page` and `Problem` are unit-tested; the walker
 from __future__ import annotations
 
 import asyncio
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+_HERE = Path(__file__).resolve().parent.parent
+for _p in (str(_HERE), str(_HERE / "appcode")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)          # engine.* and the appcode helpers (scenestate)
 
 from fastapi import Depends, FastAPI
 from fastapi.security import HTTPAuthorizationCredentials
@@ -560,6 +566,86 @@ class GenerationsTests(unittest.TestCase):
             r = client.post(f"{BASE}/generations", json={"description": "x"},
                             headers={"Authorization": "Bearer good-token"})
             self.assertEqual(r.status_code, 202)
+
+
+class JpAuthVerifierTests(unittest.TestCase):
+    """R-7 with the real glue: `engine.apiauth`'s jp-auth verifier — bifrost's
+    `JwksCache` behind a stub client, so no network. Requires bifrost importable
+    (it is in the dev venv and the image; a checkout without it answers 503
+    instead of failing open — that rule is covered by the missing-import branch)."""
+
+    def setUp(self):
+        from unittest.mock import patch
+        self._patcher = patch("engine.jp_auth.client")
+        self._client = self._patcher.start()
+
+    def tearDown(self):
+        self._patcher.stop()
+
+    def _verify(self, token: str | None) -> dict:
+        import asyncio
+
+        from fastapi.security import HTTPAuthorizationCredentials
+        from engine.apiauth import default_deps
+
+        given = None if token is None else HTTPAuthorizationCredentials(
+            scheme="Bearer", credentials=token)
+        request = type("R", (), {"headers": {}})()
+        return asyncio.run(default_deps().verify(request, given))
+
+    def test_good_token_returns_the_claims(self):
+        class StubJwks:
+            async def verify(self, token):
+                return {"subject": "tester", "project_id": None}
+
+        self._client.return_value = type("C", (), {"jwks": StubJwks()})()
+        out = self._verify("good-token")
+        self.assertEqual(out["subject"], "tester")
+
+    def test_bad_token_is_auth_refused_401(self):
+        from bifrost.auth.tokens import AuthError
+
+        class StubJwks:
+            async def verify(self, token):
+                raise AuthError("that token is no good")
+
+        self._client.return_value = type("C", (), {"jwks": StubJwks()})()
+        with self.assertRaises(Problem) as ctx:
+            self._verify("bad-token")
+        self.assertEqual(ctx.exception.status, 401)
+        self.assertEqual(ctx.exception.code, "auth-refused")
+
+    def test_jp_auth_down_is_unavailable_503(self):
+        from bifrost.auth.tokens import AuthError
+
+        class StubJwks:
+            async def verify(self, token):
+                raise AuthError("jp-auth can't be reached", code="auth-unavailable")
+
+        self._client.return_value = type("C", (), {"jwks": StubJwks()})()
+        with self.assertRaises(Problem) as ctx:
+            self._verify("whatever")
+        self.assertEqual(ctx.exception.status, 503)
+        self.assertEqual(ctx.exception.code, "unavailable")
+
+
+class OpenApiTests(unittest.TestCase):
+    """R-6: the committed `openapi/v1.json` matches the router — regenerate
+    with `.venv/bin/python -m engine.api > openapi/v1.json` after a change."""
+
+    def test_committed_document_matches_the_router(self):
+        import json
+
+        committed = json.loads(
+            (Path(__file__).resolve().parent.parent / "openapi" / "v1.json").read_text())
+        self.assertEqual(api.openapi_document(), committed)
+
+    def test_document_covers_the_declared_routes(self):
+        paths = set(api.openapi_document()["paths"])
+        self.assertEqual(paths, {
+            f"{BASE}/projects", f"{BASE}/projects/{{project_id}}",
+            f"{BASE}/projects/{{project_id}}/artifacts",
+            f"{BASE}/generations", f"{BASE}/generations/{{gen_id}}"})
 
 
 if __name__ == "__main__":

@@ -61,16 +61,25 @@ def default_deps() -> WBDeps:
         if given is None or not given.credentials:
             raise Problem("auth-required", "an Authorization: Bearer token is required")
         try:
-            from bifrost.auth.fastapi import caller as bf_caller
+            from bifrost.auth.tokens import AuthError
 
             from engine import jp_auth
-            claims = await bf_caller(jp_auth.client().jwks)(request, given)
-        except Problem:
-            raise
-        except Exception:  # noqa: BLE001 - bifrost missing, jp-auth down, bad token wiring
+        except Exception:  # noqa: BLE001 - bifrost isn't installed in this checkout
             raise Problem("unavailable",
                           "authentication can't be checked right now") from None
-        return claims
+        try:
+            # Not `bf.caller`: that also matches a token's project against
+            # `{project_id}` in the path. World Builder's projects are scene
+            # folders, not jp-auth projects — v1 checks validity only (R-7/D-2).
+            return await jp_auth.client().jwks.verify(given.credentials)
+        except AuthError as exc:
+            if exc.code == "auth-unavailable":
+                raise Problem("unavailable",
+                              "sign-in can't be checked right now") from None
+            raise Problem("auth-refused", str(exc)) from None
+        except Exception:  # noqa: BLE001 - jp-auth unreachable, cache failure
+            raise Problem("unavailable",
+                          "authentication can't be checked right now") from None
 
     return WBDeps(verify=verify, projects_root=_projects_root,
                   generations=_generations())
