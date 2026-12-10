@@ -60,12 +60,18 @@ def resolved_map(scene: SceneDescription) -> dict:
 
 
 def build_payload(result, prompt: str,
-                  project_title: str = "") -> dict:
+                  project_title: str = "", history_id: str = "") -> dict:
     """Assemble the generation response: catalog apply + resolved map + meta.
 
     ``result`` is an ``engine.scene_pipeline.SceneResult``. The catalog
     applies at generation too (WB-025 D-3): the UI edits from already-filled
-    values; idempotent re-application happens on review/to-builder."""
+    values; idempotent re-application happens on review/to-builder.
+
+    WB-042: with ``history_id`` the caller already owns its history record
+    (the API job's R-12 stub) — the payload merges into THAT record instead
+    of minting a second one, and the page's staging state (``LAST``) is left
+    alone: an API generation must not clobber a scene the user has staged
+    in the page."""
     scene = result.scene.model_dump()
     scene, catalog_notes = apply_catalog(scene)
     try:
@@ -89,11 +95,15 @@ def build_payload(result, prompt: str,
         # applies downstream)
         "project_title": (project_title or "").strip(),
     }
-    hid = record_generated(payload)
-    if hid:
-        payload["history_id"] = hid
-    global LAST
-    LAST = dict(payload)
+    if history_id:
+        update_generated(history_id, **payload)
+        payload["history_id"] = history_id
+    else:
+        hid = record_generated(payload)
+        if hid:
+            payload["history_id"] = hid
+        global LAST
+        LAST = dict(payload)
     return payload
 
 
@@ -166,6 +176,7 @@ def list_generated() -> list[dict]:
                 "id": f.stem,
                 "name": scene.get("name", "Untitled scene"),
                 "project_title": d.get("project_title") or "",
+                "project_dir": d.get("project_dir") or "",
                 "timestamp": f.stem.rsplit("-", 1)[-1],
                 "prompt": (d.get("prompt") or "")[:120],
                 "built": d.get("built") or "",

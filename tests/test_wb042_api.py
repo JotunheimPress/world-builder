@@ -9,6 +9,7 @@ slice 2's routes use; `page` and `Problem` are unit-tested; the walker
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -335,7 +336,7 @@ def fake_steps(root: Path, gate: dict | None = None):
     """Instant pipeline steps writing real files under `root` (the fixture user
     data root); `gate["go"]` False makes `generate` wait — the queueing test."""
 
-    async def generate(text, mode, seed=None):
+    async def generate(text, mode, seed=None, hid=""):
         while gate is not None and not gate.get("go", True):
             await asyncio.sleep(0.01)
         return {"scene": {"name": "The Golden Goose Tavern", "rooms": []},
@@ -350,6 +351,13 @@ def fake_steps(root: Path, gate: dict | None = None):
         (folder / "drawio" / "tavern.drawio").write_text(xml)
         return {"project_dir": folder.name,
                 "path": f"{folder.name}/drawio/tavern.drawio"}
+
+    async def save_definition(project_dir, title, text):
+        folder = root / project_dir
+        (folder / "definitions").mkdir(parents=True, exist_ok=True)
+        (folder / "definitions" / "snapshot.json").write_text(
+            json.dumps({"prompt": text}))
+        return f"{project_dir}/definitions/snapshot.json"
 
     async def handoff(scene, hid):
         return {"file": "the-golden-goose-tavern.json"}
@@ -370,8 +378,8 @@ def fake_steps(root: Path, gate: dict | None = None):
 
     from engine.generations import Steps
     return Steps(generate=generate, render=render, save_drawio=save_drawio,
-                 handoff=handoff, await_build=await_build, export=export,
-                 file_count=file_count)
+                 save_definition=save_definition, handoff=handoff,
+                 await_build=await_build, export=export, file_count=file_count)
 
 
 def _gen_app(root: Path, steps=None, build_timeout_s: float = 5.0,
@@ -470,11 +478,12 @@ class GenerationsTests(unittest.TestCase):
         from engine.generations import Steps
 
         def broken_steps():
-            async def generate(text, mode, seed=None):
+            async def generate(text, mode, seed=None, hid=""):
                 raise RuntimeError("the model is down")
             s = fake_steps(self.root)
             return Steps(generate=generate, render=s.render, save_drawio=s.save_drawio,
-                         handoff=s.handoff, await_build=s.await_build,
+                         save_definition=s.save_definition, handoff=s.handoff,
+                         await_build=s.await_build,
                          export=s.export, file_count=s.file_count)
 
         app, _ = _gen_app(self.root, steps=broken_steps())
@@ -494,7 +503,8 @@ class GenerationsTests(unittest.TestCase):
                 return None
             s = fake_steps(self.root)
             return Steps(generate=s.generate, render=s.render, save_drawio=s.save_drawio,
-                         handoff=s.handoff, await_build=await_build,
+                         save_definition=s.save_definition, handoff=s.handoff,
+                         await_build=await_build,
                          export=s.export, file_count=s.file_count)
 
         app, _ = _gen_app(self.root, steps=slow_build_steps(), build_timeout_s=0.2)

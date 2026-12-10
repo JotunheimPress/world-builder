@@ -1501,7 +1501,13 @@ class WorldBuilder(MainWindow):
             built_name = built.rsplit("/", 1)[-1].split(".")[0] if built \
                 else ""
             proj = None
-            if built_name:
+            pdir = item.get("project_dir") or ""
+            if pdir:
+                # WB-042: the record KNOWS its project folder (the API job
+                # patches it; the page's flow sets it at plan_save) — exact
+                # match beats the built-name and title heuristics.
+                proj = next((p for p in projects if p.get("id") == pdir), None)
+            if proj is None and built_name:
                 proj = next((p for p in projects
                              if built_name in build_names(p)), None)
             if proj is None and ptitle:

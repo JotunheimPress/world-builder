@@ -128,3 +128,15 @@ recorded in this file and noted in the issue.
   resource fills in when the folder exists; project-scoped listing
   stays available as `GET /api/v1/generations?project_id=…`. R-12,
   R-14, R-15, R-16 updated in place.
+- **A-2 (2026-12-10, live-run finding):** the `done` result also carries
+  **`definition: {path}`** — the job snapshots its input text into the
+  project's `definitions/` folder (`creator.save_definition`, minimal
+  `Interview`, `intent: null`), so the definition can be restored into
+  the page's flow exactly like a page-created one. Reason: without it an
+  API generation leaves "no Definitions" on the History row and nothing
+  restorable into the Plan view (owner finding, 2026-12-10). Also from
+  the same live run: a generation must NOT mint a second history record
+  (`scenestate.build_payload` now merges into the caller's record when
+  given `history_id`, and leaves the page's staging state `LAST`
+  alone), and History rows match their project folder by the record's
+  `project_dir` before the built-name/title heuristics.

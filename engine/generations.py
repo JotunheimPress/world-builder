@@ -55,16 +55,21 @@ class GenerationStore:
 @dataclass
 class Steps:
     """The pipeline behind seven async callables (R-13: the same path the page
-    uses). `generate` answers a full history payload (scene included); `render`
+    uses). `generate` answers a full history payload (scene included), merged
+    into the job's own history record (the `hid` argument — scenestate's
+    `build_payload` would otherwise mint a second record); `render`
     answers `{"xml": …, "scene": …}` — the drawio XML **and the applied model**
     (render → `from_drawio` merge, the page's plan-apply semantics: the merged
     model is what the Godot builder consumes, floors and all); `save_drawio`
     mints the project folder on first save (A-1: that's when the generation
-    gains its `project_id`); `await_build` polls the outbox for the builder's
-    `scene_001.tscn` and answers the build dir's name or None."""
-    generate: Callable[[str, str, Optional[int]], Awaitable[dict]]
+    gains its `project_id`); `save_definition` snapshots the input text as the
+    project's definition file (restore-into-plan); `await_build` polls the
+    outbox for the builder's `scene_001.tscn` and answers the build dir's name
+    or None."""
+    generate: Callable[[str, str, Optional[int], str], Awaitable[dict]]
     render: Callable[[dict, str], Awaitable[dict]]
     save_drawio: Callable[[Optional[str], str, str], Awaitable[dict]]
+    save_definition: Callable[[str, str, str], Awaitable[str]]
     handoff: Callable[[dict, str], Awaitable[dict]]
     await_build: Callable[[float, float], Awaitable[Optional[str]]]
     export: Callable[[str, str, str], Awaitable[dict]]
@@ -158,7 +163,7 @@ class GenerationRunner:
 
     async def _run(self, hid: str, text: str, mode: str, seed: Optional[int]) -> None:
         await self._patch(hid, api_status="generating", api_stage="asking the model")
-        payload = await self.steps.generate(text, mode, seed)
+        payload = await self.steps.generate(text, mode, seed, hid)
         payload.pop("history_id", None)
         self.store.patch(hid, {**payload, "api_status": "planning",
                                "api_stage": "rendering the plan"})
@@ -174,8 +179,11 @@ class GenerationRunner:
             self.store.patch(hid, {"scene": applied})
             scene = applied
         saved = await self.steps.save_drawio(None, title, xml_text)
+        definition = await self.steps.save_definition(saved["project_dir"],
+                                                      title, text)
         await self._patch(hid, project_title=title, project_dir=saved["project_dir"],
-                          drawio_file=saved["path"], api_status="building",
+                          drawio_file=saved["path"], definition_file=definition,
+                          api_status="building",
                           api_stage="waiting for the Godot build")
 
         since = time.time()
@@ -190,6 +198,7 @@ class GenerationRunner:
             "project_folder": saved["project_dir"],
             "godot": {"path": exported["path"], "scene_file": exported["scene_file"]},
             "drawio": {"path": saved["path"]},
+            "definition": {"path": definition},
             "png": None,                      # the pane's PNG export; an API caller has none
             "files": n,
         })
@@ -259,18 +268,21 @@ def real_steps(intent_mode: bool = True, strict: bool = False) -> Steps:
     `/api/scene/to-builder` + outbox pattern for the Godot build. Heavy imports
     are lazy so importing this module stays cheap."""
 
-    async def generate(text: str, mode: str, seed: Optional[int] = None) -> dict:
+    async def generate(text: str, mode: str, seed: Optional[int],
+                       hid: str = "") -> dict:
         import asyncio
 
         import scenestate
         from engine.scene_pipeline import generate_scene
 
         # `description` is a complete scene description — one-shot, no intent
-        # stage (R-12); `prompt` runs the configured intent flow.
+        # stage (R-12); `prompt` runs the configured intent flow. The hid makes
+        # build_payload merge into THIS job's record instead of minting a
+        # second one (and leaves the page's staging state alone).
         use_intent = intent_mode if mode == "prompt" else False
         result = await asyncio.to_thread(generate_scene, text, seed=seed,
                                          intent_mode=use_intent, strict=strict)
-        return scenestate.build_payload(result, text)
+        return scenestate.build_payload(result, text, history_id=hid)
 
     async def render(scene: dict, title: str) -> dict:
         import math
@@ -307,6 +319,18 @@ def real_steps(intent_mode: bool = True, strict: bool = False) -> Steps:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         path = userdata.save_drawio(project_dir, f"{slug}-{stamp}", xml, None)
         return {"project_dir": project_dir, "path": _rel(path)}
+
+    async def save_definition(project_dir: str, title: str, text: str) -> str:
+        """The definition snapshot (spec amendment A-2): the input text as the
+        project's definition file, restorable into the page's flow. There is
+        no interview behind an API generation — a minimal one carries the
+        prompt; `intent` stays None."""
+        from engine.creator import save_definition
+        from models.interview import Interview
+
+        state = Interview(title=title, status="saved")
+        path = save_definition(project_dir, state, text, None)
+        return _rel(path)
 
     async def handoff(scene: dict, hid: str) -> dict:
         import scenestate
@@ -353,5 +377,5 @@ def real_steps(intent_mode: bool = True, strict: bool = False) -> Steps:
         return sum(1 for p in folder.rglob("*") if p.is_file() and not p.is_symlink())
 
     return Steps(generate=generate, render=render, save_drawio=save_drawio,
-                 handoff=handoff, await_build=await_build, export=export,
-                 file_count=file_count)
+                 save_definition=save_definition, handoff=handoff,
+                 await_build=await_build, export=export, file_count=file_count)
