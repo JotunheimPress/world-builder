@@ -19,6 +19,14 @@ from fastapi.security import HTTPAuthorizationCredentials
 from engine.api import Problem, WBDeps
 
 
+def _projects_root():
+    """The scene-lineage projects live in the app's user data root
+    (WB-035/`userdata`): `~/jotunheimPress/world-builder/<project>/`."""
+    import userdata
+
+    return userdata.user_root()
+
+
 def default_deps() -> WBDeps:
     """The deps the service mounts: anonymous when `WB_API_AUTH=0`, jp-auth
     otherwise (the real verifier lands with bifrost in slice 4; until then an
@@ -28,7 +36,7 @@ def default_deps() -> WBDeps:
         async def anonymous(request, given=None):
             return {"subject": "anonymous"}
 
-        return WBDeps(verify=anonymous)
+        return WBDeps(verify=anonymous, projects_root=_projects_root)
 
     async def verify(request: Request,
                      given: Optional[HTTPAuthorizationCredentials] = None):
@@ -46,4 +54,4 @@ def default_deps() -> WBDeps:
                           "authentication can't be checked right now") from None
         return claims
 
-    return WBDeps(verify=verify)
+    return WBDeps(verify=verify, projects_root=_projects_root)

@@ -9,6 +9,8 @@ slice 2's routes use; `page` and `Problem` are unit-tested; the walker
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from fastapi import Depends, FastAPI
 from fastapi.security import HTTPAuthorizationCredentials
@@ -20,11 +22,11 @@ from engine.api import Problem, WBDeps, build_router, declare, install, page
 BASE = api.PREFIX
 
 
-def _deps(enforce: bool) -> WBDeps:
+def _deps(enforce: bool, root=None) -> WBDeps:
     if not enforce:
         async def anonymous(request, given=None):
             return {"subject": "anonymous"}
-        return WBDeps(verify=anonymous)
+        return WBDeps(verify=anonymous, projects_root=root or (lambda: Path("/nonexistent")))
 
     async def verify(request, given: HTTPAuthorizationCredentials | None = None):
         if given is None or not given.credentials:
@@ -32,7 +34,7 @@ def _deps(enforce: bool) -> WBDeps:
         if given.credentials != "good-token":
             raise Problem("auth-refused", "that token isn't good")
         return {"subject": "tester"}
-    return WBDeps(verify=verify)
+    return WBDeps(verify=verify, projects_root=root or (lambda: Path("/nonexistent")))
 
 
 def _app(enforce: bool):
@@ -174,6 +176,133 @@ class RulesWalkerTests(unittest.TestCase):
         application.include_router(router)
         self.assertEqual(api.unrouted_routes(application),
                          [("GET", f"{BASE}/__unwalked")])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+
+class ProjectsTests(unittest.TestCase):
+    """Slice 2 — spec §3: R-10 (project list), R-11 (one project), R-19
+    (artifacts, flat, read-only), R-20 (traversal refused). A fixture user root
+    in a tmp dir arrives through `deps.projects_root`; the real one is
+    `userdata.user_root()`."""
+
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        tavern = self.root / "the-golden-goose-tavern-20261204"
+        (tavern / "drawio").mkdir(parents=True)
+        (tavern / "drawio" / "tavern.drawio").write_text("<mxfile/>")
+        (tavern / "drawio" / "tavern.png").write_bytes(b"\x89PNG\r\n")
+        (tavern / "godot" / "scenes" / "b1" / "scene_001.tscn").parent.mkdir(parents=True)
+        (tavern / "godot" / "scenes" / "b1" / "scene_001.tscn").write_text("[node]")
+        (tavern / "godot" / "project.godot").write_text("config_version=5")
+        (tavern / "notes.txt").write_text("scratch")
+        study = self.root / "the-study"
+        (study / "drawio").mkdir(parents=True)
+        (study / "drawio" / "study.drawio").write_text("<mxfile/>")
+        # an entry that isn't a project folder (bad slug) must be invisible
+        (self.root / "Not A Project").mkdir()
+        self.client = TestClient(_app_root(self.root))
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_list_projects(self):
+        r = self.client.get(f"{BASE}/projects")
+        self.assertEqual(r.status_code, 200)
+        out = r.json()
+        self.assertEqual([i["id"] for i in out["items"]],
+                         ["the-study", "the-golden-goose-tavern-20261204"])
+        tavern = next(i for i in out["items"] if i["id"].startswith("the-golden"))
+        self.assertEqual(tavern["name"], "The Golden Goose Tavern")
+        self.assertEqual(tavern["counts"], {"drawio": 1, "godot_builds": 1, "files": 5})
+        self.assertIsNone(out["next_cursor"])
+
+    def test_list_projects_paged(self):
+        one = self.client.get(f"{BASE}/projects", params={"limit": 1}).json()
+        self.assertEqual([i["id"] for i in one["items"]], ["the-study"])
+        two = self.client.get(f"{BASE}/projects",
+                              params={"limit": 1, "cursor": one["next_cursor"]}).json()
+        self.assertEqual([i["id"] for i in two["items"]],
+                         ["the-golden-goose-tavern-20261204"])
+        self.assertIsNone(two["next_cursor"])
+
+    def test_missing_root_is_an_empty_page(self):
+        with TestClient(_app_root(self.root / "nope")) as client:
+            r = client.get(f"{BASE}/projects")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json(), {"items": [], "next_cursor": None})
+
+    def test_get_project(self):
+        r = self.client.get(f"{BASE}/projects/the-study")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["name"], "The Study")
+        self.assertGreater(r.json()["size_bytes"], 0)
+
+    def test_get_unknown_project_is_404_problem(self):
+        r = self.client.get(f"{BASE}/projects/no-such-tavern")
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(r.json()["type"], api.PROBLEM + "not-found")
+
+    def test_artifacts_flat_and_classified(self):
+        r = self.client.get(f"{BASE}/projects/the-golden-goose-tavern-20261204/artifacts")
+        self.assertEqual(r.status_code, 200)
+        out = r.json()
+        paths = [i["path"] for i in out["items"]]
+        self.assertEqual(paths, sorted(paths))                       # ascending
+        self.assertEqual(len(paths), 5)
+        kinds = {i["path"]: i["kind"] for i in out["items"]}
+        self.assertEqual(kinds["notes.txt"], "other")
+        self.assertEqual(kinds["drawio/tavern.drawio"], "drawio")
+        self.assertEqual(kinds["drawio/tavern.png"], "png")
+        self.assertEqual(kinds["godot/project.godot"], "godot")
+        self.assertEqual(kinds["godot/scenes/b1/scene_001.tscn"], "godot")
+        for i in out["items"]:
+            self.assertIn("size", i)
+            self.assertIn("modified", i)
+
+    def test_artifacts_paged_by_path(self):
+        r = self.client.get(f"{BASE}/projects/the-study/artifacts")
+        self.assertEqual(r.json()["items"][0]["path"], "drawio/study.drawio")
+
+    def test_artifacts_of_unknown_project_is_404(self):
+        r = self.client.get(f"{BASE}/projects/nope/artifacts")
+        self.assertEqual(r.status_code, 404)
+
+    def test_traversal_refused(self):
+        """R-20: dots aren't in the id's character class, so `..`-shaped ids are
+        404 before any path arithmetic; a symlink that escapes the root gets
+        the same answer."""
+        for bad in ("..", "a..b"):
+            r = self.client.get(f"{BASE}/projects/{bad}/artifacts")
+            self.assertEqual(r.status_code, 404, bad)
+        outside = Path(self._tmp.name).parent / "wb042-outside.txt"
+        outside.write_text("secret")
+        try:
+            (self.root / "lured").symlink_to(outside.parent, target_is_directory=True)
+            r = self.client.get(f"{BASE}/projects/lured/artifacts")
+            self.assertEqual(r.status_code, 404)
+        finally:
+            outside.unlink(missing_ok=True)
+
+    def test_projects_require_auth_when_enabled(self):
+        with TestClient(_app_root(self.root, enforce=True)) as client:
+            r = client.get(f"{BASE}/projects")
+            self.assertEqual(r.status_code, 401)
+            r = client.get(f"{BASE}/projects",
+                           headers={"Authorization": "Bearer good-token"})
+            self.assertEqual(r.status_code, 200)
+
+
+def _app_root(root: Path, enforce: bool = False):
+    router = build_router(_deps(enforce, root=lambda: root))
+    application = FastAPI()
+    application.include_router(router)
+    install(application)
+    return application
 
 
 if __name__ == "__main__":
