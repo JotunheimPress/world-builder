@@ -1,0 +1,49 @@
+"""WB-042 R-7/R-9: how `/api/v1` verifies a caller.
+
+`WB_API_AUTH=0` (dev bring-up): every caller is anonymous and every rule passes.
+Otherwise a jp-auth access token is required, checked against jp-auth's keys — the
+same check npc_maker makes (`services/jp_auth.py` + `bifrost.auth.fastapi`).
+bifrost is imported lazily inside the verifier: a checkout without it still runs
+the page and the API with auth off; with auth on and bifrost or jp-auth missing,
+the API answers `unavailable` rather than silently failing open — nothing may be
+allowed when it can't be checked (the npc_maker `AuthUnavailable` rule).
+"""
+from __future__ import annotations
+
+import os
+from typing import Optional
+
+from fastapi import Request
+from fastapi.security import HTTPAuthorizationCredentials
+
+from engine.api import Problem, WBDeps
+
+
+def default_deps() -> WBDeps:
+    """The deps the service mounts: anonymous when `WB_API_AUTH=0`, jp-auth
+    otherwise (the real verifier lands with bifrost in slice 4; until then an
+    enabled-but-unwired install answers `unavailable` instead of failing open)."""
+    if os.environ.get("WB_API_AUTH", "1") == "0":
+
+        async def anonymous(request, given=None):
+            return {"subject": "anonymous"}
+
+        return WBDeps(verify=anonymous)
+
+    async def verify(request: Request,
+                     given: Optional[HTTPAuthorizationCredentials] = None):
+        if given is None or not given.credentials:
+            raise Problem("auth-required", "an Authorization: Bearer token is required")
+        try:
+            from bifrost.auth.fastapi import caller as bf_caller
+
+            from engine import jp_auth
+            claims = await bf_caller(jp_auth.client().jwks)(request, given)
+        except Problem:
+            raise
+        except Exception:  # noqa: BLE001 - bifrost missing, jp-auth down, bad token wiring
+            raise Problem("unavailable",
+                          "authentication can't be checked right now") from None
+        return claims
+
+    return WBDeps(verify=verify)
