@@ -609,7 +609,12 @@ def build_app():
     from engine.api import build_router
     from engine.api import install as install_problem_handlers
 
-    _api_router = build_router(apiauth.default_deps())
+    _api_deps = apiauth.default_deps()
+    if _api_deps.generations is not None:
+        # R-18: a process restart leaves nothing running — sweep the in-flight
+        # generations to `failed`/`interrupted` before any caller can ask.
+        _api_deps.generations.mark_interrupted()
+    _api_router = build_router(_api_deps)
     application.include_router(_api_router)
     install_problem_handlers(application)
 

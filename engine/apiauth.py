@@ -27,6 +27,23 @@ def _projects_root():
     return userdata.user_root()
 
 
+def _generations():
+    """The kick-off/report facade over the real history index (`scenestate`)
+    and the real pipeline steps (`engine.scene_pipeline` etc.)."""
+    import scenestate
+    from engine.generations import (GenerationRunner, GenerationStore,
+                                    Generations, real_steps)
+
+    store = GenerationStore(
+        new=scenestate.record_generated,
+        all=scenestate.list_generated,
+        one=scenestate.load_generated,
+        patch=lambda hid, fields: scenestate.update_generated(hid, **fields))
+    intent_mode = os.environ.get("WB_INTENT_MODE", "1") != "0"
+    runner = GenerationRunner(store, real_steps(intent_mode=intent_mode))
+    return Generations(store, runner)
+
+
 def default_deps() -> WBDeps:
     """The deps the service mounts: anonymous when `WB_API_AUTH=0`, jp-auth
     otherwise (the real verifier lands with bifrost in slice 4; until then an
@@ -36,7 +53,8 @@ def default_deps() -> WBDeps:
         async def anonymous(request, given=None):
             return {"subject": "anonymous"}
 
-        return WBDeps(verify=anonymous, projects_root=_projects_root)
+        return WBDeps(verify=anonymous, projects_root=_projects_root,
+                      generations=_generations())
 
     async def verify(request: Request,
                      given: Optional[HTTPAuthorizationCredentials] = None):
@@ -54,4 +72,5 @@ def default_deps() -> WBDeps:
                           "authentication can't be checked right now") from None
         return claims
 
-    return WBDeps(verify=verify, projects_root=_projects_root)
+    return WBDeps(verify=verify, projects_root=_projects_root,
+                  generations=_generations())

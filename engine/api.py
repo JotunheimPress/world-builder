@@ -137,9 +137,11 @@ class WBDeps:
     auth seam: `(request, credentials) -> caller` — the jp-auth check (`engine.
     apiauth.default_deps`), or a fake in tests. `projects_root` resolves the app's
     user-data folder that holds the scene-lineage projects (`userdata.user_root`).
-    The generation starter arrives with slice 3."""
+    `generations` is the kick-off/report facade (`engine.generations.Generations`);
+    `None` answers `unavailable` (the slice-3 wiring isn't installed)."""
     verify: Callable[[Request, Optional[HTTPAuthorizationCredentials]], Awaitable[Any]]
     projects_root: Callable[[], Path]
+    generations: Optional[Any] = None
 
 
 # ---- projects (slice 2, spec §3) -------------------------------------------------------------------
@@ -258,6 +260,49 @@ def build_router(deps: WBDeps) -> APIRouter:
         folder = project_dir(deps.projects_root(), project_id)
         summary = artifact_summary(folder)
         return page(summary["items"], limit, cursor, key="path", reverse=False)
+
+    # ---- generations (slice 3, spec §4 as amended A-1) -----------------------------------------------
+    @router.post(declare("POST", "/generations"))
+    async def create_generation(body: dict, caller=Depends(router.who)):
+        """Kick off a generation (spec R-12): `description` (one-shot) or
+        `prompt` (the intent flow) — exactly one. `202` + the resource; the job
+        runs in the background lane and its status is read back with GET."""
+        if deps.generations is None:
+            raise Problem("unavailable", "generations aren't wired in this install")
+        body = body or {}
+        description = (body.get("description") or "").strip()
+        prompt = (body.get("prompt") or "").strip()
+        if bool(description) == bool(prompt):
+            raise Problem("invalid-request",
+                          "exactly one of `description` or `prompt` is required")
+        text, mode = (description, "description") if description else (prompt, "prompt")
+        seed = body.get("seed")
+        if seed is not None and not isinstance(seed, int):
+            raise Problem("invalid-request", "`seed` must be an integer")
+        resource_ = await deps.generations.submit(text, mode, seed)
+        return JSONResponse(resource_, status_code=202)
+
+    @router.get(declare("GET", "/generations"))
+    async def list_generations(limit: int = PAGE_DEFAULT, cursor: Optional[str] = None,
+                               project_id: Optional[str] = None,
+                               caller=Depends(router.who)):
+        """Generations, newest first, cursor-paged (spec R-15); optional
+        `?project_id=` filter for the project-scoped listing."""
+        if deps.generations is None:
+            raise Problem("unavailable", "generations aren't wired in this install")
+        return deps.generations.page_of(limit=limit, cursor=cursor,
+                                        project_id=project_id)
+
+    @router.get(declare("GET", "/generations/{gen_id}"))
+    async def get_generation(gen_id: str, caller=Depends(router.who)):
+        """One generation's status/stages, and the artifact report once done
+        (spec R-15/R-16). A `failed` generation answers 200 with its reason."""
+        if deps.generations is None:
+            raise Problem("unavailable", "generations aren't wired in this install")
+        found = deps.generations.one(gen_id)
+        if found is None:
+            raise Problem("not-found", "no such generation")
+        return found
 
     return router
 

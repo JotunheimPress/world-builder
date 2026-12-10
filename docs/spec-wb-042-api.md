@@ -60,11 +60,11 @@ recorded in this file and noted in the issue.
 
 ## 4. Generations (the kick-off/report pair)
 
-- **R-12** `POST /api/v1/projects/{id}/generations` starts a generation
-  and answers `202` with `{id, status: "queued", created_at}` plus the
-  input echo. Body: `{"description": str}` (full scene description —
-  skips the interview) **or** `{"prompt": str}` (runs the intent flow);
-  exactly one is required, otherwise `422`.
+- **R-12** `POST /api/v1/generations` starts a generation and answers `202`
+  with `{id, status: "queued", input_mode, project_id: null, created_at}`.
+  Body: `{"description": str}` (full scene description — skips the
+  interview) **or** `{"prompt": str}` (runs the intent flow); exactly one
+  is required, otherwise `422`; optional `seed`.
 - **R-13** The generation runs in-process as an asyncio job through
   `engine.scene_pipeline` (the same entry the page uses). Jobs run one
   at a time (KoboldCPP is single-tenant); later calls queue and report
@@ -74,21 +74,27 @@ recorded in this file and noted in the issue.
   (`queued | generating | planning | building | done | failed`),
   `api_stage` detail, and the input mode (`description`/`prompt`). A
   `GET` reads the index; a page reload shows the same state.
-- **R-15** `GET /api/v1/projects/{id}/generations/{gen_id}` answers the
-  generation resource: `{id, status, stage, input_mode, created_at,
-  updated_at, error (on failed), result (on done)}`. Unknown id or an
-  id belonging to another project is 404 `not-found`.
+  `project_id` is `null` until the job mints the project folder
+  (when the first artifact is saved), then it is the folder's id.
+- **R-15** `GET /api/v1/generations/{gen_id}` answers the generation
+  resource: `{id, status, stage, input_mode, project_id, created_at,
+  updated_at, error (on failed), result (on done)}`. Unknown id is
+  404 `not-found`. `GET /api/v1/generations` lists them, cursor-paged,
+  newest first, with an optional `?project_id=` filter.
 - **R-16** On success the `result` object is the artifact report:
-  `{project_folder, godot: {path, scene_file} | null, drawio: {path,
-  snapshot} | null, png: {path} | null, files: n}` — paths relative to
-  the user data root, the same locations the History row shows.
+  `{project_id, project_folder, godot: {path, scene_file} | null,
+  drawio: {path} | null, png: {path} | null, files: n}` — paths relative
+  to the user data root, the same locations the History row shows.
+  `png` is `null` for API generations (the PNG export is captured by the
+  browser pane, which an API caller doesn't have).
 - **R-17** A generation created through the API appears in the World
   Builder History list exactly like a page-created one (same store,
   same row shape).
 - **R-18** `failed` is a status on the resource, not an HTTP error: the
   `GET` answers `200` with `status: "failed"`, `stage` naming where it
   stopped, and `error` with a human reason. A process restart mid-run
-  marks running jobs `failed` with `stage: "interrupted"`.
+  marks running jobs `failed` with `stage: "interrupted"` (checked at
+  startup).
 
 ## 5. Artifacts (read-only)
 
@@ -110,3 +116,15 @@ recorded in this file and noted in the issue.
   jp-auth), plus at least one test proving the auth dependency rejects
   a missing token when enabled. The full suite (407 + new) stays green,
   and the guard tests for `appcode/wb.py` still pass untouched.
+
+## Amendments
+
+- **A-1 (2026-12-09, before implementation):** generations are
+  **top-level** resources (`/api/v1/generations`), not nested under
+  `/projects/{id}/…`. Reason: in World Builder a generation *creates*
+  its project — the scene-lineage folder is minted when the first
+  artifact is saved, so a new generation has no project id yet
+  (the Mythwarden "generate my tavern" case). `project_id` on the
+  resource fills in when the folder exists; project-scoped listing
+  stays available as `GET /api/v1/generations?project_id=…`. R-12,
+  R-14, R-15, R-16 updated in place.

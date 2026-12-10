@@ -8,6 +8,7 @@ slice 2's routes use; `page` and `Problem` are unit-tested; the walker
 
 from __future__ import annotations
 
+import asyncio
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -178,11 +179,6 @@ class RulesWalkerTests(unittest.TestCase):
                          [("GET", f"{BASE}/__unwalked")])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-
 class ProjectsTests(unittest.TestCase):
     """Slice 2 — spec §3: R-10 (project list), R-11 (one project), R-19
     (artifacts, flat, read-only), R-20 (traversal refused). A fixture user root
@@ -303,6 +299,267 @@ def _app_root(root: Path, enforce: bool = False):
     application.include_router(router)
     install(application)
     return application
+
+
+class FakeStore:
+    """The history index in memory, `scenestate`-shaped."""
+
+    def __init__(self):
+        self.records: dict = {}
+
+    def new(self, fields: dict) -> str:
+        hid = f"gen-{len(self.records) + 1:03d}"
+        self.records[hid] = {**fields}
+        return hid
+
+    def all(self) -> list:
+        return [{"id": k} for k in sorted(self.records, reverse=True)]
+
+    def one(self, hid: str):
+        return self.records.get(hid)
+
+    def patch(self, hid: str, fields: dict) -> bool:
+        if hid not in self.records:
+            return False
+        self.records[hid].update(fields)
+        return True
+
+
+def fake_steps(root: Path, gate: dict | None = None):
+    """Instant pipeline steps writing real files under `root` (the fixture user
+    data root); `gate["go"]` False makes `generate` wait — the queueing test."""
+
+    async def generate(text, mode, seed=None):
+        while gate is not None and not gate.get("go", True):
+            await asyncio.sleep(0.01)
+        return {"scene": {"name": "The Golden Goose Tavern", "rooms": []},
+                "prompt": text, "input_mode": mode}
+
+    async def render(scene, title):
+        return "<mxfile/>"
+
+    async def save_drawio(project_dir, title, xml):
+        folder = root / "the-golden-goose-tavern-20261209"
+        (folder / "drawio").mkdir(parents=True, exist_ok=True)
+        (folder / "drawio" / "tavern.drawio").write_text(xml)
+        return {"project_dir": folder.name,
+                "path": f"{folder.name}/drawio/tavern.drawio"}
+
+    async def handoff(scene, hid):
+        return {"file": "the-golden-goose-tavern.json"}
+
+    async def await_build(since, timeout):
+        return "build-1"
+
+    async def export(project_dir, dirname, title):
+        d = root / project_dir / "godot" / "scenes" / dirname
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "scene_001.tscn").write_text("[node]")
+        return {"path": f"{project_dir}/godot/scenes/{dirname}",
+                "scene_file": "scene_001.tscn"}
+
+    async def file_count(project_dir):
+        folder = root / project_dir
+        return sum(1 for p in folder.rglob("*") if p.is_file()) if folder.is_dir() else 0
+
+    from engine.generations import Steps
+    return Steps(generate=generate, render=render, save_drawio=save_drawio,
+                 handoff=handoff, await_build=await_build, export=export,
+                 file_count=file_count)
+
+
+def _gen_app(root: Path, steps=None, build_timeout_s: float = 5.0,
+             enforce: bool = False, gate: dict | None = None):
+    from engine.generations import GenerationRunner, Generations
+
+    store = FakeStore()
+    gens = Generations(store, GenerationRunner(
+        store, steps or fake_steps(root, gate), build_timeout_s=build_timeout_s))
+    deps = _deps(enforce, root=lambda: root)
+    deps.generations = gens
+    router = build_router(deps)
+    application = FastAPI()
+    application.include_router(router)
+    install(application)
+    return application, gens
+
+
+def _await_status(client, hid: str, statuses: tuple, timeout: float = 5.0) -> dict:
+    """The worker runs on the app's loop in the TestClient's thread; poll."""
+    import time as _time
+    deadline = _time.monotonic() + timeout
+    out: dict = {}
+    while _time.monotonic() < deadline:
+        out = client.get(f"{BASE}/generations/{hid}").json()
+        if out.get("status") in statuses:
+            return out
+        _time.sleep(0.02)
+    raise AssertionError(f"generation {hid} never reached {statuses}: {out}")
+
+
+class GenerationsTests(unittest.TestCase):
+    """Slice 3 — spec §4 (as amended A-1): R-12 (kick-off), R-13 (one lane,
+    queueing), R-14 (status in the shared index), R-15/R-16 (the report),
+    R-17 (History parity — same store), R-18 (failed is a status; the
+    interrupt sweep)."""
+
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.gate = {"go": True}
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_create_answers_202_queued_without_project(self):
+        app, _ = _gen_app(self.root, gate=self.gate)
+        with TestClient(app) as client:
+            r = client.post(f"{BASE}/generations",
+                            json={"description": "A cozy harbour tavern"})
+            self.assertEqual(r.status_code, 202)
+            out = r.json()
+            self.assertEqual(out["status"], "queued")
+            self.assertEqual(out["input_mode"], "description")
+            self.assertIsNone(out["project_id"])
+            self.assertEqual(out["name"], "A Cozy Harbour Tavern")
+
+    def test_exactly_one_input_is_required(self):
+        app, _ = _gen_app(self.root)
+        with TestClient(app) as client:
+            for body in ({}, {"description": "a", "prompt": "b"},
+                         {"seed": "not-an-int", "description": "x"}):
+                r = client.post(f"{BASE}/generations", json=body)
+                self.assertEqual(r.status_code, 422)
+                self.assertEqual(r.json()["type"], api.PROBLEM + "invalid-request")
+
+    def test_full_run_reaches_done_with_the_artifact_report(self):
+        app, _ = _gen_app(self.root)
+        with TestClient(app) as client:
+            hid = client.post(f"{BASE}/generations",
+                              json={"description": "A cozy harbour tavern"}).json()["id"]
+            out = _await_status(client, hid, ("done",))
+            result = out["result"]
+            self.assertEqual(result["project_id"], "the-golden-goose-tavern-20261209")
+            self.assertTrue(result["project_folder"].startswith("the-golden-goose"))
+            self.assertEqual(result["godot"]["scene_file"], "scene_001.tscn")
+            self.assertTrue(result["godot"]["path"].startswith("the-golden-goose"))
+            self.assertTrue(result["drawio"]["path"].endswith(".drawio"))
+            self.assertIsNone(result["png"])             # the pane's PNG; an API caller has none
+            self.assertGreaterEqual(result["files"], 2)  # the drawio + the built scene
+
+    def test_generation_shares_the_history_store(self):
+        """R-17: the same store the History screen reads — the record carries
+        the scene, so the UI's History row shows it like any other."""
+        app, gens = _gen_app(self.root)
+        with TestClient(app) as client:
+            hid = client.post(f"{BASE}/generations",
+                              json={"prompt": "A cozy harbour tavern"}).json()["id"]
+            _await_status(client, hid, ("done",))
+        stored = gens.store.one(hid)
+        self.assertEqual((stored.get("scene") or {}).get("name"),
+                         "The Golden Goose Tavern")
+        self.assertEqual(stored.get("api_status"), "done")
+
+    def test_generation_failure_is_a_status_not_an_error(self):
+        from engine.generations import Steps
+
+        def broken_steps():
+            async def generate(text, mode, seed=None):
+                raise RuntimeError("the model is down")
+            s = fake_steps(self.root)
+            return Steps(generate=generate, render=s.render, save_drawio=s.save_drawio,
+                         handoff=s.handoff, await_build=s.await_build,
+                         export=s.export, file_count=s.file_count)
+
+        app, _ = _gen_app(self.root, steps=broken_steps())
+        with TestClient(app) as client:
+            hid = client.post(f"{BASE}/generations",
+                              json={"prompt": "x"}).json()["id"]
+            out = _await_status(client, hid, ("failed",))
+            self.assertEqual(out["stage"], "asking the model")
+            self.assertIn("model is down", out["error"])
+
+    def test_build_timeout_fails_in_the_building_stage(self):
+        from engine.generations import Steps
+
+        def slow_build_steps():
+            async def await_build(since, timeout):
+                await asyncio.sleep(timeout + 0.5)
+                return None
+            s = fake_steps(self.root)
+            return Steps(generate=s.generate, render=s.render, save_drawio=s.save_drawio,
+                         handoff=s.handoff, await_build=await_build,
+                         export=s.export, file_count=s.file_count)
+
+        app, _ = _gen_app(self.root, steps=slow_build_steps(), build_timeout_s=0.2)
+        with TestClient(app) as client:
+            hid = client.post(f"{BASE}/generations",
+                              json={"description": "x"}).json()["id"]
+            out = _await_status(client, hid, ("failed",))
+            self.assertEqual(out["stage"], "building")
+            self.assertIn("didn't come back", out["error"])
+
+    def test_jobs_queue_one_lane(self):
+        """R-13: while the first generates, the second stays queued (KoboldCPP
+        is single-tenant); releasing the gate finishes both, in order."""
+        app, _ = _gen_app(self.root, gate=self.gate)
+        self.gate["go"] = False                    # hold the first job mid-generate
+        with TestClient(app) as client:
+            first = client.post(f"{BASE}/generations",
+                                json={"description": "first"}).json()["id"]
+            _await_status(client, first, ("generating",))
+            self.gate["go"] = False
+            second = client.post(f"{BASE}/generations",
+                                 json={"description": "second"}).json()["id"]
+            self.assertEqual(client.get(f"{BASE}/generations/{second}").json()["status"],
+                             "queued")
+            self.gate["go"] = True
+            _await_status(client, first, ("done",))
+            _await_status(client, second, ("done",))
+            first_at = client.get(f"{BASE}/generations/{first}").json()["updated_at"]
+            second_at = client.get(f"{BASE}/generations/{second}").json()["updated_at"]
+            self.assertLessEqual(first_at, second_at)
+
+    def test_list_and_project_filter(self):
+        app, _ = _gen_app(self.root)
+        with TestClient(app) as client:
+            hid = client.post(f"{BASE}/generations",
+                              json={"description": "A cozy harbour tavern"}).json()["id"]
+            _await_status(client, hid, ("done",))
+            listed = client.get(f"{BASE}/generations").json()["items"]
+            self.assertEqual([i["id"] for i in listed], [hid])
+            self.assertEqual(client.get(f"{BASE}/generations",
+                                        params={"project_id": "the-golden-goose-tavern-20261209"}
+                                        ).json()["items"][0]["id"], hid)
+            self.assertEqual(client.get(f"{BASE}/generations",
+                                        params={"project_id": "nope"}).json()["items"], [])
+
+    def test_unknown_generation_is_404(self):
+        app, _ = _gen_app(self.root)
+        with TestClient(app) as client:
+            for bad in ("gen-nope", "..", "a..b"):
+                r = client.get(f"{BASE}/generations/{bad}")
+                self.assertEqual(r.status_code, 404, bad)
+
+    def test_interrupt_sweep_marks_in_flight_failed(self):
+        """R-18: a record left `building` by a dead process is `failed`/
+        `interrupted` after the sweep."""
+        app, gens = _gen_app(self.root)
+        hid = gens.store.new({"api_status": "building", "api_stage": "waiting",
+                              "scene": {"name": "stuck"}})
+        self.assertEqual(gens.mark_interrupted(), 1)
+        out = gens.one(hid)
+        self.assertEqual(out["status"], "failed")
+        self.assertEqual(out["stage"], "interrupted")
+
+    def test_generations_require_auth_when_enabled(self):
+        app, _ = _gen_app(self.root, enforce=True)
+        with TestClient(app) as client:
+            r = client.post(f"{BASE}/generations", json={"description": "x"})
+            self.assertEqual(r.status_code, 401)
+            r = client.post(f"{BASE}/generations", json={"description": "x"},
+                            headers={"Authorization": "Bearer good-token"})
+            self.assertEqual(r.status_code, 202)
 
 
 if __name__ == "__main__":
