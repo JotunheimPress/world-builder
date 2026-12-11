@@ -1875,7 +1875,7 @@ class WorldBuilder(MainWindow):
         if not out.get("ok"):
             self._flash(out.get("error") or "could not read the map", ok=False)
             return
-        old = js.document.getElementById("wb-snapshot-frame")
+        old = get_el("wb-snapshot-frame")
         if old is not None:
             old.remove()
         host = js.document.createElement("div")
@@ -1902,7 +1902,7 @@ class WorldBuilder(MainWindow):
         pending = getattr(self, "_files_snapshot_pending", None)
         if not pending:
             return
-        frame = js.document.getElementById("wb-snapshot-frame")
+        frame = get_el("wb-snapshot-frame")
         if frame is None:
             return
         event = msg.get("event") or msg.get("action")
@@ -1940,7 +1940,7 @@ class WorldBuilder(MainWindow):
 
     def _snapshot_cleanup(self) -> None:
         self._files_snapshot_pending = None
-        host = js.document.getElementById("wb-snapshot-host")
+        host = get_el("wb-snapshot-host")
         if host is not None:
             host.remove()
 
@@ -1950,6 +1950,11 @@ class WorldBuilder(MainWindow):
             self._flash("png snapshot saved: " + str(out.get("path") or ""),
                         ok=True)
             await self._render_history()
+            # the slide this started from is now the image — if the overlay
+            # is still open on it, show that instead of the placeholder
+            overlay = get_el("wb-files-overlay")
+            if overlay is not None and overlay.style.display == "block":
+                self._files_show()
         else:
             self._flash(out.get("error") or "snapshot save failed", ok=False)
 
@@ -2914,9 +2919,6 @@ class WorldBuilder(MainWindow):
         path = str(attr(btn, "data-f-path"))
         folder = str(attr(btn, "data-f-folder")) if act in (
             "open", "prev", "next", "del", "del-yes", "gen") else ""
-        if act == "snapshot":
-            spawn(self._files_snapshot(path), "map snapshot")
-            return
         if act == "discardbuilds":
             self._confirm_show(
                 "Discard every unclaimed build in the outbox? These are "
@@ -3022,6 +3024,26 @@ class WorldBuilder(MainWindow):
                              + "</div>")
             return
         kind = entry.get("kind") or ""
+        if kind == "map" and not entry.get("png"):
+            # WB-041 phase 2 (owner request): API-generated maps have no
+            # png twin (the pane's export only runs for page scenes) — the
+            # FIRST OPEN renders it automatically; no button, no XML wall
+            pending = getattr(self, "_files_snapshot_pending", None)
+            if not pending or pending.get("path") != path:
+                spawn(self._files_snapshot(path), "map snapshot")
+            body = ("<div style='font-size:13px;opacity:0.75'>"
+                    "Rendering the png snapshot of this map…</div>")
+            box.innerHTML = (
+                "<div style='display:flex;gap:8px;align-items:center'>"
+                "<b style='font-size:12px;flex:1;word-break:break-all' "
+                "title='" + _esc(path) + "'>"
+                + _esc(entry.get("label") or path) + "</b>"
+                "<span style='font-size:12px;opacity:0.7'>" + pos
+                + "</span>"
+                "<button data-f-act='close' style='padding:4px 10px'>"
+                "&#10005;</button></div>"
+                "<div style='margin:8px 0'>" + body + "</div>")
+            return
         if out.get("image") and out.get("raw_url"):
             # WB-041 phase 2 (R-P2.3): images preview as <img> — the raw
             # route serves the bytes same-origin
@@ -3064,10 +3086,7 @@ class WorldBuilder(MainWindow):
         # WB-041 phase 2: a map can always (re)snapshot its png twin -
         # API-generated maps have none (the pane's export only runs for
         # page scenes), and older twins can be refreshed
-        snapshot = ("" if kind != "map" else
-                    "<button data-f-act='snapshot' data-f-path='" + path
-                    + "' data-f-folder='" + folder
-                    + "' style='padding:6px 12px'>Save PNG snapshot</button>")
+
         box.innerHTML = (
             "<div style='display:flex;gap:8px;align-items:center'>"
             "<b style='font-size:12px;flex:1;word-break:break-all' title='"
@@ -3083,7 +3102,7 @@ class WorldBuilder(MainWindow):
             "Prev</button>"
             "<button data-f-act='next' style='padding:6px 12px'>Next "
             "&#8250;</button>"
-            "<span style='flex:1'></span>" + snapshot + del_ui + generate
+            "<span style='flex:1'></span>" + del_ui + generate
             + "</div>")
 
     async def _files_delete(self, path: str, folder: str) -> None:
