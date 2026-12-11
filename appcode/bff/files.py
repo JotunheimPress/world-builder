@@ -312,6 +312,80 @@ class Files:
         return {"ok": True, "project": project, "path": rel,
                 "row": row["id"]}
 
+    def _unclaimed_build_dirs(self) -> list:
+        """Outbox build dirs with a scene_001.tscn no project holds."""
+        root = _root()
+        claimed = set()
+        if root.is_dir():
+            for d in root.glob("*/godot/scenes/*"):
+                if (d / "scene_001.tscn").is_file():
+                    claimed.add(d.name)
+        outbox = _outbox_dir()
+        if not outbox.is_dir():
+            return []
+        return [d for d in sorted(outbox.iterdir(), key=lambda x: x.name)
+                if d.is_dir() and (d / "scene_001.tscn").is_file()
+                and d.name not in claimed]
+
+    async def discard_builds(self) -> dict:
+        """WB-041 phase 2: discard every unclaimed outbox build (spool
+        copies no project holds - the confirm on the page says the count).
+        Never touches claimed builds or anything outside the outbox."""
+        import shutil
+
+        dirs = self._unclaimed_build_dirs()
+        n = 0
+        for d in dirs:
+            try:
+                shutil.rmtree(d)
+                n += 1
+            except OSError as e:
+                return {"ok": False, "error": f"discard failed at {d.name}: {e}",
+                        "discarded": n}
+        return {"ok": True, "discarded": n}
+
+    async def read_map_xml(self, path: str) -> dict:
+        """The FULL drawio XML for the snapshot renderer - preview() caps at
+        4 KB (R-1.3) and the embed needs everything."""
+        try:
+            target = _safe(path)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        if target.suffix != ".drawio" or not target.is_file():
+            return {"ok": False, "error": "not a drawio map"}
+        data = target.read_bytes()
+        if len(data) > 4 * 1024 * 1024:
+            return {"ok": False, "error": "that map is too large to snapshot"}
+        return {"ok": True, "path": path,
+                "text": data.decode("utf-8", errors="replace")}
+
+    async def save_map_png(self, path: str, png: str) -> dict:
+        """WB-041 phase 2: write the png twin of a drawio map - the snapshot
+        the browser renderer produced (API-generated maps have none, the
+        pane's export only runs for page scenes). The twin is derived data
+        from this drawio: overwritten, never versioned."""
+        import base64
+
+        try:
+            target = _safe(path)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        if target.suffix != ".drawio" or not target.is_file():
+            return {"ok": False, "error": "not a drawio map"}
+        uri = png or ""
+        if not uri.startswith("data:image/png;base64,"):
+            return {"ok": False, "error": "the snapshot is not a png"}
+        try:
+            raw = base64.b64decode(uri.split(",", 1)[1])
+        except Exception:  # noqa: BLE001 - bad base64 from the embed
+            return {"ok": False, "error": "the snapshot could not be decoded"}
+        if not raw.startswith(b"\x89PNG"):
+            return {"ok": False, "error": "the snapshot is not a png"}
+        twin = target.with_suffix(".png")
+        twin.write_bytes(raw)
+        return {"ok": True,
+                "path": twin.relative_to(_root()).as_posix()}
+
     async def adopt(self, folder: str) -> dict:
         """WB-041 phase 2 (R-P2.5): an orphan project folder gains a
         History row - minted from its newest definition snapshot (the

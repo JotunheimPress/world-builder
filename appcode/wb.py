@@ -1512,7 +1512,9 @@ class WorldBuilder(MainWindow):
                     + _esc(f.get("id"))
                     + "' style='padding:2px 10px;color:#ff8a80'>"
                     "Delete folder</button></div>")
-            for b in unc.get("builds") or []:
+            builds = sorted(unc.get("builds") or [],
+                            key=lambda b: b.get("mtime") or 0, reverse=True)
+            for b in builds[:5]:
                 bits.append(
                     "<div style='padding:2px 0;font-size:12px'>"
                     "<span class='mdi mdi-cube-outline' "
@@ -1522,6 +1524,17 @@ class WorldBuilder(MainWindow):
                     + _esc(b.get("id"))
                     + "' style='padding:2px 10px'>Import into its scene"
                     "</button></div>")
+            if len(builds) > 5:
+                bits.append(
+                    "<div style='padding:2px 0;font-size:12px;opacity:0.7'>"
+                    "…and " + str(len(builds) - 5)
+                    + " older builds from earlier testing</div>")
+            if builds:
+                bits.append(
+                    "<div style='padding:4px 0 0 0'><button "
+                    "data-f-act='discardbuilds' style='padding:2px 10px;"
+                    "color:#ff8a80'>Discard all " + str(len(builds))
+                    + " unclaimed builds</button></div>")
             block = ("<div style='border:1px solid "
                      "rgba(127,127,127,0.3);border-radius:6px;"
                      "padding:6px 10px;margin:6px 0'>"
@@ -1848,6 +1861,98 @@ class WorldBuilder(MainWindow):
         # log — caught live, 2026-12-03).
         self._drawio_ready = False
 
+    async def _files_snapshot(self, path: str) -> None:
+        """WB-041 phase 2: render a map's drawio XML to a PNG twin via a
+        hidden drawio embed (the same proto=json bridge the plan pane
+        uses). For API-generated maps, which have no png twin - the
+        pane's export only runs for page scenes."""
+        import pyodide.ffi as _ffi  # noqa: F401 - create_proxy is bound below
+
+        if getattr(self, "_files_snapshot_pending", None):
+            self._flash("a snapshot is already rendering", ok=None)
+            return
+        out = await Files().read_map_xml(path)
+        if not out.get("ok"):
+            self._flash(out.get("error") or "could not read the map", ok=False)
+            return
+        old = js.document.getElementById("wb-snapshot-frame")
+        if old is not None:
+            old.remove()
+        host = js.document.createElement("div")
+        host.id = "wb-snapshot-host"
+        host.style.cssText = ("position:fixed;left:-10000px;top:0;"
+                              "width:1024px;height:768px;overflow:hidden")
+        iframe = js.document.createElement("iframe")
+        iframe.id = "wb-snapshot-frame"
+        iframe.style.cssText = "width:1024px;height:768px;border:0"
+        iframe.src = self.DRAWIO_EMBED_URL
+        host.appendChild(iframe)
+        js.document.body.appendChild(host)
+        self._files_snapshot_pending = {"path": path, "xml": out["text"],
+                                        "tries": 0}
+        self._flash("rendering the png snapshot…", ok=None)
+        # a dropped frame must not strand the pending state
+        fallback = js.setTimeout(create_proxy(self._snapshot_timeout), 12000)
+        self._proxies.append(fallback)
+
+    def _on_snapshot_message(self, msg: dict) -> None:
+        """The hidden snapshot frame's side of the drawio protocol: init
+        answers with the map XML, then the export request; the export
+        response lands here and is saved as the png twin."""
+        pending = getattr(self, "_files_snapshot_pending", None)
+        if not pending:
+            return
+        frame = js.document.getElementById("wb-snapshot-frame")
+        if frame is None:
+            return
+        event = msg.get("event") or msg.get("action")
+        if event == "init":
+            frame.contentWindow.postMessage(
+                json.dumps({"action": "load", "autosave": 1,
+                            "xml": pending["xml"]}), "*")
+            # give the graph a beat to lay out before asking for the png
+            js.setTimeout(create_proxy(lambda *_: self._snapshot_export()),
+                          1200)
+        elif msg.get("event") == "export" or msg.get("action") == "export":
+            data = msg.get("data")
+            self._snapshot_cleanup()
+            if not data:
+                self._flash("the snapshot render came back empty", ok=False)
+                return
+            spawn(self._snapshot_save(pending["path"], str(data)),
+                  "snapshot save")
+
+    def _snapshot_export(self, *_):
+        pending = getattr(self, "_files_snapshot_pending", None)
+        if not pending:
+            return
+        frame = js.document.getElementById("wb-snapshot-frame")
+        if frame is not None:
+            frame.contentWindow.postMessage(
+                json.dumps({"action": "export", "format": "png"}), "*")
+
+    def _snapshot_timeout(self, *_):
+        """Export-stall fallback: the embed never answered - clean up and
+        say so (the map XML is untouched)."""
+        if getattr(self, "_files_snapshot_pending", None):
+            self._snapshot_cleanup()
+            self._flash("the snapshot render stalled - try again", ok=False)
+
+    def _snapshot_cleanup(self) -> None:
+        self._files_snapshot_pending = None
+        host = js.document.getElementById("wb-snapshot-host")
+        if host is not None:
+            host.remove()
+
+    async def _snapshot_save(self, path: str, datauri: str) -> None:
+        out = await Files().save_map_png(path, datauri)
+        if out.get("ok"):
+            self._flash("png snapshot saved: " + str(out.get("path") or ""),
+                        ok=True)
+            await self._render_history()
+        else:
+            self._flash(out.get("error") or "snapshot save failed", ok=False)
+
     def _on_drawio_message(self, event) -> None:
         """drawio embed protocol (proto=json): the frame posts
         {event:"init"} when ready — we answer with {action:"load", xml} —
@@ -1862,6 +1967,16 @@ class WorldBuilder(MainWindow):
             msg = json.loads(raw)
         except Exception:  # noqa: BLE001 — foreign/odd messages are ignored
             return
+        # WB-041 phase 2: the hidden snapshot frame (a map's PNG render)
+        # answers here too — routed by source, never by pending-flag alone
+        # (the live pane autosaves during a snapshot).
+        snap = js.document.getElementById("wb-snapshot-frame")
+        if snap is not None:
+            same_source = getattr(js.Object, "is")(event.source,
+                                                   snap.contentWindow)
+            if same_source:
+                self._on_snapshot_message(msg)
+                return
         frame = js.document.getElementById("wb-drawio-frame")
         if frame is None:
             return
@@ -2755,6 +2870,17 @@ class WorldBuilder(MainWindow):
         else:
             self._flash(out.get("error") or "delete failed", ok=False)
 
+    async def _discard_builds(self) -> None:
+        """WB-041 phase 2: clear the outbox spool of builds no project
+        holds - the November-era copies the Unclaimed block surfaced."""
+        out = await Files().discard_builds()
+        if out.get("ok"):
+            self._flash("discarded " + str(out.get("discarded", 0))
+                        + " unclaimed builds", ok=True)
+            await self._render_history()
+        else:
+            self._flash(out.get("error") or "discard failed", ok=False)
+
     async def _import_build(self, build_id: str) -> None:
         """WB-041 phase 2 (R-P2.4): catch-up export of an outbox build."""
         out = await Files().import_build(build_id)
@@ -2788,6 +2914,16 @@ class WorldBuilder(MainWindow):
         path = str(attr(btn, "data-f-path"))
         folder = str(attr(btn, "data-f-folder")) if act in (
             "open", "prev", "next", "del", "del-yes", "gen") else ""
+        if act == "snapshot":
+            spawn(self._files_snapshot(path), "map snapshot")
+            return
+        if act == "discardbuilds":
+            self._confirm_show(
+                "Discard every unclaimed build in the outbox? These are "
+                "spool copies no project holds - the count is on the "
+                "button. This cannot be undone.",
+                {"kind": "discardbuilds"})
+            return
         if act == "adopt":
             f_folder = str(attr(btn, "data-f-folder") or "")
             self._confirm_show(
@@ -2925,6 +3061,13 @@ class WorldBuilder(MainWindow):
                     + "' data-f-folder='" + folder
                     + "' style='padding:6px 12px'>Generate from this "
                     "definition</button>")
+        # WB-041 phase 2: a map can always (re)snapshot its png twin -
+        # API-generated maps have none (the pane's export only runs for
+        # page scenes), and older twins can be refreshed
+        snapshot = ("" if kind != "map" else
+                    "<button data-f-act='snapshot' data-f-path='" + path
+                    + "' data-f-folder='" + folder
+                    + "' style='padding:6px 12px'>Save PNG snapshot</button>")
         box.innerHTML = (
             "<div style='display:flex;gap:8px;align-items:center'>"
             "<b style='font-size:12px;flex:1;word-break:break-all' title='"
@@ -2940,7 +3083,8 @@ class WorldBuilder(MainWindow):
             "Prev</button>"
             "<button data-f-act='next' style='padding:6px 12px'>Next "
             "&#8250;</button>"
-            "<span style='flex:1'></span>" + del_ui + generate + "</div>")
+            "<span style='flex:1'></span>" + snapshot + del_ui + generate
+            + "</div>")
 
     async def _files_delete(self, path: str, folder: str) -> None:
         out = await Files().delete(path)
@@ -3006,6 +3150,8 @@ class WorldBuilder(MainWindow):
         elif act == "yes" and action.get("kind") == "importb":
             spawn(self._import_build(
                 str(action.get("build") or "")), "build import")
+        elif act == "yes" and action.get("kind") == "discardbuilds":
+            spawn(self._discard_builds(), "builds discard")
 
     async def _creator_save(self) -> None:
         """The review page's Save: writes the definition file (snapshot

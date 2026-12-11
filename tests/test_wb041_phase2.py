@@ -369,6 +369,89 @@ class Phase2ReimportTests(unittest.TestCase):
         self.assertFalse(out["ok"])
 
 
+class Phase2SnapshotTests(unittest.TestCase):
+    """The map snapshot: read_map_xml feeds the renderer, save_map_png
+    writes the twin, discard_builds clears the outbox spool."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old = [(k, os.environ.get(k)) for k in
+                     ("JOTUNHEIM_USER_ROOT", "SCENE_OUTBOX")]
+        os.environ["JOTUNHEIM_USER_ROOT"] = self._tmp.name
+        os.environ["SCENE_OUTBOX"] = str(Path(self._tmp.name) / "outbox")
+        root = Path(self._tmp.name) / "world-builder" / "proj"
+        (root / "drawio").mkdir(parents=True)
+        self._xml = "<mxfile>" + "<cell/>" * 2000 + "</mxfile>"
+        self._drawio = root / "drawio" / "map-1.drawio"
+        self._drawio.write_text(self._xml)
+        self.png_b64 = ("data:image/png;base64,"
+                        + __import__("base64").b64encode(
+                            b"\x89PNG\r\n\x1a\nfake").decode())
+        self.files = Files()
+
+    def tearDown(self) -> None:
+        for k, old in self._old:
+            if old is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = old
+        self._tmp.cleanup()
+
+    def test_read_map_xml_returns_the_full_text(self):
+        out = asyncio.run(self.files.read_map_xml("proj/drawio/map-1.drawio"))
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["text"], self._xml)   # beyond preview's 4 KB cap
+
+    def test_read_map_xml_refuses_non_maps(self):
+        out = asyncio.run(self.files.read_map_xml("proj/drawio"))
+        self.assertFalse(out["ok"])
+
+    def test_save_map_png_writes_the_twin(self):
+        out = asyncio.run(self.files.save_map_png(
+            "proj/drawio/map-1.drawio", self.png_b64))
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(out["path"], "proj/drawio/map-1.png")
+        twin = (Path(self._tmp.name) / "world-builder" / "proj" / "drawio"
+                / "map-1.png")
+        self.assertTrue(twin.read_bytes().startswith(b"\x89PNG"))
+
+    def test_save_map_png_overwrites_the_derived_twin(self):
+        twin = (Path(self._tmp.name) / "world-builder" / "proj" / "drawio"
+                / "map-1.png")
+        twin.write_bytes(b"old")
+        out = asyncio.run(self.files.save_map_png(
+            "proj/drawio/map-1.drawio", self.png_b64))
+        self.assertTrue(out["ok"])
+        self.assertTrue(twin.read_bytes().startswith(b"\x89PNG"))
+
+    def test_save_map_png_refuses_non_png_payloads(self):
+        out = asyncio.run(self.files.save_map_png(
+            "proj/drawio/map-1.drawio", "data:image/jpeg;base64,xxx"))
+        self.assertFalse(out["ok"])
+        out = asyncio.run(self.files.save_map_png(
+            "proj/drawio/map-1.drawio", "data:image/png;base64,not-base64!"))
+        self.assertFalse(out["ok"])
+
+    def test_discard_builds_clears_only_unclaimed(self):
+        build = Path(self._tmp.name) / "outbox" / "spool-1"
+        build.mkdir(parents=True)
+        (build / "scene_001.tscn").write_text("[node]")
+        claimed = (Path(self._tmp.name) / "world-builder" / "proj" / "godot"
+                   / "scenes" / "kept-1")
+        claimed.mkdir(parents=True)
+        (claimed / "scene_001.tscn").write_text("[node]")
+        out = asyncio.run(self.files.discard_builds())
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(out["discarded"], 1)
+        self.assertFalse(build.exists())
+        self.assertTrue(claimed.exists())          # the claimed copy survives
+
+    def test_discard_builds_with_an_empty_outbox(self):
+        out = asyncio.run(self.files.discard_builds())
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["discarded"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
 
