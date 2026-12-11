@@ -158,7 +158,7 @@ class WorldBuilder(MainWindow):
         apply_theme(self, current_theme())
 
         self.toolbar = self.add_toolbar("header", ToolbarConfig(label="World Builder", items=[
-            ToolbarText(id="brand", text="World Builder v026.2"),
+            ToolbarText(id="brand", text="World Builder"),
             ToolbarSeparator(),
             ToolbarButton(id="ping", label="Ping server", icon="mdi-lan-connect",
                           tooltip="GET /api/health — backend + KoboldCPP reachability"),
@@ -606,6 +606,16 @@ class WorldBuilder(MainWindow):
 
         was_kobold_ok = self._backend_ok
         self._backend_ok = kobold_ok
+        if ok and not getattr(self, "_brand_versioned", False):
+            # WB-release hygiene (owner finding: the brand still said
+            # "v026.2"): the version comes from the VERSION file via
+            # /api/health, applied once on the first good poll
+            version = str(data.get("version") or "")
+            if version:
+                self._brand_versioned = True
+                self.toolbar.set_text("brand",
+                                      "World Builder " + version)
+                js.document.title = "World Builder " + version
         self.toolbar.set_text(
             "status",
             ("backend: kobold up" if kobold_ok else "backend: kobold DOWN")

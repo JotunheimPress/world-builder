@@ -108,7 +108,7 @@ RUN pip install --no-cache-dir "/tmp/bifrost[fastapi]" && rm -rf /tmp/bifrost
 
 # Copy application source. appcode/ carries the browser page (Pyodide + wapyt)
 # and its dev wheel; engine/models/godot_builder are the server-side packages.
-COPY service.py run.py userdata.py ./
+COPY service.py run.py userdata.py VERSION ./
 COPY appcode/ ./appcode/
 COPY engine/ ./engine/
 COPY models/ ./models/

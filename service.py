@@ -153,7 +153,12 @@ def build_app():
                 kobold_ok = r.status == 200
         except Exception:
             kobold_ok = False
-        return {"ok": True, "kobold_ok": kobold_ok, "kobold_url": KOBOLD_URL}
+        try:
+            version = (HERE / "VERSION").read_text(encoding="utf-8").strip()
+        except OSError:
+            version = ""
+        return {"ok": True, "kobold_ok": kobold_ok, "kobold_url": KOBOLD_URL,
+                "version": version}
 
     @application.post("/api/generate")
     def generate(body: dict):
