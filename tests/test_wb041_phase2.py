@@ -249,6 +249,126 @@ class Phase2ImagePreviewTests(unittest.TestCase):
             self.assertEqual(r.status_code, 413)
 
 
+class Phase2ReimportTests(unittest.TestCase):
+    """R-P2.4/R-P2.5: unclaimed outbox builds import into their scene;
+    orphan project folders adopt a History row."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old = [(k, os.environ.get(k)) for k in
+                     ("JOTUNHEIM_USER_ROOT", "SCENE_GENERATED",
+                      "SCENE_OUTBOX")]
+        os.environ["JOTUNHEIM_USER_ROOT"] = self._tmp.name
+        os.environ["SCENE_GENERATED"] = str(
+            Path(self._tmp.name) / "scenes_generated")
+        os.environ["SCENE_OUTBOX"] = str(Path(self._tmp.name) / "outbox")
+        root = Path(self._tmp.name) / "world-builder"
+
+        # a scene whose build the watcher missed: outbox build + row
+        build = Path(self._tmp.name) / "outbox" \
+            / "stormy-sea-watchtower-20261210-030430"
+        build.mkdir(parents=True)
+        (build / "scene_001.tscn").write_text("[node]")
+        (build / "scene.json").write_text(
+            json.dumps({"name": "Stormy Sea Watchtower", "rooms": []}))
+        mystery = Path(self._tmp.name) / "outbox" \
+            / "mystery-tower-20261210-030431"
+        mystery.mkdir(parents=True)
+        (mystery / "scene_001.tscn").write_text("[node]")
+        proj = root / "stormy-proj"
+        (proj / "drawio").mkdir(parents=True)
+        (proj / "drawio" / "map.drawio").write_text("<mxfile/>")
+        self.stormy_hid = scenestate.record_generated({
+            "scene": {"name": "Stormy Sea Watchtower", "rooms": []},
+            "prompt": "x", "project_dir": "stormy-proj",
+            "project_title": "Stormy Sea Watchtower"})
+
+        # an orphan folder: definition + applied scene, no History row
+        orphan = root / "adopt-me"
+        (orphan / "definitions").mkdir(parents=True)
+        (orphan / "definitions" / "def-1.json").write_text(json.dumps(
+            {"title": "Adopted Tower", "prompt": "A tower on a cliff"}))
+        (orphan / "godot" / "scenes" / "b1").mkdir(parents=True)
+        (orphan / "godot" / "scenes" / "b1" / "scene.json").write_text(
+            json.dumps({"name": "Adopted Tower", "rooms": []}))
+        (orphan / "godot" / "scenes" / "b1" / "scene_001.tscn").write_text(
+            "[node]")
+        self.files = Files()
+
+    def tearDown(self) -> None:
+        for k, old in self._old:
+            if old is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = old
+        self._tmp.cleanup()
+
+    def root(self) -> Path:
+        return Path(self._tmp.name) / "world-builder"
+
+    def test_unclaimed_lists_build_and_orphan(self):
+        out = asyncio.run(self.files.unclaimed())
+        self.assertTrue(out["ok"])
+        self.assertEqual([b["id"] for b in out["builds"]],
+                         ["mystery-tower-20261210-030431",
+                          "stormy-sea-watchtower-20261210-030430"])
+        self.assertEqual([f["id"] for f in out["folders"]], ["adopt-me"])
+
+    def test_import_build_auto_matches_and_marks_built(self):
+        out = asyncio.run(self.files.import_build(
+            "stormy-sea-watchtower-20261210-030430"))
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(out["project"], "stormy-proj")
+        dest = (self.root() / "stormy-proj" / "godot" / "scenes"
+                / "stormy-sea-watchtower-20261210-030430" / "scene_001.tscn")
+        self.assertTrue(dest.exists())
+        row = scenestate.load_generated(self.stormy_hid)
+        self.assertEqual(row.get("built"),
+                         "stormy-sea-watchtower-20261210-030430.json")
+        # once claimed, the build leaves the Unclaimed list
+        out2 = asyncio.run(self.files.unclaimed())
+        self.assertEqual([b["id"] for b in out2["builds"]],
+                         ["mystery-tower-20261210-030431"])
+
+    def test_import_build_without_a_match_refuses(self):
+        out = asyncio.run(self.files.import_build(
+            "mystery-tower-20261210-030431"))
+        self.assertFalse(out["ok"])
+        self.assertIn("no scene in History matches", out["error"])
+
+    def test_import_build_unknown_refuses(self):
+        out = asyncio.run(self.files.import_build("no-such-build"))
+        self.assertFalse(out["ok"])
+
+    def test_adopt_mints_a_row_from_definition_and_build(self):
+        out = asyncio.run(self.files.adopt("adopt-me"))
+        self.assertTrue(out["ok"], out)
+        rec = scenestate.load_generated(out["id"])
+        self.assertEqual((rec.get("scene") or {}).get("name"),
+                         "Adopted Tower")
+        self.assertEqual(rec.get("prompt"), "A tower on a cliff")
+        self.assertEqual(rec.get("project_dir"), "adopt-me")
+        self.assertTrue(rec.get("adopted"))
+        # a second adoption is refused: the project is owned now
+        out2 = asyncio.run(self.files.adopt("adopt-me"))
+        self.assertFalse(out2["ok"])
+        self.assertIn("already has a scene", out2["error"])
+
+    def test_adopt_without_a_build_mints_a_minimal_scene(self):
+        import shutil
+
+        shutil.rmtree(self.root() / "adopt-me" / "godot")
+        out = asyncio.run(self.files.adopt("adopt-me"))
+        self.assertTrue(out["ok"], out)
+        rec = scenestate.load_generated(out["id"])
+        self.assertEqual((rec.get("scene") or {}).get("name"),
+                         "Adopted Tower")
+
+    def test_adopt_traversal_refuses(self):
+        out = asyncio.run(self.files.adopt("../escape"))
+        self.assertFalse(out["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

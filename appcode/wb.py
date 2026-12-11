@@ -1491,6 +1491,43 @@ class WorldBuilder(MainWindow):
             return names
 
         claimed = set()
+        # WB-041 phase 2 (R-P2.4/R-P2.5): the Unclaimed block - orphan
+        # project folders (adopt or delete) and outbox builds the watcher
+        # never exported (import)
+        unc = await Files().unclaimed()
+        block = ""
+        if unc.get("ok") and (unc.get("builds") or unc.get("folders")):
+            bits = []
+            for f in unc.get("folders") or []:
+                bits.append(
+                    "<div style='padding:2px 0;font-size:12px'>"
+                    "<span class='mdi mdi-folder-question-outline' "
+                    "style='opacity:0.7'></span> "
+                    + _esc(f.get("label") or f.get("id"))
+                    + f" <span style='opacity:0.55'>({f.get('count')} files)</span> "
+                    + "<button data-f-act='adopt' data-f-folder='"
+                    + _esc(f.get("id")) + "' style='padding:2px 10px'>"
+                    "Adopt</button> "
+                    "<button data-f-act='delfolder' data-f-folder='"
+                    + _esc(f.get("id"))
+                    + "' style='padding:2px 10px;color:#ff8a80'>"
+                    "Delete folder</button></div>")
+            for b in unc.get("builds") or []:
+                bits.append(
+                    "<div style='padding:2px 0;font-size:12px'>"
+                    "<span class='mdi mdi-cube-outline' "
+                    "style='opacity:0.7'></span> "
+                    + _esc(b.get("id"))
+                    + " <button data-f-act='importb' data-f-path='"
+                    + _esc(b.get("id"))
+                    + "' style='padding:2px 10px'>Import into its scene"
+                    "</button></div>")
+            block = ("<div style='border:1px solid "
+                     "rgba(127,127,127,0.3);border-radius:6px;"
+                     "padding:6px 10px;margin:6px 0'>"
+                     "<b style='font-size:12px'>Unclaimed</b> - folders "
+                     "and builds no History row owns:" + "".join(bits)
+                     + "</div>")
         rows = []
         for item in items:
             hid = item.get("id", "")
@@ -1550,7 +1587,7 @@ class WorldBuilder(MainWindow):
                 f" data-h-pdir='{_esc(pdir)}' data-h-shared='{shared}'"
                 f" data-h-files='{pfiles}'>Delete</button></div>{collapsible}</div>"
             )
-        host.innerHTML = (
+        host.innerHTML = block + (
             "<div style='display:flex;gap:8px;align-items:center;"
             "font-size:12px;padding:4px 0'>"
             f"<span style='opacity:0.6'>{len(items)} scene"
@@ -2700,6 +2737,34 @@ class WorldBuilder(MainWindow):
                 + "' style='display:none;padding:4px 0 4px 14px'>"
                 + "".join(kids) + "</div>")
 
+    async def _adopt_folder(self, folder: str) -> None:
+        """WB-041 phase 2 (R-P2.5): mint a History row for an orphan."""
+        out = await Files().adopt(folder)
+        if out.get("ok"):
+            self._flash("adopted: " + str(out.get("id") or ""), ok=True)
+            await self._render_history()
+        else:
+            self._flash(out.get("error") or "adopt failed", ok=False)
+
+    async def _delete_project_folder(self, folder: str) -> None:
+        """WB-041 phase 2 (R-P2.1): remove an unreferenced folder."""
+        out = await Files().delete(folder)
+        if out.get("ok"):
+            self._flash("deleted folder: " + folder, ok=True)
+            await self._render_history()
+        else:
+            self._flash(out.get("error") or "delete failed", ok=False)
+
+    async def _import_build(self, build_id: str) -> None:
+        """WB-041 phase 2 (R-P2.4): catch-up export of an outbox build."""
+        out = await Files().import_build(build_id)
+        if out.get("ok"):
+            self._flash("imported: " + str(out.get("path") or build_id),
+                        ok=True)
+            await self._render_history()
+        else:
+            self._flash(out.get("error") or "import failed", ok=False)
+
     def _files_toggle(self, folder: str) -> None:
         el = js.document.getElementById("wb-files-of-" + folder)
         if el is None:
@@ -2723,6 +2788,28 @@ class WorldBuilder(MainWindow):
         path = str(attr(btn, "data-f-path"))
         folder = str(attr(btn, "data-f-folder")) if act in (
             "open", "prev", "next", "del", "del-yes", "gen") else ""
+        if act == "adopt":
+            f_folder = str(attr(btn, "data-f-folder") or "")
+            self._confirm_show(
+                "Adopt this project folder? A History row is minted for "
+                "it from its definition and build, and it joins the "
+                "History page.",
+                {"kind": "adopt", "folder": f_folder})
+            return
+        if act == "delfolder":
+            f_folder = str(attr(btn, "data-f-folder") or "")
+            self._confirm_show(
+                "Delete this project folder and everything in it? "
+                "This cannot be undone.",
+                {"kind": "delfolder", "folder": f_folder})
+            return
+        if act == "importb":
+            build = str(attr(btn, "data-f-path") or "")
+            self._confirm_show(
+                "Import this build into its project's godot folder and "
+                "mark the scene built?",
+                {"kind": "importb", "build": build})
+            return
         if act == "open":
             self._files_open(path, folder)
         elif act == "prev":
@@ -2902,6 +2989,15 @@ class WorldBuilder(MainWindow):
                 str(action.get("hid") or ""),
                 str(action.get("folder") or ""),
                 str(action.get("built") or "")), "history delete")
+        elif act == "yes" and action.get("kind") == "adopt":
+            spawn(self._adopt_folder(
+                str(action.get("folder") or "")), "folder adopt")
+        elif act == "yes" and action.get("kind") == "delfolder":
+            spawn(self._delete_project_folder(
+                str(action.get("folder") or "")), "folder delete")
+        elif act == "yes" and action.get("kind") == "importb":
+            spawn(self._import_build(
+                str(action.get("build") or "")), "build import")
 
     async def _creator_save(self) -> None:
         """The review page's Save: writes the definition file (snapshot

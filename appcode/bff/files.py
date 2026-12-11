@@ -37,6 +37,15 @@ def _root():
     return userdata.user_root()
 
 
+def _outbox_dir() -> Path:
+    """The Godot builder's outbox (same env contract as service.py's
+    /api/scene/outbox and the watcher)."""
+    import os
+    from pathlib import Path
+
+    return Path(os.environ.get("SCENE_OUTBOX") or "data/scenes_outbox")
+
+
 def _safe(rel: str):
     """A user-root-relative path, traversal-guarded (spec R-1.2)."""
     import userdata
@@ -209,6 +218,151 @@ class Files:
                 "size": size, "path": path,
                 "text": raw.decode("utf-8", errors="replace"),
                 "truncated": size > _PREVIEW_BYTES}
+
+    async def unclaimed(self) -> dict:
+        """WB-041 phase 2 (R-P2.4/R-P2.5): what the History page's
+        Unclaimed block offers - outbox builds the watcher never exported,
+        and project folders with artifacts but no History row."""
+        import scenestate
+        import userdata
+
+        root = _root()
+        claimed = set()
+        if root.is_dir():
+            for d in root.glob("*/godot/scenes/*"):
+                if (d / "scene_001.tscn").is_file():
+                    claimed.add(d.name)
+        outbox = _outbox_dir()
+        builds = []
+        if outbox.is_dir():
+            for d in sorted(outbox.iterdir(), key=lambda x: x.name):
+                if (d.is_dir() and (d / "scene_001.tscn").is_file()
+                        and d.name not in claimed):
+                    builds.append({
+                        "id": d.name, "label": d.name,
+                        "files": sum(1 for x in d.rglob("*")
+                                     if x.is_file()),
+                        "mtime": d.stat().st_mtime})
+        referenced = {r.get("project_dir") or ""
+                      for r in scenestate.list_generated()}
+        folders = []
+        tree = await self.tree()
+        for proj in tree.get("projects") or []:
+            pid = proj.get("id") or ""
+            if pid and pid not in referenced:
+                folders.append({"id": pid,
+                                "label": proj.get("title") or pid,
+                                "count": proj.get("count") or 0})
+        return {"ok": True, "builds": builds, "folders": folders}
+
+    async def import_build(self, build_id: str,
+                           project_dir: str = "") -> dict:
+        """WB-041 phase 2 (R-P2.4): export an unclaimed outbox build into
+        its project's godot/scenes/ and mark the project's newest History
+        row built - the catch-up for builds the watcher missed."""
+        import userdata
+
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,119}", build_id or ""):
+            return {"ok": False, "error": "bad build id"}
+        outbox = _outbox_dir() / build_id
+        if not (outbox / "scene_001.tscn").is_file():
+            return {"ok": False, "error": "no such build in the outbox"}
+        root = _root()
+        if any((d / "scene_001.tscn").is_file()
+               for d in root.glob(f"*/godot/scenes/{build_id}")):
+            return {"ok": False, "error":
+                    "that build is already in a project"}
+        import scenestate
+
+        rows = scenestate.list_generated()
+        if project_dir:
+            if not userdata.project_path(project_dir).is_dir():
+                return {"ok": False, "error": "no such project"}
+            project = project_dir
+        else:
+            slug = re.sub(r"-\d{8}-\d{6}$", "", build_id)
+            matches = {r.get("project_dir") or "" for r in rows
+                       if userdata.slugify(r.get("name") or "") == slug
+                       or userdata.slugify(r.get("project_title") or "")
+                       == slug}
+            matches.discard("")
+            if not matches:
+                return {"ok": False, "error":
+                        "no scene in History matches this build - "
+                        "adopt the folder instead"}
+            if len(matches) > 1:
+                return {"ok": False, "error":
+                        "several scenes match this build"}
+            project = matches.pop()
+        row = next((r for r in rows
+                    if r.get("project_dir") == project), None)
+        if row is None:
+            return {"ok": False, "error":
+                    "the project has no scene to mark built"}
+        title = row.get("project_title") or row.get("name") or project
+        try:
+            dest = userdata.export_build(project, outbox, title)
+        except (ValueError, OSError) as e:
+            return {"ok": False, "error": f"export failed: {e}"}
+        scenestate.mark_built(row["id"], build_id + ".json")
+        try:
+            rel = dest.relative_to(userdata.user_root()).as_posix()
+        except ValueError:
+            rel = str(dest)
+        return {"ok": True, "project": project, "path": rel,
+                "row": row["id"]}
+
+    async def adopt(self, folder: str) -> dict:
+        """WB-041 phase 2 (R-P2.5): an orphan project folder gains a
+        History row - minted from its newest definition snapshot (the
+        prompt) and its newest build's scene.json (the applied scene), so
+        Restore works like any other row."""
+        import json as _json
+        import scenestate
+        import userdata
+
+        try:
+            target = _safe(folder)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        if target.relative_to(_root()).as_posix().count("/") != 0 \
+                or not target.is_dir():
+            return {"ok": False, "error": "not a project folder"}
+        if any((r.get("project_dir") or "") == folder
+               for r in scenestate.list_generated()):
+            return {"ok": False, "error":
+                    "that project already has a scene"}
+        defs = sorted(target.glob("definitions/*.json"),
+                      key=lambda f: f.stat().st_mtime, reverse=True)
+        doc = {}
+        if defs:
+            try:
+                doc = _json.loads(defs[0].read_text(encoding="utf-8"))
+            except ValueError:
+                doc = {}
+        title = (doc.get("title") or "").strip()
+        prompt = (doc.get("prompt") or "").strip()
+        scene = None
+        builds = sorted(target.glob("godot/scenes/*/scene.json"),
+                        key=lambda f: f.stat().st_mtime, reverse=True)
+        if builds:
+            try:
+                scene = _json.loads(builds[0].read_text(encoding="utf-8"))
+            except ValueError:
+                scene = None
+        if not title:
+            title = ((scene or {}).get("name")
+                     or re.sub(r"-\d{8}$", "", folder)
+                     .replace("-", " ").title())
+        if scene is None:
+            scene = {"name": title}
+        hid = scenestate.record_generated({
+            "scene": scene, "prompt": prompt, "project_dir": folder,
+            "project_title": title, "adopted": True})
+        if not hid:
+            return {"ok": False, "error":
+                    "the history index refused the adoption"}
+        return {"ok": True, "id": hid, "folder": folder}
 
     async def definition_prompt(self, path: str) -> dict:
         """One definition file's prompt — the explorer's row action feeds
