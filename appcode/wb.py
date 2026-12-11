@@ -1495,10 +1495,16 @@ class WorldBuilder(MainWindow):
         # project folders (adopt or delete) and outbox builds the watcher
         # never exported (import)
         unc = await Files().unclaimed()
+        # WB-041 phase 2 (owner redesign): builds a scene can claim render
+        # INSIDE that scene's own tree section; the top block is Orphaned -
+        # only things with no scene connection at all
+        self._files_unclaimed_by_project = unc.get("by_project") or {}
         block = ""
-        if unc.get("ok") and (unc.get("builds") or unc.get("folders")):
+        orphan_folders = unc.get("orphan_folders") or []
+        orphan_builds = unc.get("orphan_builds") or []
+        if unc.get("ok") and (orphan_folders or orphan_builds):
             bits = []
-            for f in unc.get("folders") or []:
+            for f in orphan_folders:
                 bits.append(
                     "<div style='padding:2px 0;font-size:12px'>"
                     "<span class='mdi mdi-folder-question-outline' "
@@ -1514,32 +1520,34 @@ class WorldBuilder(MainWindow):
                     "Delete folder</button></div>")
             builds = sorted(unc.get("builds") or [],
                             key=lambda b: b.get("mtime") or 0, reverse=True)
-            for b in builds[:5]:
+            for b in orphan_builds[:5]:
+                note = (" — " + b.get("note") if b.get("note") else "")
                 bits.append(
                     "<div style='padding:2px 0;font-size:12px'>"
                     "<span class='mdi mdi-cube-outline' "
                     "style='opacity:0.7'></span> "
+                    + _esc(b.get("id")) + note
+                    + " <button data-f-act='discardbuild' data-f-path='"
                     + _esc(b.get("id"))
-                    + " <button data-f-act='importb' data-f-path='"
-                    + _esc(b.get("id"))
-                    + "' style='padding:2px 10px'>Import into its scene"
-                    "</button></div>")
-            if len(builds) > 5:
+                    + "' style='padding:2px 10px;color:#ff8a80'>"
+                    "Discard</button></div>")
+            if len(orphan_builds) > 5:
                 bits.append(
                     "<div style='padding:2px 0;font-size:12px;opacity:0.7'>"
-                    "…and " + str(len(builds) - 5)
-                    + " older builds from earlier testing</div>")
-            if builds:
+                    "…and " + str(len(orphan_builds) - 5)
+                    + " older ones</div>")
+            if orphan_builds:
                 bits.append(
                     "<div style='padding:4px 0 0 0'><button "
                     "data-f-act='discardbuilds' style='padding:2px 10px;"
-                    "color:#ff8a80'>Discard all " + str(len(builds))
-                    + " unclaimed builds</button></div>")
+                    "color:#ff8a80'>Discard all " + str(len(orphan_builds))
+                    + " orphaned builds</button></div>")
             block = ("<div style='border:1px solid "
                      "rgba(127,127,127,0.3);border-radius:6px;"
                      "padding:6px 10px;margin:6px 0'>"
-                     "<b style='font-size:12px'>Unclaimed</b> - folders "
-                     "and builds no History row owns:" + "".join(bits)
+                     "<b style='font-size:12px'>Orphaned</b> - files on "
+                     "disk with no scene: adopt them to bring them into "
+                     "the History page, or delete them." + "".join(bits)
                      + "</div>")
         rows = []
         for item in items:
@@ -2853,6 +2861,30 @@ class WorldBuilder(MainWindow):
                 "opacity:0.85'>"
                 + _esc(child.get("label")) + "</summary>"
                 + "".join(rows) + "</details>")
+        # WB-041 phase 2 (owner redesign): this scene's own unclaimed
+        # builds render here, inside the scene - "import into this scene"
+        # is literally where the scene is
+        unclaimed = (getattr(self, "_files_unclaimed_by_project", {})
+                     or {}).get(folder) or []
+        if unclaimed:
+            urows = []
+            for b in unclaimed:
+                urows.append(
+                    "<div data-f-act='importb' data-f-path='"
+                    + _esc(b) + "' style='font-size:12px;padding:2px 0 "
+                    "2px 34px;cursor:pointer'>"
+                    "<span class='mdi mdi-cube-outline' "
+                    "style='opacity:0.7;margin-right:4px'></span>"
+                    + _esc(b)
+                    + " <span style='opacity:0.55'>- Import into this "
+                    "scene</span></div>")
+            kids.append(
+                "<details style='margin:2px 0 2px 12px'>"
+                "<summary style='font-size:12px;cursor:pointer;"
+                "opacity:0.85'><span class='mdi mdi-cube-outline'></span> "
+                "Unclaimed builds (" + str(len(unclaimed))
+                + ") - the builder ran, the export never happened</summary>"
+                + "".join(urows) + "</details>")
         self._files_slides[folder] = slides
         return ("<div id='wb-files-of-"
                 + _esc(folder)
@@ -2876,6 +2908,15 @@ class WorldBuilder(MainWindow):
             await self._render_history()
         else:
             self._flash(out.get("error") or "delete failed", ok=False)
+
+    async def _discard_build(self, build_id: str) -> None:
+        """WB-041 phase 2: remove one orphaned outbox build."""
+        out = await Files().discard_build(build_id)
+        if out.get("ok"):
+            self._flash("discarded: " + build_id, ok=True)
+            await self._render_history()
+        else:
+            self._flash(out.get("error") or "discard failed", ok=False)
 
     async def _discard_builds(self) -> None:
         """WB-041 phase 2: clear the outbox spool of builds no project
@@ -2921,6 +2962,13 @@ class WorldBuilder(MainWindow):
         path = str(attr(btn, "data-f-path"))
         folder = str(attr(btn, "data-f-folder")) if act in (
             "open", "prev", "next", "del", "del-yes", "gen") else ""
+        if act == "discardbuild":
+            build = str(attr(btn, "data-f-path") or "")
+            self._confirm_show(
+                "Discard this orphaned build? It belongs to no scene on "
+                "this page. This cannot be undone.",
+                {"kind": "discardbuild", "build": build})
+            return
         if act == "discardbuilds":
             self._confirm_show(
                 "Discard every unclaimed build in the outbox? These are "
@@ -3173,6 +3221,9 @@ class WorldBuilder(MainWindow):
                 str(action.get("build") or "")), "build import")
         elif act == "yes" and action.get("kind") == "discardbuilds":
             spawn(self._discard_builds(), "builds discard")
+        elif act == "yes" and action.get("kind") == "discardbuild":
+            spawn(self._discard_build(
+                str(action.get("build") or "")), "build discard")
 
     async def _creator_save(self) -> None:
         """The review page's Save: writes the definition file (snapshot

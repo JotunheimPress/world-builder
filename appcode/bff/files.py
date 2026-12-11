@@ -96,6 +96,31 @@ def _norm_title(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (s or "").lower())
 
 
+def _build_target(build_name: str, projects: list, rows: list):
+    """Which project an unclaimed outbox build belongs to (R-P2.4): the
+    slug in the build id against the rows' names/titles (they know their
+    folder) and the project folders' own slugs. None when nothing matches
+    or the match is ambiguous."""
+    import userdata
+
+    slug = re.sub(r"-\d{8}-\d{6}$", "", build_name or "")
+    by_row = {r.get("project_dir") or "" for r in rows
+              if userdata.slugify(r.get("name") or "") == slug
+              or userdata.slugify(r.get("project_title") or "") == slug}
+    by_row.discard("")
+    if len(by_row) == 1:
+        return by_row.pop()
+    if len(by_row) > 1:
+        return None
+    by_folder = [pr.get("id") for pr in projects
+                 if re.sub(r"-\d{8}$", "", pr.get("id") or "") == slug]
+    if len(by_folder) == 1:
+        pid = by_folder[0]
+        if any((r.get("project_dir") or "") == pid for r in rows):
+            return pid
+    return None
+
+
 def _row_matches_project(row: dict, project: dict) -> bool:
     """Does a History row reference this project folder? The same rules the
     fused tree uses, in order: the record's project_dir (exact), the built
@@ -256,23 +281,15 @@ class Files:
                 if (d / "scene_001.tscn").is_file():
                     claimed.add(d.name)
         outbox = _outbox_dir()
-        builds = []
-        if outbox.is_dir():
-            for d in sorted(outbox.iterdir(), key=lambda x: x.name):
-                if (d.is_dir() and (d / "scene_001.tscn").is_file()
-                        and d.name not in claimed):
-                    builds.append({
-                        "id": d.name, "label": d.name,
-                        "files": sum(1 for x in d.rglob("*")
-                                     if x.is_file()),
-                        "mtime": d.stat().st_mtime})
+        unclaimed_dirs = self._unclaimed_build_dirs()
         projects = []
         tree = await self.tree()
         for proj in tree.get("projects") or []:
             if proj.get("id"):
                 projects.append(proj)
+        rows = scenestate.list_generated()
         referenced = set()
-        for row in scenestate.list_generated():
+        for row in rows:
             match = next((proj for proj in projects
                           if _row_matches_project(row, proj)), None)
             if match is not None:
@@ -285,11 +302,25 @@ class Files:
                     # the heuristic gap closes permanently.
                     scenestate.update_generated(row["id"],
                                                 project_dir=match["id"])
-        folders = [{"id": proj["id"],
-                    "label": proj.get("title") or proj["id"],
-                    "count": proj.get("count") or 0}
-                   for proj in projects if proj["id"] not in referenced]
-        return {"ok": True, "builds": builds, "folders": folders}
+        # builds with a scene go INTO that scene's section (the page renders
+        # them at the bottom of the scene's own tree); the rest are orphaned
+        by_project: dict = {}
+        orphan_builds = []
+        for d in unclaimed_dirs:
+            build = {"id": d.name, "label": d.name,
+                     "files": sum(1 for x in d.rglob("*") if x.is_file()),
+                     "mtime": d.stat().st_mtime}
+            target = _build_target(d.name, projects, rows)
+            if target is None:
+                orphan_builds.append(build)
+            else:
+                by_project.setdefault(target, []).append(build)
+        orphan_folders = [{"id": proj["id"],
+                           "label": proj.get("title") or proj["id"],
+                           "count": proj.get("count") or 0}
+                          for proj in projects if proj["id"] not in referenced]
+        return {"ok": True, "orphan_folders": orphan_folders,
+                "orphan_builds": orphan_builds, "by_project": by_project}
 
     async def import_build(self, build_id: str,
                            project_dir: str = "") -> dict:
@@ -316,20 +347,15 @@ class Files:
                 return {"ok": False, "error": "no such project"}
             project = project_dir
         else:
-            slug = re.sub(r"-\d{8}-\d{6}$", "", build_id)
-            matches = {r.get("project_dir") or "" for r in rows
-                       if userdata.slugify(r.get("name") or "") == slug
-                       or userdata.slugify(r.get("project_title") or "")
-                       == slug}
-            matches.discard("")
-            if not matches:
+            # the same matcher the page's grouping uses (R-P2.4)
+            root = _root()
+            projects = [{"id": d.name} for d in root.iterdir()
+                        if d.is_dir()] if root.is_dir() else []
+            project = _build_target(build_id, projects, rows)
+            if project is None:
                 return {"ok": False, "error":
                         "no scene in History matches this build - "
                         "adopt the folder instead"}
-            if len(matches) > 1:
-                return {"ok": False, "error":
-                        "several scenes match this build"}
-            project = matches.pop()
         row = next((r for r in rows
                     if r.get("project_dir") == project), None)
         if row is None:
@@ -364,21 +390,55 @@ class Files:
                 and d.name not in claimed]
 
     async def discard_builds(self) -> dict:
-        """WB-041 phase 2: discard every unclaimed outbox build (spool
-        copies no project holds - the confirm on the page says the count).
-        Never touches claimed builds or anything outside the outbox."""
+        """WB-041 phase 2: discard the ORPHANED outbox builds - ones no
+        scene on the page can claim. Builds a scene would import are kept
+        (they are that scene's catch-up work). Never touches claimed
+        builds or anything outside the outbox."""
         import shutil
+        import scenestate
+        import userdata
 
-        dirs = self._unclaimed_build_dirs()
+        root = _root()
+        projects = [{"id": d.name} for d in root.iterdir() if d.is_dir()] \
+            if root.is_dir() else []
+        rows = scenestate.list_generated()
         n = 0
-        for d in dirs:
+        for d in self._unclaimed_build_dirs():
+            if _build_target(d.name, projects, rows) is not None:
+                continue          # a scene wants this one
             try:
                 shutil.rmtree(d)
                 n += 1
             except OSError as e:
-                return {"ok": False, "error": f"discard failed at {d.name}: {e}",
+                return {"ok": False,
+                        "error": f"discard failed at {d.name}: {e}",
                         "discarded": n}
         return {"ok": True, "discarded": n}
+
+    async def discard_build(self, build_id: str) -> dict:
+        """WB-041 phase 2: discard ONE orphaned outbox build (a scene would
+        import it, so the orphan check is the same as discard_builds)."""
+        import shutil
+        import scenestate
+        import userdata
+
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,119}", build_id or ""):
+            return {"ok": False, "error": "bad build id"}
+        outbox = _outbox_dir() / build_id
+        if not (outbox / "scene_001.tscn").is_file():
+            return {"ok": False, "error": "no such build in the outbox"}
+        root = _root()
+        projects = [{"id": d.name} for d in root.iterdir()
+                    if d.is_dir()] if root.is_dir() else []
+        if _build_target(build_id, projects,
+                         scenestate.list_generated()) is not None:
+            return {"ok": False, "error":
+                    "that build belongs to a scene - import it instead"}
+        try:
+            shutil.rmtree(outbox)
+        except OSError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "discarded": build_id}
 
     async def read_map_xml(self, path: str) -> dict:
         """The FULL drawio XML for the snapshot renderer - preview() caps at

@@ -306,13 +306,18 @@ class Phase2ReimportTests(unittest.TestCase):
     def root(self) -> Path:
         return Path(self._tmp.name) / "world-builder"
 
-    def test_unclaimed_lists_build_and_orphan(self):
+    def test_unclaimed_groups_builds_by_scene(self):
+        """R-P2.4 (owner redesign): a build whose slug matches a scene is
+        offered INSIDE that scene (by_project); only connection-less
+        builds are orphaned."""
         out = asyncio.run(self.files.unclaimed())
         self.assertTrue(out["ok"])
-        self.assertEqual([b["id"] for b in out["builds"]],
-                         ["mystery-tower-20261210-030431",
-                          "stormy-sea-watchtower-20261210-030430"])
-        self.assertEqual([f["id"] for f in out["folders"]], ["adopt-me"])
+        self.assertEqual([b["id"] for b in out["by_project"]["stormy-proj"]],
+                         ["stormy-sea-watchtower-20261210-030430"])
+        self.assertEqual([b["id"] for b in out["orphan_builds"]],
+                         ["mystery-tower-20261210-030431"])
+        self.assertEqual([f["id"] for f in out["orphan_folders"]],
+                         ["adopt-me"])
 
     def test_import_build_auto_matches_and_marks_built(self):
         out = asyncio.run(self.files.import_build(
@@ -327,7 +332,7 @@ class Phase2ReimportTests(unittest.TestCase):
                          "stormy-sea-watchtower-20261210-030430.json")
         # once claimed, the build leaves the Unclaimed list
         out2 = asyncio.run(self.files.unclaimed())
-        self.assertEqual([b["id"] for b in out2["builds"]],
+        self.assertEqual([b["id"] for b in out2["orphan_builds"]],
                          ["mystery-tower-20261210-030431"])
 
     def test_import_build_without_a_match_refuses(self):
@@ -335,6 +340,16 @@ class Phase2ReimportTests(unittest.TestCase):
             "mystery-tower-20261210-030431"))
         self.assertFalse(out["ok"])
         self.assertIn("no scene in History matches", out["error"])
+
+    def test_discard_builds_keeps_scene_matchable_builds(self):
+        out = asyncio.run(self.files.discard_builds())
+        self.assertTrue(out["ok"], out)
+        # the stormy build belongs to stormy-proj's scene: kept for import
+        self.assertTrue((Path(self._tmp.name) / "outbox"
+                         / "stormy-sea-watchtower-20261210-030430").exists())
+        self.assertEqual(out["discarded"], 1)   # the mystery build only
+        self.assertFalse((Path(self._tmp.name) / "outbox"
+                          / "mystery-tower-20261210-030431").exists())
 
     def test_import_build_unknown_refuses(self):
         out = asyncio.run(self.files.import_build("no-such-build"))
@@ -378,12 +393,12 @@ class Phase2ReimportTests(unittest.TestCase):
         out = asyncio.run(self.files.unclaimed())
         # the folder is matched by the legacy row: NOT unclaimed, and the
         # row is healed with its project_dir
-        self.assertEqual(out["folders"], [])
+        self.assertEqual(out["orphan_folders"], [])
         healed = scenestate.load_generated(legacy["id"])
         self.assertEqual(healed.get("project_dir"), "adopt-me")
         # and the folder is no longer offered: a second render is clean
         out2 = asyncio.run(self.files.unclaimed())
-        self.assertEqual(out2["folders"], [])
+        self.assertEqual(out2["orphan_folders"], [])
 
     def test_adopt_traversal_refuses(self):
         out = asyncio.run(self.files.adopt("../escape"))
@@ -452,6 +467,17 @@ class Phase2SnapshotTests(unittest.TestCase):
         out = asyncio.run(self.files.save_map_png(
             "proj/drawio/map-1.drawio", "data:image/png;base64,not-base64!"))
         self.assertFalse(out["ok"])
+
+    def test_discard_build_single(self):
+        lone = Path(self._tmp.name) / "outbox" / "lone-tower-20261210-030432"
+        lone.mkdir(parents=True, exist_ok=True)
+        (lone / "scene_001.tscn").write_text("[node]")
+        out = asyncio.run(self.files.discard_build(
+            "lone-tower-20261210-030432"))
+        self.assertTrue(out["ok"], out)
+        self.assertFalse(lone.exists())
+        # a build a scene would import is refused (covered with the real
+        # fixture in Phase2ReimportTests below)
 
     def test_discard_builds_clears_only_unclaimed(self):
         build = Path(self._tmp.name) / "outbox" / "spool-1"
