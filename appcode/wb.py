@@ -2869,7 +2869,14 @@ class WorldBuilder(MainWindow):
                                   pos: str) -> None:
         # WB-041 phase 2 (R-P2.3): a map slide with a png twin previews the
         # picture; the xml slide (same row, no png field) shows the source
+        # The render sequence guard (owner finding 2026-12-10: rapid
+        # Prev/Next clicks spawned overlapping renders and the older one
+        # could finish last, showing a stale slide — one click looked dead).
+        self._files_render_seq = getattr(self, "_files_render_seq", 0) + 1
+        seq = self._files_render_seq
         out = await Files().preview(entry.get("png") or path)
+        if seq != getattr(self, "_files_render_seq", seq):
+            return                      # a newer render superseded this one
         box = get_el("wb-files-overlay-box")
         if box is None:
             return
@@ -2920,8 +2927,9 @@ class WorldBuilder(MainWindow):
                     "definition</button>")
         box.innerHTML = (
             "<div style='display:flex;gap:8px;align-items:center'>"
-            "<b style='font-size:12px;flex:1;word-break:break-all'>"
-            + _esc(path) + "</b>"
+            "<b style='font-size:12px;flex:1;word-break:break-all' title='"
+            + _esc(path) + "'>"
+            + _esc(entry.get("label") or path) + "</b>"
             "<span style='font-size:12px;opacity:0.7'>" + pos + "</span>"
             "<button data-f-act='close' style='padding:4px 10px'>"
             "&#10005;</button></div>"
