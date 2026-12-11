@@ -162,6 +162,90 @@ class Phase2DeleteTests(unittest.TestCase):
         self.assertEqual(out["error"], "history entry not found")
 
 
+class Phase2ImagePreviewTests(unittest.TestCase):
+    """R-P2.3: image kinds preview through /api/scene/files/raw — the
+    preview contract, the tree thumbnails, and the raw route's guards."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old_root = os.environ.get("JOTUNHEIM_USER_ROOT")
+        os.environ["JOTUNHEIM_USER_ROOT"] = self._tmp.name
+        root = Path(self._tmp.name) / "world-builder" / "proj"
+        (root / "drawio").mkdir(parents=True)
+        (root / "drawio" / "map-1.drawio").write_text("<mxfile/>")
+        self._png = root / "drawio" / "map-1.png"
+        self._png.write_bytes(b"\x89PNG\r\n\x1a\n-fake-bytes")
+        (root / "godot").mkdir()
+        (root / "godot" / "scene_001.tscn").write_text("[node]")
+        self.files = Files()
+
+    def tearDown(self) -> None:
+        if self._old_root is None:
+            os.environ.pop("JOTUNHEIM_USER_ROOT", None)
+        else:
+            os.environ["JOTUNHEIM_USER_ROOT"] = self._old_root
+        self._tmp.cleanup()
+
+    def test_preview_png_is_an_image_with_a_raw_url(self):
+        out = asyncio.run(self.files.preview("proj/drawio/map-1.png"))
+        self.assertTrue(out["ok"])
+        self.assertTrue(out["previewable"])
+        self.assertTrue(out["image"])
+        self.assertEqual(out["content_type"], "image/png")
+        self.assertIn("/api/scene/files/raw?path=", out["raw_url"])
+
+    def test_preview_tscn_stays_not_previewable(self):
+        out = asyncio.run(self.files.preview("proj/godot/scene_001.tscn"))
+        self.assertTrue(out["ok"])
+        self.assertFalse(out["previewable"])
+
+    def test_tree_carries_the_thumbnail_for_a_drawio_twin(self):
+        tree = asyncio.run(self.files.tree())
+        proj = next(p for p in tree["projects"] if p["id"] == "proj")
+        maps = next(g for g in proj["items"]
+                    if g.get("kind") == "group" and g["id"].endswith("/map"))
+        item = maps["items"][0]
+        self.assertTrue(item["id"].endswith(".drawio"))
+        self.assertIn("/api/scene/files/raw?path=", item["thumb"])
+
+    def _client(self):
+        from fastapi.testclient import TestClient
+
+        import service
+        return TestClient(service.app)
+
+    def test_raw_route_serves_the_bytes(self):
+        from urllib.parse import quote
+
+        with self._client() as client:
+            r = client.get("/api/scene/files/raw",
+                           params={"path": "proj/drawio/map-1.png"})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.headers["content-type"], "image/png")
+            self.assertEqual(r.headers["cache-control"], "no-store")
+            self.assertEqual(r.content, self._png.read_bytes())
+
+    def test_raw_route_refuses_traversal(self):
+        with self._client() as client:
+            r = client.get("/api/scene/files/raw", params={"path": "../x"})
+            self.assertEqual(r.status_code, 400)
+
+    def test_raw_route_refuses_non_images(self):
+        with self._client() as client:
+            r = client.get("/api/scene/files/raw",
+                           params={"path": "proj/godot/scene_001.tscn"})
+            self.assertEqual(r.status_code, 415)
+
+    def test_raw_route_caps_the_size(self):
+        big = Path(self._tmp.name) / "world-builder" / "proj" / "drawio" \
+            / "big.png"
+        big.write_bytes(b"\x89PNG" + b"\0" * (8 * 1024 * 1024))
+        with self._client() as client:
+            r = client.get("/api/scene/files/raw",
+                           params={"path": "proj/drawio/big.png"})
+            self.assertEqual(r.status_code, 413)
+
+
 if __name__ == "__main__":
     unittest.main()
 

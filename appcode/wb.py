@@ -2667,6 +2667,14 @@ class WorldBuilder(MainWindow):
                             else f"{size} B")
                 files_bit = (f" · {item.get('files')} files"
                              if item.get("files") is not None else "")
+                thumb = ""
+                if item.get("thumb"):
+                    # WB-041 phase 2 (R-P2.3): the map's png twin as a
+                    # thumbnail in the row
+                    thumb = ("<img src='" + _esc(item.get("thumb"))
+                             + "' style='width:56px;height:32px;"
+                             "object-fit:cover;border-radius:3px;"
+                             "vertical-align:middle;margin-right:6px'>")
                 rows.append(
                     "<div data-f-act='open' data-f-folder='"
                     + _esc(folder) + "' data-f-path='"
@@ -2674,6 +2682,7 @@ class WorldBuilder(MainWindow):
                     + _esc(item.get("kind"))
                     + "' style='font-size:12px;padding:2px 0 2px 34px;"
                     "cursor:pointer'>"
+                    + thumb
                     + _esc(item.get("label"))
                     + f" <span style='opacity:0.55'>{size_bit}{files_bit}"
                     + "</span></div>")
@@ -2779,7 +2788,14 @@ class WorldBuilder(MainWindow):
                              + "</div>")
             return
         kind = entry.get("kind") or ""
-        if out.get("previewable"):
+        if out.get("image") and out.get("raw_url"):
+            # WB-041 phase 2 (R-P2.3): images preview as <img> — the raw
+            # route serves the bytes same-origin
+            body = ("<img src='" + _esc(out.get("raw_url"))
+                    + "' alt='" + _esc(entry.get("label") or path)
+                    + "' style='max-width:78vw;max-height:60vh;"
+                    "object-fit:contain'>")
+        elif out.get("previewable"):
             body = ("<pre style='font-size:12px;background:"
                     "rgba(127,127,127,0.15);padding:8px;border-radius:6px;"
                     "white-space:pre-wrap;max-height:46vh;overflow:auto'>"

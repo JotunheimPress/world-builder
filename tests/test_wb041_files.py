@@ -103,7 +103,10 @@ class FilesTests(unittest.TestCase):
         self.assertTrue(out["previewable"])
         self.assertIn("What happens here", out["text"])
         out = asyncio.run(self.files.preview("proj-a/drawio/map-1.png"))
-        self.assertFalse(out["previewable"])
+        # phase 2 (R-P2.3): the png previews as an image through the raw route
+        self.assertTrue(out["previewable"])
+        self.assertTrue(out["image"])
+        self.assertEqual(out["content_type"], "image/png")
         self.assertEqual(out["size"], 3)
 
     def test_preview_refuses_traversal(self) -> None:

@@ -25,6 +25,10 @@ from pytincture.dataclass import backend_for_frontend
 log = logging.getLogger(__name__)
 
 _PREVIEW_BYTES = 4096
+# WB-041 phase 2 (R-P2.3): image kinds preview through /api/scene/files/raw
+_IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg", ".webp": "image/webp",
+                ".gif": "image/gif"}
 
 
 def _root():
@@ -127,10 +131,20 @@ class Files:
                         continue
                     if kind == "map" and rel.endswith(".png"):
                         continue                     # twins merge (R-1.1)
-                    groups.setdefault(kind, []).append(
-                        {"id": rel, "label": label, "kind": kind,
-                         "size": f.stat().st_size,
-                         "mtime": f.stat().st_mtime})
+                    item = {"id": rel, "label": label, "kind": kind,
+                            "size": f.stat().st_size,
+                            "mtime": f.stat().st_mtime}
+                    if kind == "map" and rel.endswith(".drawio"):
+                        # WB-041 phase 2 (R-P2.3): the png twin exists —
+                        # the tree row carries its thumbnail URL
+                        twin = f.with_suffix(".png")
+                        if twin.is_file():
+                            from urllib.parse import quote
+
+                            item["thumb"] = ("/api/scene/files/raw?path="
+                                             + quote(twin.relative_to(
+                                                 root).as_posix(), safe=""))
+                    groups.setdefault(kind, []).append(item)
                 for bd in build_dirs:
                     brel = bd.relative_to(root).as_posix()
                     files = sum(1 for x in bd.rglob("*") if x.is_file())
@@ -181,7 +195,16 @@ class Files:
         kind, _ = _kind_and_label(
             target.relative_to(_root()).as_posix())
         size = target.stat().st_size
-        if target.suffix in (".png", ".tscn") or not target.is_file():
+        content_type = _IMAGE_TYPES.get(target.suffix.lower())
+        if content_type is not None:
+            from urllib.parse import quote
+
+            return {"ok": True, "previewable": True, "kind": kind,
+                    "size": size, "path": path, "image": True,
+                    "content_type": content_type,
+                    "raw_url": "/api/scene/files/raw?path="
+                               + quote(path, safe="")}
+        if target.suffix in (".tscn",) or not target.is_file():
             return {"ok": True, "previewable": False, "kind": kind,
                     "size": size, "path": path}
         raw = target.read_bytes()[:_PREVIEW_BYTES]

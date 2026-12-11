@@ -291,6 +291,31 @@ def build_app():
         """WB-031 R-3 (user feedback): delete-all button on the History screen."""
         return {"ok": True, "deleted": scenestate.clear_generated()}
 
+    @application.get("/api/scene/files/raw")
+    def scene_files_raw(path: str):
+        """WB-041 phase 2 (R-P2.3): image bytes for the file explorer's
+        preview and tree thumbnails - same-origin, traversal-guarded,
+        capped, never cached."""
+        from fastapi.responses import JSONResponse, Response
+
+        try:
+            target = userdata.safe_rel_path(path)
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, 400)
+        content_types = {".png": "image/png", ".jpg": "image/jpeg",
+                         ".jpeg": "image/jpeg", ".webp": "image/webp",
+                         ".gif": "image/gif"}
+        ctype = content_types.get(target.suffix.lower())
+        if ctype is None or not target.is_file():
+            return JSONResponse(
+                {"ok": False, "error": "not a previewable image"}, 415)
+        data = target.read_bytes()
+        if len(data) > 8 * 1024 * 1024:
+            return JSONResponse(
+                {"ok": False, "error": "image too large to preview"}, 413)
+        return Response(data, media_type=ctype,
+                        headers={"Cache-Control": "no-store"})
+
     @application.post("/api/scene/second-opinion")
     def second_opinion(body: dict):
         """WB-029 slice 5: Fortuna second opinions on the staging scene.
