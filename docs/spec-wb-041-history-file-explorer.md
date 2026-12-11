@@ -99,10 +99,12 @@ images later); project-folder deletion is phase 2.
   `no-store`); the overlay renders an `<img>`; drawio `.png` twins show
   a thumbnail in the tree row.
 - **R-P2.4** Unclaimed outbox builds (`scenes_outbox/<id>` with
-  `scene_001.tscn` that no project's `godot/scenes/` holds) appear in
-  the tree under an "Unclaimed builds" group; an action imports one into
-  a chosen project (`userdata.export_build`) and marks that project's
-  newest row `built`.
+  `scene_001.tscn` that no project's `godot/scenes/` holds) appear in the
+  History page's **Unclaimed block** (amendment: the fused tree only
+  renders for rows, and orphans have none — so the block, not the tree,
+  is where orphans are discoverable); an action imports one into its
+  matching scene (`userdata.export_build`, slug match on the row's
+  name/title) and marks that project's newest row `built`.
 - **R-P2.5** An orphan project folder (no History row) can be **adopted**:
   a row is minted from its definition snapshot (else `scene.json`, else
   the folder name), giving the lineage a History row, a file tree and a
