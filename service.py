@@ -272,10 +272,11 @@ def build_app():
 
     @application.delete("/api/scene/history/{history_id}")
     def scene_history_delete(history_id: str):
-        """WB-031 R-3 (user feedback): per-row delete on the History screen."""
-        if not scenestate.delete_generated(history_id):
-            return {"ok": False, "error": "history entry not found"}
-        return {"ok": True, "deleted": history_id}
+        """WB-031 R-3 (user feedback): per-row delete on the History screen.
+        WB-041 phase 2 (R-P2.2): the project folder chains when this was the
+        last row referencing it (and no live interview lives there) — the
+        answer says exactly what was removed."""
+        return scenestate.delete_generated_and_folder(history_id)
 
     @application.delete("/api/scene/history/")
     def scene_history_delete_empty():
@@ -289,6 +290,31 @@ def build_app():
     def scene_history_clear():
         """WB-031 R-3 (user feedback): delete-all button on the History screen."""
         return {"ok": True, "deleted": scenestate.clear_generated()}
+
+    @application.get("/api/scene/files/raw")
+    def scene_files_raw(path: str):
+        """WB-041 phase 2 (R-P2.3): image bytes for the file explorer's
+        preview and tree thumbnails - same-origin, traversal-guarded,
+        capped, never cached."""
+        from fastapi.responses import JSONResponse, Response
+
+        try:
+            target = userdata.safe_rel_path(path)
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, 400)
+        content_types = {".png": "image/png", ".jpg": "image/jpeg",
+                         ".jpeg": "image/jpeg", ".webp": "image/webp",
+                         ".gif": "image/gif"}
+        ctype = content_types.get(target.suffix.lower())
+        if ctype is None or not target.is_file():
+            return JSONResponse(
+                {"ok": False, "error": "not a previewable image"}, 415)
+        data = target.read_bytes()
+        if len(data) > 8 * 1024 * 1024:
+            return JSONResponse(
+                {"ok": False, "error": "image too large to preview"}, 413)
+        return Response(data, media_type=ctype,
+                        headers={"Cache-Control": "no-store"})
 
     @application.post("/api/scene/second-opinion")
     def second_opinion(body: dict):

@@ -35,6 +35,22 @@ def project_path(project_dir: str) -> Path:
     return user_root() / project_dir
 
 
+def safe_rel_path(rel: str) -> Path:
+    """A user-root-relative path, traversal-guarded - the R-1.2 rule the
+    Files BFF applies, shared with the API's raw file route (WB-041
+    phase 2, R-P2.3). Raises ValueError on empty/escaping paths."""
+    rel = (rel or "").strip().strip("/")
+    if not rel or rel in (".", ".."):
+        raise ValueError("bad path")
+    if any(p in ("", ".", "..") for p in rel.split("/")):
+        raise ValueError("bad path")
+    root = user_root().resolve()
+    target = (root / rel).resolve()
+    if not target.is_relative_to(root) or target == root:
+        raise ValueError("bad path")
+    return target
+
+
 def slugify(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-") \
         or "scene"

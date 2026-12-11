@@ -1491,6 +1491,64 @@ class WorldBuilder(MainWindow):
             return names
 
         claimed = set()
+        # WB-041 phase 2 (R-P2.4/R-P2.5): the Unclaimed block - orphan
+        # project folders (adopt or delete) and outbox builds the watcher
+        # never exported (import)
+        unc = await Files().unclaimed()
+        # WB-041 phase 2 (owner redesign): builds a scene can claim render
+        # INSIDE that scene's own tree section; the top block is Orphaned -
+        # only things with no scene connection at all
+        self._files_unclaimed_by_project = unc.get("by_project") or {}
+        block = ""
+        orphan_folders = unc.get("orphan_folders") or []
+        orphan_builds = unc.get("orphan_builds") or []
+        if unc.get("ok") and (orphan_folders or orphan_builds):
+            bits = []
+            for f in orphan_folders:
+                bits.append(
+                    "<div style='padding:2px 0;font-size:12px'>"
+                    "<span class='mdi mdi-folder-question-outline' "
+                    "style='opacity:0.7'></span> "
+                    + _esc(f.get("label") or f.get("id"))
+                    + f" <span style='opacity:0.55'>({f.get('count')} files)</span> "
+                    + "<button data-f-act='adopt' data-f-folder='"
+                    + _esc(f.get("id")) + "' style='padding:2px 10px'>"
+                    "Adopt</button> "
+                    "<button data-f-act='delfolder' data-f-folder='"
+                    + _esc(f.get("id"))
+                    + "' style='padding:2px 10px;color:#ff8a80'>"
+                    "Delete folder</button></div>")
+            builds = sorted(unc.get("builds") or [],
+                            key=lambda b: b.get("mtime") or 0, reverse=True)
+            for b in orphan_builds[:5]:
+                note = (" — " + b.get("note") if b.get("note") else "")
+                bits.append(
+                    "<div style='padding:2px 0;font-size:12px'>"
+                    "<span class='mdi mdi-cube-outline' "
+                    "style='opacity:0.7'></span> "
+                    + _esc(b.get("id")) + note
+                    + " <button data-f-act='discardbuild' data-f-path='"
+                    + _esc(b.get("id"))
+                    + "' style='padding:2px 10px;color:#ff8a80'>"
+                    "Discard</button></div>")
+            if len(orphan_builds) > 5:
+                bits.append(
+                    "<div style='padding:2px 0;font-size:12px;opacity:0.7'>"
+                    "…and " + str(len(orphan_builds) - 5)
+                    + " older ones</div>")
+            if orphan_builds:
+                bits.append(
+                    "<div style='padding:4px 0 0 0'><button "
+                    "data-f-act='discardbuilds' style='padding:2px 10px;"
+                    "color:#ff8a80'>Discard all " + str(len(orphan_builds))
+                    + " orphaned builds</button></div>")
+            block = ("<div style='border:1px solid "
+                     "rgba(127,127,127,0.3);border-radius:6px;"
+                     "padding:6px 10px;margin:6px 0'>"
+                     "<b style='font-size:12px'>Orphaned</b> - files on "
+                     "disk with no scene: adopt them to bring them into "
+                     "the History page, or delete them." + "".join(bits)
+                     + "</div>")
         rows = []
         for item in items:
             hid = item.get("id", "")
@@ -1500,8 +1558,17 @@ class WorldBuilder(MainWindow):
             name = item.get("name", "")
             built_name = built.rsplit("/", 1)[-1].split(".")[0] if built \
                 else ""
-            proj = None
+            # WB-041 phase 2 (R-P2.2): the Delete confirm tells the truth —
+            # how many rows share this project folder and how many files it
+            # holds, so "the folder goes with the last row" is predictable.
             pdir = item.get("project_dir") or ""
+            shared = sum(1 for it2 in items
+                         if (it2.get("project_dir") or "") == pdir) if pdir else 0
+            pfiles = 0
+            if pdir:
+                pfiles = next((int(p.get("count") or 0) for p in projects
+                               if p.get("id") == pdir), 0)
+            proj = None
             if pdir:
                 # WB-042: the record KNOWS its project folder (the API job
                 # patches it; the page's flow sets it at plan_save) — exact
@@ -1538,10 +1605,10 @@ class WorldBuilder(MainWindow):
                 f"</button>"
                 f"<button data-h-id='{hid}' class='wb-history-delete'"
                 f" data-h-folder='{_esc(folder)}' data-h-built='{_esc(built_name)}'"
-                f">Delete</button></div>{collapsible}</div>"
-                f"{collapsible}</div>"
+                f" data-h-pdir='{_esc(pdir)}' data-h-shared='{shared}'"
+                f" data-h-files='{pfiles}'>Delete</button></div>{collapsible}</div>"
             )
-        host.innerHTML = (
+        host.innerHTML = block + (
             "<div style='display:flex;gap:8px;align-items:center;"
             "font-size:12px;padding:4px 0'>"
             f"<span style='opacity:0.6'>{len(items)} scene"
@@ -1601,11 +1668,21 @@ class WorldBuilder(MainWindow):
                 hid = str(attr(btn, "data-h-id"))
                 folder = str(attr(btn, "data-h-folder") or "")
                 built = str(attr(btn, "data-h-built") or "")
-                message = ("Delete this history record? The generation's "
-                           "exported build is removed with it. Drawio "
-                           "snapshots and other project files stay."
-                           if folder and built else
-                           "Delete this history record?")
+                pdir = str(attr(btn, "data-h-pdir") or "")
+                shared = int(str(attr(btn, "data-h-shared")) or "0")
+                pfiles = int(str(attr(btn, "data-h-files")) or "0")
+                if pdir and shared <= 1:
+                    # WB-041 phase 2 (R-P2.2): the last scene of a project —
+                    # the folder goes with it; say so before the confirm.
+                    message = ("Delete this history record? It is the last "
+                               "scene in its project: the project folder "
+                               f"and its {pfiles} files go with it.")
+                elif folder and built:
+                    message = ("Delete this history record? The generation's "
+                               "exported build is removed with it. Drawio "
+                               "snapshots and other project files stay.")
+                else:
+                    message = "Delete this history record?"
                 self._confirm_show(message, {"kind": "history",
                                              "hid": hid, "folder": folder,
                                              "built": built})
@@ -1626,10 +1703,12 @@ class WorldBuilder(MainWindow):
 
     async def _delete_history(self, history_id: str,
                               folder: str = "", built: str = "") -> None:
-        """WB-031 R-3 + WB-041 R-2a: remove one history row — and the
-        generation's exported godot build with it (that build is
-        unambiguously the generation's artifact; drawio snapshots are
-        project-level and shared, so they stay)."""
+        """WB-031 R-3 + WB-041 R-2a + phase 2 R-P2.2: remove one history
+        row. The server chains the whole project folder when this was the
+        last row referencing it and no live interview lives there;
+        otherwise the generation's exported godot build goes with the row
+        (that build is unambiguously the generation's artifact; drawio
+        snapshots are project-level and shared, so they stay)."""
         from pyodide.http import pyfetch
 
         # WB-035 live fix: an empty id produced DELETE /api/scene/history/
@@ -1655,13 +1734,21 @@ class WorldBuilder(MainWindow):
             # the staging scene's row is gone — Build no longer marks it
             self._current_history_id = None
         removed = ["history record"]
-        if folder and built:
+        if data.get("folder_removed"):
+            # WB-041 phase 2 (R-P2.2): the server removed the whole project
+            # folder (last row, no live interview) — everything is gone.
+            removed.append(f"the project folder "
+                           f"({data.get('files', 0)} files)")
+        elif folder and built:
             out = await Files().delete(
                 folder + "/godot/scenes/" + built)
             if out.get("ok"):
                 removed += out.get("removed") or []
-        self._flash("deleted: " + ", ".join(removed), ok=True)
-        toast("deleted: " + ", ".join(removed))
+        text = "deleted: " + ", ".join(removed)
+        if data.get("note"):
+            text += " — " + data["note"]
+        self._flash(text, ok=True)
+        toast(text)
         await self._render_history()
 
     async def _clear_history(self) -> None:
@@ -1782,6 +1869,103 @@ class WorldBuilder(MainWindow):
         # log — caught live, 2026-12-03).
         self._drawio_ready = False
 
+    async def _files_snapshot(self, path: str) -> None:
+        """WB-041 phase 2: render a map's drawio XML to a PNG twin via a
+        hidden drawio embed (the same proto=json bridge the plan pane
+        uses). For API-generated maps, which have no png twin - the
+        pane's export only runs for page scenes."""
+        import pyodide.ffi as _ffi  # noqa: F401 - create_proxy is bound below
+
+        if getattr(self, "_files_snapshot_pending", None):
+            self._flash("a snapshot is already rendering", ok=None)
+            return
+        out = await Files().read_map_xml(path)
+        if not out.get("ok"):
+            self._flash(out.get("error") or "could not read the map", ok=False)
+            return
+        old = get_el("wb-snapshot-frame")
+        if old is not None:
+            old.remove()
+        host = js.document.createElement("div")
+        host.id = "wb-snapshot-host"
+        host.style.cssText = ("position:fixed;left:-10000px;top:0;"
+                              "width:1024px;height:768px;overflow:hidden")
+        iframe = js.document.createElement("iframe")
+        iframe.id = "wb-snapshot-frame"
+        iframe.style.cssText = "width:1024px;height:768px;border:0"
+        iframe.src = self.DRAWIO_EMBED_URL
+        host.appendChild(iframe)
+        js.document.body.appendChild(host)
+        self._files_snapshot_pending = {"path": path, "xml": out["text"],
+                                        "tries": 0}
+        self._flash("rendering the png snapshot…", ok=None)
+        # a dropped frame must not strand the pending state
+        fallback = js.setTimeout(create_proxy(self._snapshot_timeout), 12000)
+        self._proxies.append(fallback)
+
+    def _on_snapshot_message(self, msg: dict) -> None:
+        """The hidden snapshot frame's side of the drawio protocol: init
+        answers with the map XML, then the export request; the export
+        response lands here and is saved as the png twin."""
+        pending = getattr(self, "_files_snapshot_pending", None)
+        if not pending:
+            return
+        frame = get_el("wb-snapshot-frame")
+        if frame is None:
+            return
+        event = msg.get("event") or msg.get("action")
+        if event == "init":
+            frame.contentWindow.postMessage(
+                json.dumps({"action": "load", "autosave": 1,
+                            "xml": pending["xml"]}), "*")
+            # give the graph a beat to lay out before asking for the png
+            js.setTimeout(create_proxy(lambda *_: self._snapshot_export()),
+                          1200)
+        elif msg.get("event") == "export" or msg.get("action") == "export":
+            data = msg.get("data")
+            self._snapshot_cleanup()
+            if not data:
+                self._flash("the snapshot render came back empty", ok=False)
+                return
+            spawn(self._snapshot_save(pending["path"], str(data)),
+                  "snapshot save")
+
+    def _snapshot_export(self, *_):
+        pending = getattr(self, "_files_snapshot_pending", None)
+        if not pending:
+            return
+        frame = js.document.getElementById("wb-snapshot-frame")
+        if frame is not None:
+            frame.contentWindow.postMessage(
+                json.dumps({"action": "export", "format": "png"}), "*")
+
+    def _snapshot_timeout(self, *_):
+        """Export-stall fallback: the embed never answered - clean up and
+        say so (the map XML is untouched)."""
+        if getattr(self, "_files_snapshot_pending", None):
+            self._snapshot_cleanup()
+            self._flash("the snapshot render stalled - try again", ok=False)
+
+    def _snapshot_cleanup(self) -> None:
+        self._files_snapshot_pending = None
+        host = get_el("wb-snapshot-host")
+        if host is not None:
+            host.remove()
+
+    async def _snapshot_save(self, path: str, datauri: str) -> None:
+        out = await Files().save_map_png(path, datauri)
+        if out.get("ok"):
+            self._flash("png snapshot saved: " + str(out.get("path") or ""),
+                        ok=True)
+            await self._render_history()
+            # the slide this started from is now the image — if the overlay
+            # is still open on it, show that instead of the placeholder
+            overlay = get_el("wb-files-overlay")
+            if overlay is not None and overlay.style.display == "block":
+                self._files_show()
+        else:
+            self._flash(out.get("error") or "snapshot save failed", ok=False)
+
     def _on_drawio_message(self, event) -> None:
         """drawio embed protocol (proto=json): the frame posts
         {event:"init"} when ready — we answer with {action:"load", xml} —
@@ -1796,6 +1980,16 @@ class WorldBuilder(MainWindow):
             msg = json.loads(raw)
         except Exception:  # noqa: BLE001 — foreign/odd messages are ignored
             return
+        # WB-041 phase 2: the hidden snapshot frame (a map's PNG render)
+        # answers here too — routed by source, never by pending-flag alone
+        # (the live pane autosaves during a snapshot).
+        snap = js.document.getElementById("wb-snapshot-frame")
+        if snap is not None:
+            same_source = getattr(js.Object, "is")(event.source,
+                                                   snap.contentWindow)
+            if same_source:
+                self._on_snapshot_message(msg)
+                return
         frame = js.document.getElementById("wb-drawio-frame")
         if frame is None:
             return
@@ -2632,12 +2826,24 @@ class WorldBuilder(MainWindow):
                 continue
             rows = []
             for item in child.get("items") or []:
-                slides.append(item)
+                if item.get("kind") == "build":
+                    continue          # a folder: nothing to preview (owner
+                    # finding: it landed in the slideshow as a dead slide)
+                if item.get("png"):
+                    # WB-041 phase 2 (R-P2.3, owner feedback): the map's
+                    # slide is the png picture - the separate xml slide was
+                    # noise (the Plan pane is where xml is edited)
+                    slides.append({**item, "png": item["png"]})
+                else:
+                    slides.append(item)
                 size = item.get("size") or 0
                 size_bit = (f"{size / 1024:.1f} KB" if size >= 1024
                             else f"{size} B")
                 files_bit = (f" · {item.get('files')} files"
                              if item.get("files") is not None else "")
+                icon_html = ("<span class='mdi mdi-map' "
+                             "style='opacity:0.7;margin-right:4px'></span>"
+                             if item.get("kind") == "map" else "")
                 rows.append(
                     "<div data-f-act='open' data-f-folder='"
                     + _esc(folder) + "' data-f-path='"
@@ -2645,6 +2851,7 @@ class WorldBuilder(MainWindow):
                     + _esc(item.get("kind"))
                     + "' style='font-size:12px;padding:2px 0 2px 34px;"
                     "cursor:pointer'>"
+                    + icon_html
                     + _esc(item.get("label"))
                     + f" <span style='opacity:0.55'>{size_bit}{files_bit}"
                     + "</span></div>")
@@ -2654,11 +2861,83 @@ class WorldBuilder(MainWindow):
                 "opacity:0.85'>"
                 + _esc(child.get("label")) + "</summary>"
                 + "".join(rows) + "</details>")
+        # WB-041 phase 2 (owner redesign): this scene's own unclaimed
+        # builds render here, inside the scene - "import into this scene"
+        # is literally where the scene is
+        unclaimed = (getattr(self, "_files_unclaimed_by_project", {})
+                     or {}).get(folder) or []
+        if unclaimed:
+            urows = []
+            for b in unclaimed:
+                urows.append(
+                    "<div data-f-act='importb' data-f-path='"
+                    + _esc(b) + "' style='font-size:12px;padding:2px 0 "
+                    "2px 34px;cursor:pointer'>"
+                    "<span class='mdi mdi-cube-outline' "
+                    "style='opacity:0.7;margin-right:4px'></span>"
+                    + _esc(b)
+                    + " <span style='opacity:0.55'>- Import into this "
+                    "scene</span></div>")
+            kids.append(
+                "<details style='margin:2px 0 2px 12px'>"
+                "<summary style='font-size:12px;cursor:pointer;"
+                "opacity:0.85'><span class='mdi mdi-cube-outline'></span> "
+                "Unclaimed builds (" + str(len(unclaimed))
+                + ") - the builder ran, the export never happened</summary>"
+                + "".join(urows) + "</details>")
         self._files_slides[folder] = slides
         return ("<div id='wb-files-of-"
                 + _esc(folder)
                 + "' style='display:none;padding:4px 0 4px 14px'>"
                 + "".join(kids) + "</div>")
+
+    async def _adopt_folder(self, folder: str) -> None:
+        """WB-041 phase 2 (R-P2.5): mint a History row for an orphan."""
+        out = await Files().adopt(folder)
+        if out.get("ok"):
+            self._flash("adopted: " + str(out.get("id") or ""), ok=True)
+            await self._render_history()
+        else:
+            self._flash(out.get("error") or "adopt failed", ok=False)
+
+    async def _delete_project_folder(self, folder: str) -> None:
+        """WB-041 phase 2 (R-P2.1): remove an unreferenced folder."""
+        out = await Files().delete(folder)
+        if out.get("ok"):
+            self._flash("deleted folder: " + folder, ok=True)
+            await self._render_history()
+        else:
+            self._flash(out.get("error") or "delete failed", ok=False)
+
+    async def _discard_build(self, build_id: str) -> None:
+        """WB-041 phase 2: remove one orphaned outbox build."""
+        out = await Files().discard_build(build_id)
+        if out.get("ok"):
+            self._flash("discarded: " + build_id, ok=True)
+            await self._render_history()
+        else:
+            self._flash(out.get("error") or "discard failed", ok=False)
+
+    async def _discard_builds(self) -> None:
+        """WB-041 phase 2: clear the outbox spool of builds no project
+        holds - the November-era copies the Unclaimed block surfaced."""
+        out = await Files().discard_builds()
+        if out.get("ok"):
+            self._flash("discarded " + str(out.get("discarded", 0))
+                        + " unclaimed builds", ok=True)
+            await self._render_history()
+        else:
+            self._flash(out.get("error") or "discard failed", ok=False)
+
+    async def _import_build(self, build_id: str) -> None:
+        """WB-041 phase 2 (R-P2.4): catch-up export of an outbox build."""
+        out = await Files().import_build(build_id)
+        if out.get("ok"):
+            self._flash("imported: " + str(out.get("path") or build_id),
+                        ok=True)
+            await self._render_history()
+        else:
+            self._flash(out.get("error") or "import failed", ok=False)
 
     def _files_toggle(self, folder: str) -> None:
         el = js.document.getElementById("wb-files-of-" + folder)
@@ -2683,6 +2962,42 @@ class WorldBuilder(MainWindow):
         path = str(attr(btn, "data-f-path"))
         folder = str(attr(btn, "data-f-folder")) if act in (
             "open", "prev", "next", "del", "del-yes", "gen") else ""
+        if act == "discardbuild":
+            build = str(attr(btn, "data-f-path") or "")
+            self._confirm_show(
+                "Discard this orphaned build? It belongs to no scene on "
+                "this page. This cannot be undone.",
+                {"kind": "discardbuild", "build": build})
+            return
+        if act == "discardbuilds":
+            self._confirm_show(
+                "Discard every unclaimed build in the outbox? These are "
+                "spool copies no project holds - the count is on the "
+                "button. This cannot be undone.",
+                {"kind": "discardbuilds"})
+            return
+        if act == "adopt":
+            f_folder = str(attr(btn, "data-f-folder") or "")
+            self._confirm_show(
+                "Adopt this project folder? A History row is minted for "
+                "it from its definition and build, and it joins the "
+                "History page.",
+                {"kind": "adopt", "folder": f_folder})
+            return
+        if act == "delfolder":
+            f_folder = str(attr(btn, "data-f-folder") or "")
+            self._confirm_show(
+                "Delete this project folder and everything in it? "
+                "This cannot be undone.",
+                {"kind": "delfolder", "folder": f_folder})
+            return
+        if act == "importb":
+            build = str(attr(btn, "data-f-path") or "")
+            self._confirm_show(
+                "Import this build into its project's godot folder and "
+                "mark the scene built?",
+                {"kind": "importb", "build": build})
+            return
         if act == "open":
             self._files_open(path, folder)
         elif act == "prev":
@@ -2740,7 +3055,16 @@ class WorldBuilder(MainWindow):
 
     async def _files_render_slide(self, path: str, entry: dict,
                                   pos: str) -> None:
-        out = await Files().preview(path)
+        # WB-041 phase 2 (R-P2.3): a map slide with a png twin previews the
+        # picture; the xml slide (same row, no png field) shows the source
+        # The render sequence guard (owner finding 2026-12-10: rapid
+        # Prev/Next clicks spawned overlapping renders and the older one
+        # could finish last, showing a stale slide — one click looked dead).
+        self._files_render_seq = getattr(self, "_files_render_seq", 0) + 1
+        seq = self._files_render_seq
+        out = await Files().preview(entry.get("png") or path)
+        if seq != getattr(self, "_files_render_seq", seq):
+            return                      # a newer render superseded this one
         box = get_el("wb-files-overlay-box")
         if box is None:
             return
@@ -2750,7 +3074,34 @@ class WorldBuilder(MainWindow):
                              + "</div>")
             return
         kind = entry.get("kind") or ""
-        if out.get("previewable"):
+        if kind == "map" and not entry.get("png"):
+            # WB-041 phase 2 (owner request): API-generated maps have no
+            # png twin (the pane's export only runs for page scenes) — the
+            # FIRST OPEN renders it automatically; no button, no XML wall
+            pending = getattr(self, "_files_snapshot_pending", None)
+            if not pending or pending.get("path") != path:
+                spawn(self._files_snapshot(path), "map snapshot")
+            body = ("<div style='font-size:13px;opacity:0.75'>"
+                    "Rendering the png snapshot of this map…</div>")
+            box.innerHTML = (
+                "<div style='display:flex;gap:8px;align-items:center'>"
+                "<b style='font-size:12px;flex:1;word-break:break-all' "
+                "title='" + _esc(path) + "'>"
+                + _esc(entry.get("label") or path) + "</b>"
+                "<span style='font-size:12px;opacity:0.7'>" + pos
+                + "</span>"
+                "<button data-f-act='close' style='padding:4px 10px'>"
+                "&#10005;</button></div>"
+                "<div style='margin:8px 0'>" + body + "</div>")
+            return
+        if out.get("image") and out.get("raw_url"):
+            # WB-041 phase 2 (R-P2.3): images preview as <img> — the raw
+            # route serves the bytes same-origin
+            body = ("<img src='" + _esc(out.get("raw_url"))
+                    + "' alt='" + _esc(entry.get("label") or path)
+                    + "' style='max-width:78vw;max-height:60vh;"
+                    "object-fit:contain'>")
+        elif out.get("previewable"):
             body = ("<pre style='font-size:12px;background:"
                     "rgba(127,127,127,0.15);padding:8px;border-radius:6px;"
                     "white-space:pre-wrap;max-height:46vh;overflow:auto'>"
@@ -2782,10 +3133,15 @@ class WorldBuilder(MainWindow):
                     + "' data-f-folder='" + folder
                     + "' style='padding:6px 12px'>Generate from this "
                     "definition</button>")
+        # WB-041 phase 2: a map can always (re)snapshot its png twin -
+        # API-generated maps have none (the pane's export only runs for
+        # page scenes), and older twins can be refreshed
+
         box.innerHTML = (
             "<div style='display:flex;gap:8px;align-items:center'>"
-            "<b style='font-size:12px;flex:1;word-break:break-all'>"
-            + _esc(path) + "</b>"
+            "<b style='font-size:12px;flex:1;word-break:break-all' title='"
+            + _esc(path) + "'>"
+            + _esc(entry.get("label") or path) + "</b>"
             "<span style='font-size:12px;opacity:0.7'>" + pos + "</span>"
             "<button data-f-act='close' style='padding:4px 10px'>"
             "&#10005;</button></div>"
@@ -2796,7 +3152,8 @@ class WorldBuilder(MainWindow):
             "Prev</button>"
             "<button data-f-act='next' style='padding:6px 12px'>Next "
             "&#8250;</button>"
-            "<span style='flex:1'></span>" + del_ui + generate + "</div>")
+            "<span style='flex:1'></span>" + del_ui + generate
+            + "</div>")
 
     async def _files_delete(self, path: str, folder: str) -> None:
         out = await Files().delete(path)
@@ -2853,6 +3210,20 @@ class WorldBuilder(MainWindow):
                 str(action.get("hid") or ""),
                 str(action.get("folder") or ""),
                 str(action.get("built") or "")), "history delete")
+        elif act == "yes" and action.get("kind") == "adopt":
+            spawn(self._adopt_folder(
+                str(action.get("folder") or "")), "folder adopt")
+        elif act == "yes" and action.get("kind") == "delfolder":
+            spawn(self._delete_project_folder(
+                str(action.get("folder") or "")), "folder delete")
+        elif act == "yes" and action.get("kind") == "importb":
+            spawn(self._import_build(
+                str(action.get("build") or "")), "build import")
+        elif act == "yes" and action.get("kind") == "discardbuilds":
+            spawn(self._discard_builds(), "builds discard")
+        elif act == "yes" and action.get("kind") == "discardbuild":
+            spawn(self._discard_build(
+                str(action.get("build") or "")), "build discard")
 
     async def _creator_save(self) -> None:
         """The review page's Save: writes the definition file (snapshot

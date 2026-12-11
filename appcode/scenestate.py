@@ -252,6 +252,43 @@ def delete_generated(history_id: str) -> bool:
         return False
 
 
+def delete_generated_and_folder(history_id: str) -> dict:
+    """WB-041 phase 2 (R-P2.2): the History-row delete. The index entry
+    always goes; the project folder goes with it when no other row
+    references it and no live interview lives there. Answers exactly what
+    happened, so the page's confirm can be told the truth."""
+    rec = load_generated(history_id)
+    if rec is None:
+        return {"ok": False, "error": "history entry not found"}
+    if not delete_generated(history_id):
+        return {"ok": False, "error": "history entry not found"}
+    out: dict = {"ok": True, "deleted": history_id, "folder_removed": False,
+                 "files": 0}
+    project = rec.get("project_dir") or ""
+    if not project:
+        return out
+    if any((r.get("project_dir") or "") == project for r in list_generated()):
+        return out                      # the lineage continues: the folder stays
+    try:
+        import shutil
+
+        import userdata
+        folder = userdata.project_path(project)
+        if not folder.is_dir():
+            return out
+        if (folder / "interview.json").exists():
+            out["note"] = ("the project's live interview kept the folder — "
+                           "start over or delete it from the file explorer")
+            return out
+        files = sum(1 for p in folder.rglob("*")
+                    if p.is_file() and not p.is_symlink())
+        shutil.rmtree(folder)
+        out.update(folder_removed=True, files=files, folder=project)
+    except Exception as e:  # noqa: BLE001 - the record is already gone; say why
+        out["note"] = f"the project folder could not be removed: {e}"
+    return out
+
+
 def clear_generated() -> int:
     """Remove every history entry; returns how many were deleted."""
     n = 0

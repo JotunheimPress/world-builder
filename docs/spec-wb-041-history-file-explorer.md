@@ -83,7 +83,38 @@ images later); project-folder deletion is phase 2.
   the project's files in list order, a position indicator, and the
   delete/generate actions inside.
 
-## Phase 2+ (out of scope now)
+## Phase 2 (this branch — spec amendments from design-wb-041-phase2.md)
 
-Project-folder deletion; PNG/thumbnail previews; drawio restore into the
-pane; Godot scene re-import; `data/` store browsing (later #47).
+- **R-P2.1** `delete()` accepts a **project folder** (`<project>/`) when
+  no History row references it: the answer names the folder; a folder a
+  row still references is refused with that row's count in the message;
+  traversal and the live-interview refusals apply as everywhere else.
+- **R-P2.2** The History-row Delete chains the folder: the confirm modal
+  states exactly what goes (index entry; plus folder + artifact count
+  when it is the last row referencing it). The server delete removes the
+  folder through R-P2.1's checks; the page never deletes blind.
+- **R-P2.3** `preview()` gains image kinds: `image/*` returns
+  `previewable: true` with a `raw_url` to `GET /api/scene/files/raw`
+  (traversal-guarded, extension-derived content type, size cap,
+  `no-store`); the overlay renders an `<img>`; drawio `.png` twins show
+  a thumbnail in the tree row.
+- **R-P2.4** Unclaimed outbox builds (`scenes_outbox/<id>` with
+  `scene_001.tscn` that no project's `godot/scenes/` holds) appear in the
+  History page's **Unclaimed block** (amendment: the fused tree only
+  renders for rows, and orphans have none — so the block, not the tree,
+  is where orphans are discoverable); an action imports one into its
+  matching scene (`userdata.export_build`, slug match on the row's
+  name/title) and marks that project's newest row `built`.
+- **R-P2.5** An orphan project folder (no History row) can be **adopted**:
+  a row is minted from its definition snapshot (else `scene.json`, else
+  the folder name), giving the lineage a History row, a file tree and a
+  working Restore. Adoption is offered before deletion in the UI order.
+- **R-P2.6** All new actions run inside the same guard rails: traversal
+  checks, the confirm modal for anything destructive, and tests per
+  action (delete folder/refusals, raw serving caps, import, adopt).
+
+## Phase 3+ (later)
+
+drawio per-snapshot restore from the explorer (superseded in practice by
+History Restore); `data/` store browsing (the #47 decision).
+

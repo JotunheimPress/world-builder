@@ -103,7 +103,10 @@ class FilesTests(unittest.TestCase):
         self.assertTrue(out["previewable"])
         self.assertIn("What happens here", out["text"])
         out = asyncio.run(self.files.preview("proj-a/drawio/map-1.png"))
-        self.assertFalse(out["previewable"])
+        # phase 2 (R-P2.3): the png previews as an image through the raw route
+        self.assertTrue(out["previewable"])
+        self.assertTrue(out["image"])
+        self.assertEqual(out["content_type"], "image/png")
         self.assertEqual(out["size"], 3)
 
     def test_preview_refuses_traversal(self) -> None:
@@ -138,7 +141,9 @@ class FilesTests(unittest.TestCase):
     def test_delete_refuses_project_folder_and_traversal(self) -> None:
         out = asyncio.run(self.files.delete("proj-a"))
         self.assertFalse(out["ok"])
-        self.assertIn("phase 2", out["error"])
+        # phase 2: proj-a has a live interview — the refusal now names it
+        # (a folder with no rows and no interview deletes)
+        self.assertIn("live interview", out["error"])
         out = asyncio.run(self.files.delete("../proj-a"))
         self.assertFalse(out["ok"])
 
