@@ -364,6 +364,27 @@ class Phase2ReimportTests(unittest.TestCase):
         self.assertEqual((rec.get("scene") or {}).get("name"),
                          "Adopted Tower")
 
+    def test_legacy_row_is_matched_and_healed_not_orphaned(self):
+        """The Saucy Wench finding: a row from before the project_dir field
+        matches its folder by title - the folder is NOT unclaimed, and the
+        row is healed with its project_dir."""
+        scenestate.record_generated({
+            "scene": {"name": "Adopt Me", "rooms": []},
+            "prompt": "x"})                     # no project_dir: a legacy row
+        # (named so its title normalizes to the folder's tree title - the
+        # exact The Saucy Wench situation)
+        legacy = next(r for r in scenestate.list_generated()
+                      if not r.get("project_dir"))
+        out = asyncio.run(self.files.unclaimed())
+        # the folder is matched by the legacy row: NOT unclaimed, and the
+        # row is healed with its project_dir
+        self.assertEqual(out["folders"], [])
+        healed = scenestate.load_generated(legacy["id"])
+        self.assertEqual(healed.get("project_dir"), "adopt-me")
+        # and the folder is no longer offered: a second render is clean
+        out2 = asyncio.run(self.files.unclaimed())
+        self.assertEqual(out2["folders"], [])
+
     def test_adopt_traversal_refuses(self):
         out = asyncio.run(self.files.adopt("../escape"))
         self.assertFalse(out["ok"])

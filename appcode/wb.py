@@ -2818,12 +2818,14 @@ class WorldBuilder(MainWindow):
                 continue
             rows = []
             for item in child.get("items") or []:
+                if item.get("kind") == "build":
+                    continue          # a folder: nothing to preview (owner
+                    # finding: it landed in the slideshow as a dead slide)
                 if item.get("png"):
-                    # WB-041 phase 2 (R-P2.3): the map's slide shows the png
-                    # picture first; the drawio xml follows as its own slide
+                    # WB-041 phase 2 (R-P2.3, owner feedback): the map's
+                    # slide is the png picture - the separate xml slide was
+                    # noise (the Plan pane is where xml is edited)
                     slides.append({**item, "png": item["png"]})
-                    slides.append({**item, "label": item.get("label")
-                                   + " (drawio xml)"})
                 else:
                     slides.append(item)
                 size = item.get("size") or 0

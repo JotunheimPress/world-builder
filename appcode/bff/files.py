@@ -92,6 +92,29 @@ def _entry(rel: str, f) -> dict:
             "mtime": f.stat().st_mtime if f.exists() else 0}
 
 
+def _norm_title(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (s or "").lower())
+
+
+def _row_matches_project(row: dict, project: dict) -> bool:
+    """Does a History row reference this project folder? The same rules the
+    fused tree uses, in order: the record's project_dir (exact), the built
+    name against the project's build dirs, then the normalized title. Old
+    rows carry none of the new fields - the title rule is why they still
+    attach."""
+    if (row.get("project_dir") or "") == (project.get("id") or ""):
+        return True
+    built = (row.get("built") or "").rsplit("/", 1)[-1].split(".")[0]
+    for child in project.get("items") or []:
+        if child.get("kind") == "group" and child["id"].endswith("/build"):
+            for item in child.get("items") or []:
+                if built and item.get("label") == built:
+                    return True
+    title = row.get("project_title") or row.get("name") or ""
+    return bool(title) and _norm_title(title) == _norm_title(
+        project.get("title") or "")
+
+
 @backend_for_frontend
 class Files:
 
@@ -243,16 +266,29 @@ class Files:
                         "files": sum(1 for x in d.rglob("*")
                                      if x.is_file()),
                         "mtime": d.stat().st_mtime})
-        referenced = {r.get("project_dir") or ""
-                      for r in scenestate.list_generated()}
-        folders = []
+        projects = []
         tree = await self.tree()
         for proj in tree.get("projects") or []:
-            pid = proj.get("id") or ""
-            if pid and pid not in referenced:
-                folders.append({"id": pid,
-                                "label": proj.get("title") or pid,
-                                "count": proj.get("count") or 0})
+            if proj.get("id"):
+                projects.append(proj)
+        referenced = set()
+        for row in scenestate.list_generated():
+            match = next((proj for proj in projects
+                          if _row_matches_project(row, proj)), None)
+            if match is not None:
+                referenced.add(match["id"])
+                if not (row.get("project_dir") or ""):
+                    # WB-041 phase 2 (owner finding: The Saucy Wench showed
+                    # under Unclaimed AND Scenes): rows from before the
+                    # project_dir field existed are matched by title/built
+                    # and then HEALED - the record gains its project_dir, so
+                    # the heuristic gap closes permanently.
+                    scenestate.update_generated(row["id"],
+                                                project_dir=match["id"])
+        folders = [{"id": proj["id"],
+                    "label": proj.get("title") or proj["id"],
+                    "count": proj.get("count") or 0}
+                   for proj in projects if proj["id"] not in referenced]
         return {"ok": True, "builds": builds, "folders": folders}
 
     async def import_build(self, build_id: str,
