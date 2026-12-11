@@ -136,14 +136,11 @@ class Files:
                             "mtime": f.stat().st_mtime}
                     if kind == "map" and rel.endswith(".drawio"):
                         # WB-041 phase 2 (R-P2.3): the png twin exists —
-                        # the tree row carries its thumbnail URL
+                        # the row carries it, so the overlay can show the
+                        # picture (the icon marks it as a map)
                         twin = f.with_suffix(".png")
                         if twin.is_file():
-                            from urllib.parse import quote
-
-                            item["thumb"] = ("/api/scene/files/raw?path="
-                                             + quote(twin.relative_to(
-                                                 root).as_posix(), safe=""))
+                            item["png"] = twin.relative_to(root).as_posix()
                     groups.setdefault(kind, []).append(item)
                 for bd in build_dirs:
                     brel = bd.relative_to(root).as_posix()

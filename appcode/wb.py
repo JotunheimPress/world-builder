@@ -2661,20 +2661,22 @@ class WorldBuilder(MainWindow):
                 continue
             rows = []
             for item in child.get("items") or []:
-                slides.append(item)
+                if item.get("png"):
+                    # WB-041 phase 2 (R-P2.3): the map's slide shows the png
+                    # picture first; the drawio xml follows as its own slide
+                    slides.append({**item, "png": item["png"]})
+                    slides.append({**item, "label": item.get("label")
+                                   + " (drawio xml)"})
+                else:
+                    slides.append(item)
                 size = item.get("size") or 0
                 size_bit = (f"{size / 1024:.1f} KB" if size >= 1024
                             else f"{size} B")
                 files_bit = (f" · {item.get('files')} files"
                              if item.get("files") is not None else "")
-                thumb = ""
-                if item.get("thumb"):
-                    # WB-041 phase 2 (R-P2.3): the map's png twin as a
-                    # thumbnail in the row
-                    thumb = ("<img src='" + _esc(item.get("thumb"))
-                             + "' style='width:56px;height:32px;"
-                             "object-fit:cover;border-radius:3px;"
-                             "vertical-align:middle;margin-right:6px'>")
+                icon_html = ("<span class='mdi mdi-map' "
+                             "style='opacity:0.7;margin-right:4px'></span>"
+                             if item.get("kind") == "map" else "")
                 rows.append(
                     "<div data-f-act='open' data-f-folder='"
                     + _esc(folder) + "' data-f-path='"
@@ -2682,7 +2684,7 @@ class WorldBuilder(MainWindow):
                     + _esc(item.get("kind"))
                     + "' style='font-size:12px;padding:2px 0 2px 34px;"
                     "cursor:pointer'>"
-                    + thumb
+                    + icon_html
                     + _esc(item.get("label"))
                     + f" <span style='opacity:0.55'>{size_bit}{files_bit}"
                     + "</span></div>")
@@ -2778,7 +2780,9 @@ class WorldBuilder(MainWindow):
 
     async def _files_render_slide(self, path: str, entry: dict,
                                   pos: str) -> None:
-        out = await Files().preview(path)
+        # WB-041 phase 2 (R-P2.3): a map slide with a png twin previews the
+        # picture; the xml slide (same row, no png field) shows the source
+        out = await Files().preview(entry.get("png") or path)
         box = get_el("wb-files-overlay-box")
         if box is None:
             return

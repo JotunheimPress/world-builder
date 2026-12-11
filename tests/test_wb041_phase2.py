@@ -199,14 +199,17 @@ class Phase2ImagePreviewTests(unittest.TestCase):
         self.assertTrue(out["ok"])
         self.assertFalse(out["previewable"])
 
-    def test_tree_carries_the_thumbnail_for_a_drawio_twin(self):
+    def test_tree_map_twin_carries_its_png(self):
         tree = asyncio.run(self.files.tree())
         proj = next(p for p in tree["projects"] if p["id"] == "proj")
         maps = next(g for g in proj["items"]
                     if g.get("kind") == "group" and g["id"].endswith("/map"))
         item = maps["items"][0]
         self.assertTrue(item["id"].endswith(".drawio"))
-        self.assertIn("/api/scene/files/raw?path=", item["thumb"])
+        # phase 2 (owner feedback): the row carries the png twin so the
+        # overlay shows the picture; the row itself is an icon, not a thumb
+        self.assertEqual(item["png"], "proj/drawio/map-1.png")
+        self.assertNotIn("thumb", item)
 
     def _client(self):
         from fastapi.testclient import TestClient
