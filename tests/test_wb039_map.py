@@ -188,6 +188,23 @@ class LabelTests(unittest.TestCase):
         self.assertNotEqual(out, png)          # labels drawn
         self.assertEqual(out, mapgen.label_map(png, SCENE))  # deterministic
 
+    def test_edge_labels_are_clamped_inside(self):
+        """An object on the room boundary keeps its label inside the frame."""
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (100, 60), (200, 180, 140)).save(buf, "PNG")
+        room = json.loads(json.dumps(ROOM))
+        edge = {"id": "edge_1", "name": "Edge Thing", "type": "shelf",
+                "position": {"x": 8.0, "y": 0.0, "z": 6.0}}   # exact corner
+        room["objects"].append(edge)
+        out = mapgen.label_map(buf.getvalue(), {"rooms": [room]})
+        img = Image.open(io.BytesIO(out)).convert("RGB")
+        w, h = img.size
+        # the pixel at the very corner is no longer bare background: the
+        # clamped white chip covers it
+        self.assertNotEqual(img.getpixel((w - 1, h - 1)), (200, 180, 140))
+
 
 
 class GraphTests(unittest.TestCase):

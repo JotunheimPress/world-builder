@@ -136,15 +136,35 @@ def label_map(png: bytes, scene: dict) -> bytes:
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(overlay)
     font = ImageFont.load_default(size=18)
+    placed = []                            # boxes already drawn (nudge order)
     for obj in room.get("objects") or []:
         pos = obj.get("position") or {}
         x = (float(pos.get("x", 0.0)) / size_x) * w
         y = (float(pos.get("z", 0.0)) / size_z) * h
         text = obj.get("name") or obj.get("id") or "object"
         l, t, r, b = d.textbbox((x, y), text, font=font, anchor="mm")
+        # clamp inside the frame — wall/edge objects would hang off the map
+        if l < 2:
+            x += 2 - l
+        elif r > w - 2:
+            x += (w - 2) - r
+        if t < 2:
+            y += 2 - t
+        elif b > h - 2:
+            y += (h - 2) - b
+        l, t, r, b = d.textbbox((x, y), text, font=font, anchor="mm")
         pad = 3
-        d.rectangle([l - pad, t - pad, r + pad, b + pad],
-                    fill=(255, 255, 255, 200))
+        box = [l - pad, t - pad, r + pad, b + pad]
+        # nudge down past already-placed labels so nothing hides another
+        def _hits(bx):
+            return any(not (bx[2] < p[0] or bx[0] > p[2]
+                            or bx[3] < p[1] or bx[1] > p[3]) for p in placed)
+        while _hits(box) and b < h - 2:
+            y += 20
+            l, t, r, b = d.textbbox((x, y), text, font=font, anchor="mm")
+            box = [l - pad, t - pad, r + pad, b + pad]
+        placed.append(box)
+        d.rectangle(box, fill=(255, 255, 255, 200))
         d.text((x, y), text, font=font, fill=(20, 20, 20, 255), anchor="mm")
     out = Image.alpha_composite(img, overlay).convert("RGB")
     buf = io.BytesIO()
