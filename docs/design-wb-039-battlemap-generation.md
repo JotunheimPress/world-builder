@@ -134,3 +134,46 @@ service — amended with:
 This resolves open question 3: ComfyUI direct is the phase-1 default
 because that is what the port gives us; an Iguana Studio adapter can
 still slot in behind the same contract later.
+
+## Amendment 2026-12-09 — alignment with WB-040/041/042
+
+The design above predates WB-040 (guided scene generation), WB-041 (Files
+tree) and WB-042 (the API + job patterns). This amendment aligns it
+(D-13–D-19); the matching spec amendment (R-9) in
+`spec-wb-039-battlemap-generation.md` is authoritative where it conflicts
+with R-1–R-8.
+
+
+- **D-13 — Build row location.** The single `wb-build` button
+  (`appcode/wb.py`, the Confirm stage of the scene screen — Accept →
+  Confirm → Build) becomes the `Build: [Map] [3D Scene]` row at the same
+  DOM location. "3D Scene" keeps the existing `_send_to_builder` handler
+  unchanged; Map gets its own handler.
+- **D-14 — One GPU lock, concretely.** R-8.4's "process-wide GPU lock"
+  is the creator step lock's regime: one shared `asyncio.Lock` guards
+  creator model calls *and* map draws (the `_STEP_LOCK` docstring in
+  `appcode/bff/creator.py` anticipates exactly this). Port npc_maker's
+  `services/gpu.py` shape as the shared turn holder.
+- **D-15 — Artifact tree.** `map/<slug>-<stamp>.png` (+ provenance JSON)
+  is a first-class project folder: the WB-041 Files tree shows it as its
+  own group automatically; it is **not** a `drawio/map-N.png` twin (those
+  remain derived snapshots of the plan pane). Project deletion removes
+  `map/` with the folder, as with every other group.
+- **D-16 — Page-local job, not an API job.** The map job runs through the
+  page's status-banner job pattern (R-5) — it is *not* a `/api/v1`
+  resource in this phase. Exposing map generation to external apps is a
+  future additive extension alongside WB-043.
+- **D-17 — Container reachability.** World Builder runs in Podman;
+  ComfyUI binds host loopback. Env plumbing follows the narrative_engine
+  pattern: `COMFYUI_BASE_URL` defaults to
+  `http://host.containers.internal:8188`, set in `run-podman.sh` /
+  compose env. An unreachable backend surfaces per the WB-020 posture
+  (clear offline note, no retry spiral, no auto-start).
+- **D-18 — Code home.** The ported ComfyUI client + graph builder live in
+  `engine/comfy/` (world-builder has no `services/` package);
+  `engine/mapgen.py` holds prompt assembly (R-2) and the grid overlay
+  (R-3). PIL joins the container deps for the overlay.
+- **D-19 — Tests.** The fake ComfyUI server ports as
+  `tests/fake_comfy_server.py` (npc_maker's pattern); R-7.3/R-8.7 run the
+  real client code against it.
+

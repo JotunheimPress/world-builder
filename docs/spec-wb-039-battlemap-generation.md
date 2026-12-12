@@ -144,3 +144,49 @@ rather than starting from the bare R-4 contract.
 
 Acceptance A-1 extends accordingly: all R-7 **and R-8** offline tests
 pass.
+
+## R-9 — Alignment amendment (2026-12-09): WB-040/041/042 integration
+
+Design amendment D-13–D-19 in `design-wb-039-battlemap-generation.md`.
+Where R-9 conflicts with R-1–R-8, R-9 wins.
+
+- **R-9.1 — Build row (refines R-1).** The Confirm stage's single
+  `wb-build` button (`appcode/wb.py`) renders as `Build:` + two buttons,
+  `Map` and `3D Scene`. "3D Scene" keeps `_send_to_builder` unchanged
+  (including the WB-036 stale-build poll filter). Each button disables
+  independently; a map failure never touches the 3D path (R-1.3 stands).
+- **R-9.2 — One GPU lock (refines R-8.4).** The map draw holds the same
+  process-wide lock as creator model calls — one shared `asyncio.Lock`
+  ported from npc_maker's `services/gpu.py` shape, replacing any
+  second-lock plan. Map waits behind an in-flight interview step and vice
+  versa; `appcode/bff/creator.py`'s `_STEP_LOCK` joins this regime.
+- **R-9.3 — Artifact conventions (refines R-6).** The battlemap saves to
+  `<project_dir>/map/<slug>-<stamp>.png` with its provenance JSON beside
+  it (R-8.5). It is a first-class Files-tree group, **not** a
+  `drawio/map-N.png` twin (WB-041's twins remain derived snapshots of the
+  plan pane export). Project deletion removes `map/` with the folder.
+- **R-9.4 — Page-local job (refines R-5).** The map job uses the page's
+  status-banner job pattern (submit → disabled-with-progress → done or
+  error). It is not a `/api/v1` resource in this phase; external map
+  generation is future additive work (alongside WB-043).
+- **R-9.5 — Backend reachability (new).** `COMFYUI_BASE_URL` joins the
+  container env (default `http://host.containers.internal:8188`, the
+  narrative_engine pattern) in `run-podman.sh`/compose. An unreachable
+  backend shows the WB-020 offline note; no retry spiral, no auto-start,
+  the rest of World Builder unaffected (R-4.4 stands).
+- **R-9.6 — Code layout (refines R-4/R-8).** The ported npc_maker ComfyUI
+  client + graph builder live in `engine/comfy/`
+  (`client.py`, `graphs.py`, workflow template); `engine/mapgen.py` holds
+  prompt assembly (`build_map_prompt`, R-2.7) and the grid overlay
+  (R-3.1). `pillow` is added to the container dependencies for the
+  overlay only.
+- **R-9.7 — Tests (extends R-7/R-8.7).** The fake ComfyUI server ports as
+  `tests/fake_comfy_server.py`; the offline suite runs the real
+  `engine/comfy/` client against it (submit/poll/fetch, pre-flight
+  missing-file + fallback, cancel/interrupt, lost-job detection,
+  degraded-unreachable). R-7.1/R-7.2 (assembly + grid geometry) and
+  R-7.4 (UI row) are unchanged in substance.
+
+A-1 extends again: all R-7, R-8 and R-9 offline tests pass. A-2 is
+unchanged (owner live run from the Wizard's Study lineage).
+
