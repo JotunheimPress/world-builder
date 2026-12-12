@@ -24,6 +24,7 @@ from PIL import Image
 INSTALLED = {
     "CheckpointLoaderSimple": ("ckpt_name", ["juggernautXL_ragnarokBy.safetensors"]),
     "LoraLoader": ("lora_name", ["sdxl_dnd_battlemap_lora.safetensors"]),
+    "ControlNetLoader": ("control_net_name", ["control-canny-sdxl-fp16.safetensors"]),
     "UNETLoader": ("unet_name", ["flux-2-klein-4b.safetensors", "z_image_turbo_bf16.safetensors"]),
     "CLIPLoader": ("clip_name", ["qwen_3_4b.safetensors"]),
     "VAELoader": ("vae_name", ["ae.safetensors", "flux2-vae.safetensors"]),
@@ -38,6 +39,7 @@ class State:
     hold: bool = False                  # jobs never finish until interrupted
     jobs: dict = field(default_factory=dict)     # prompt_id -> {graph, looks, state}
     graphs: list = field(default_factory=list)   # every graph queued, in order
+    uploads: dict = field(default_factory=dict)  # uploaded name -> bytes length
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def reset(self):
@@ -82,6 +84,17 @@ async def prompt(request: Request):
         STATE.jobs[pid] = {"graph": body["prompt"], "looks": 0, "state": "running"}
         STATE.graphs.append(body["prompt"])
     return {"prompt_id": pid, "number": len(STATE.graphs)}
+
+
+@app.post("/upload/image")
+async def upload_image(request: Request):
+    form = await request.form()
+    f = form.get("image")
+    name = getattr(f, "filename", "upload.png") or "upload.png"
+    data = await f.read()
+    with STATE.lock:
+        STATE.uploads[name] = len(data)
+    return {"name": name, "subfolder": ""}
 
 
 @app.get("/queue")

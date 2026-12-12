@@ -190,3 +190,43 @@ Where R-9 conflicts with R-1–R-8, R-9 wins.
 A-1 extends again: all R-7, R-8 and R-9 offline tests pass. A-2 is
 unchanged (owner live run from the Wizard's Study lineage).
 
+## R-10 — ControlNet conditioning (amendment 2026-12-12): layout from geometry
+
+Live-run findings (owner review of the first battlemaps): prompt-only
+conditioning cannot hold a top-down orthographic composition — the object
+sentences pull the model toward a perspective room interior ("flattened
+dollhouse"), and with the sentences removed the model invents an unrelated
+building. The layout must come from geometry.
+
+- **R-10.1 — Control image: the project's drawio plan PNG.** The control
+  sketch is the project's newest `drawio/*.png` snapshot (the WB-041 twin —
+  the plan view the owner already accepted), uploaded to ComfyUI per job
+  (`POST /upload/image`). A project without a drawio PNG falls back to the
+  prose-only path (R-2 assembly unchanged) with the fallback recorded in
+  the provenance JSON.
+- **R-10.2 — ControlNet model, env-configured.** `WB_MAP_CONTROLNET` names
+  the control-net file (ComfyUI `ControlNetLoader`); `WB_MAP_CONTROL_STRENGTH`
+  (default 0.75) scales `ControlNetApply`. Pre-flight checks the file
+  (R-8.1 discipline). Unset = prose-only path.
+- **R-10.3 — Prompt simplification under control.** With a control image,
+  the object sentences are dropped (the sketch carries placement; the
+  sentences fight it) — the prompt keeps the verbatim seed, atmosphere
+  phrases, and the style suffix.
+- **R-10.4 — Strict guard.** The style suffix gains the single-room guard:
+  exactly one room, a single enclosed area, nothing outside the walls, no
+  additional rooms or buildings — the owner's "only what is asked for"
+  rule, in both the prose-only and control paths.
+- **R-10.5 — Grid ghosting accepted, watched.** The drawio PNG carries its
+  own grid layer; at moderate strength it may ghost into the art. Accepted
+  for phase 1; if it proves intrusive, the fallback is a grid-free control
+  sketch rendered from the scene JSON (deferred, not built now).
+- **R-10.6 — Provenance.** The provenance JSON records the controlnet
+  model, strength, and the control image's project-relative path.
+- **R-10.7 — Tests.** Control-graph shape (LoadImage → ControlNetLoader →
+  ControlNetApply → KSampler); the fake ComfyUI server gains
+  `/upload/image` and a ControlNetLoader entry; the offline client suite
+  runs the upload + control happy path and the no-drawio fallback.
+
+A-1 extends: all R-7/R-8/R-9/R-10 offline tests pass. A-2 unchanged.
+
+

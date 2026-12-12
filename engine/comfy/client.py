@@ -23,6 +23,7 @@ import httpx
 DEFAULT_URL = "http://host.containers.internal:8188"
 KINDS = {"checkpoints": ("CheckpointLoaderSimple", "ckpt_name"),
          "loras": ("LoraLoader", "lora_name"),
+         "controlnet": ("ControlNetLoader", "control_net_name"),
          "diffusion_models": ("UNETLoader", "unet_name"),
          "text_encoders": ("CLIPLoader", "clip_name"),
          "vae": ("VAELoader", "vae_name")}
@@ -168,6 +169,21 @@ class ComfyClient:
         if not out:
             raise ComfyError("ComfyUI finished without a picture")
         return out
+
+    async def upload_image(self, data: bytes, name: str) -> str:
+        """Upload `data` as `name` (overwrites); returns the LoadImage
+        reference (subfolder-prefixed when ComfyUI answers one)."""
+        r = await self._call("POST", "/upload/image",
+                             files={"image": (name, data, "image/png")},
+                             data={"overwrite": "true"})
+        if r.status_code >= 400:
+            raise ComfyError(f"image upload failed: HTTP {r.status_code}")
+        try:
+            info = r.json()
+        except ValueError:
+            raise ComfyError("image upload failed: unreadable response") from None
+        sub = info.get("subfolder") or ""
+        return (sub + "/" if sub else "") + (info.get("name") or name)
 
     async def interrupt(self, prompt_id: str) -> None:
         """Stop `prompt_id`: taken off the queue if it waits, interrupted if it is drawing (ComfyUI only

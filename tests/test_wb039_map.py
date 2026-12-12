@@ -101,6 +101,18 @@ class AssemblyTests(unittest.TestCase):
                            if o.get("type") not in ("window", "fireplace")]
         out = mapgen.build_map_prompt(PROMPT, {"rooms": [room]})
         self.assertIn("in dim lamplight", out)
+    def test_strict_guard_in_suffix(self):
+        """R-10.4 — the single-room guard."""
+        self.assertIn("Exactly one room", self.out)
+        self.assertIn("no additional rooms or buildings", self.out)
+
+    def test_objects_flag_drops_sentences(self):
+        """R-10.3 — under ControlNet the sketch carries placement."""
+        out = mapgen.build_map_prompt(PROMPT, SCENE, "", objects=False)
+        self.assertNotIn("The room contains", out)
+        self.assertIn("Top-down view", out)
+        self.assertIn("has a cheery fire burning on the hearth", out)
+
 
     def test_is_pure(self):
         self.assertEqual(mapgen.build_map_prompt(PROMPT, SCENE),
@@ -222,7 +234,7 @@ class ClientTests(unittest.TestCase):
         import asyncio
 
         async def run():
-            c = self._client()
+            c = _fake_client()
             profile = graphs.map_profile()
             await c.check(needs(profile))
             pid = await c.queue(build(profile, "a map", "bad", 1))
@@ -240,7 +252,7 @@ class ClientTests(unittest.TestCase):
         from engine.comfy import NotInstalled
 
         async def run():
-            c = self._client()
+            c = _fake_client()
             await c.check({"checkpoints": "not_there.safetensors"})
 
         with self.assertRaises(NotInstalled):
@@ -250,7 +262,7 @@ class ClientTests(unittest.TestCase):
         import asyncio
 
         async def run():
-            c = self._client()
+            c = _fake_client()
             fake.STATE.refuse = "nope"
             try:
                 await c.queue({"1": {}})
@@ -267,7 +279,7 @@ class ClientTests(unittest.TestCase):
         import asyncio
 
         async def run():
-            c = self._client()
+            c = _fake_client()
             fake.STATE.hold = True
             pid = await c.queue(build(graphs.map_profile(), "x", "", 3))
             try:
@@ -284,7 +296,7 @@ class ClientTests(unittest.TestCase):
         import asyncio
 
         async def run():
-            c = self._client()
+            c = _fake_client()
             pid = await c.queue(build(graphs.map_profile(), "x", "", 4))
             fake.STATE.jobs[pid]["lost"] = True
             await c.wait(pid)
@@ -316,6 +328,53 @@ class BuildRowTests(unittest.TestCase):
             self.assertIn(needle, src)
         self.assertIn("self._generate_map()", src)
         self.assertIn("Map().generate(", src)
+
+
+def _fake_client():
+    return ComfyClient(base_url="http://fake", poll_s=0.01,
+                       transport=httpx.ASGITransport(app=fake.app))
+
+
+class ControlTests(unittest.TestCase):
+    """R-10 — the ControlNet variant (layout from the drawio plan PNG)."""
+
+    def test_control_graph_shape(self):
+        profile = {**graphs.map_profile(),
+                   "controlnet": "control-canny-sdxl-fp16.safetensors"}
+        self.assertEqual(needs(profile)["controlnet"],
+                         "control-canny-sdxl-fp16.safetensors")
+        graph = graphs.build_control(profile, "a map", "bad", 11, "ctrl.png")
+        self.assertEqual(graph["9"]["class_type"], "LoadImage")
+        self.assertEqual(graph["9"]["inputs"]["image"], "ctrl.png")
+        self.assertEqual(graph["9c"]["inputs"]["control_net_name"],
+                         profile["controlnet"])
+        self.assertEqual(graph["ca"]["class_type"], "ControlNetApplyAdvanced")
+        self.assertEqual(graph["ca"]["inputs"]["strength"],
+                         profile["control_strength"])
+        self.assertEqual(graph["5"]["inputs"]["positive"], ["ca", 0])
+        self.assertEqual(graph["5"]["inputs"]["negative"], ["ca", 1])
+
+    def test_build_control_requires_controlnet(self):
+        with self.assertRaises(GraphError):
+            graphs.build_control(graphs.map_profile(), "x", "", 1, "c.png")
+
+    def test_control_upload_and_queue(self):
+        import asyncio
+
+        async def run():
+            c = _fake_client()
+            profile = {**graphs.map_profile(),
+                       "controlnet": "control-canny-sdxl-fp16.safetensors"}
+            installed = await c.check(graphs.needs(profile))
+            ref = await c.upload_image(b"fake-png-bytes", "ctrl-test.png")
+            self.assertEqual(ref, "ctrl-test.png")
+            self.assertEqual(fake.STATE.uploads["ctrl-test.png"], 14)
+            pid = await c.queue(graphs.build_control(
+                profile, "a map", "bad", 12, ref, installed))
+            pics = await c.wait(pid)
+            return len(pics)
+
+        self.assertEqual(asyncio.run(run()), 1)
 
 
 if __name__ == "__main__":

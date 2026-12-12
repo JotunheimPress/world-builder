@@ -92,19 +92,23 @@ def style_suffix(room: dict) -> str:
             "for a table-top gaming session, drawn as fantasy cartography in "
             "color. The floor fills the whole frame as seen from above; "
             "furniture and objects are viewed from directly overhead; walls "
-            "appear only as the room's outer boundary. No first-person view, "
-            "no ceiling, no horizon.")
+            "appear only as the room's outer boundary. Exactly one room — a "
+            "single enclosed area; nothing outside the walls; no additional "
+            "rooms or buildings. No first-person view, no ceiling, no horizon.")
 
 
-def build_map_prompt(prompt: str, scene: dict, map_notes: str = "") -> str:
+def build_map_prompt(prompt: str, scene: dict, map_notes: str = "",
+                     objects: bool = True) -> str:
     """R-2.1/R-2.7 — the assembled battlemap prompt. `scene` is the resolved
     scene JSON (schema v1, one room); `prompt` is the generation prompt,
-    verbatim; `map_notes` is appended verbatim last (empty means omitted)."""
+    verbatim; `map_notes` is appended verbatim last (empty means omitted).
+    `objects=False` (R-10.3) drops the object sentences — under ControlNet
+    the sketch carries placement, and the prose fights it."""
     room = scene["rooms"][0]
     by_id = {o.get("id"): o for o in room.get("objects") or []}
     parts = [prompt.strip()]
     sentences = [_object_sentence(o, room, by_id)
-                 for o in room.get("objects") or []]
+                 for o in room.get("objects") or []] if objects else []
     if sentences:
         parts.append("The room contains " + "; ".join(sentences) + ".")
     parts.append(_light_phrase(room))

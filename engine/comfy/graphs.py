@@ -55,6 +55,9 @@ def map_profile() -> dict:
         "scheduler": os.environ.get("WB_MAP_SCHEDULER", "karras"),
         "lora": os.environ.get("WB_MAP_LORA", ""),
         "lora_strength": float(os.environ.get("WB_MAP_LORA_STRENGTH", "1.0")),
+        "controlnet": os.environ.get("WB_MAP_CONTROLNET", ""),
+        "control_strength": float(os.environ.get("WB_MAP_CONTROL_STRENGTH",
+                                                 "0.75")),
     }
 
 
@@ -88,6 +91,8 @@ def needs(profile: dict, installed: dict | None = None) -> dict:
     out = {LOADER[family]: ckpt}
     if profile.get("lora"):
         out["loras"] = profile["lora"]
+    if profile.get("controlnet"):
+        out["controlnet"] = profile["controlnet"]
     if family == "zimage":
         out[TEXT_ENCODERS], out[VAES] = ZIMAGE_TEXT_ENCODER, ZIMAGE_VAE
     elif family == "flux2":
@@ -164,6 +169,32 @@ def _with_lora(graph: dict, lora_name: str, strength: float) -> dict:
         if isinstance(clip, list) and clip[0] == "1":
             g[node]["inputs"]["clip"] = ["1l", 1]
     return g
+
+
+def build_control(profile: dict, positive: str, negative: str, seed: int,
+                  control_image: str, installed: dict | None = None) -> dict:
+    """The ControlNet variant (WB-039 R-10): the control image — the
+    project's drawio plan PNG, already uploaded — carries the layout, so
+    the sampler's conditioning flows through ControlNetApply. `profile`
+    must carry a non-empty `controlnet` (pre-flight checks the file)."""
+    if not profile.get("controlnet"):
+        raise GraphError("build_control: profile has no controlnet")
+    base = build(profile, positive, negative, seed, 1, installed)
+    base["9"] = {"class_type": "LoadImage",
+                 "inputs": {"image": control_image, "upload": "image"}}
+    base["9c"] = {"class_type": "ControlNetLoader",
+                  "inputs": {"control_net_name": profile["controlnet"]}}
+    base["ca"] = {"class_type": "ControlNetApplyAdvanced",
+                  "inputs": {"positive": base["5"]["inputs"]["positive"],
+                             "negative": base["5"]["inputs"]["negative"],
+                             "control_net": ["9c", 0],
+                             "image": ["9", 0],
+                             "strength": profile["control_strength"],
+                             "start_percent": 0.0,
+                             "end_percent": 1.0}}
+    base["5"]["inputs"]["positive"] = ["ca", 0]
+    base["5"]["inputs"]["negative"] = ["ca", 1]
+    return base
 
 
 def _non_sdxl(family, profile, files, positive, negative, seed, w, h, steps, cfg):

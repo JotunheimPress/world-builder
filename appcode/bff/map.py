@@ -52,21 +52,42 @@ class Map:
             yield {"type": "error", "error": f"the scene isn't valid: {e}"}
             return
         room = model.rooms[0]
-        text = mapgen.build_map_prompt(prompt, scene, notes or "")
+        profile = graphs.map_profile()
+        proj0 = project_dir or userdata.mint_project_dir(title)
+        control_png = None
+        if profile["controlnet"]:
+            d = userdata.project_path(proj0) / "drawio"
+            pngs = sorted(d.glob("*.png"), key=lambda p: p.stat().st_mtime,
+                          reverse=True) if d.is_dir() else []
+            control_png = pngs[0] if pngs else None
+        text = mapgen.build_map_prompt(prompt, scene, notes or "",
+                                       objects=control_png is None)
         yield {"type": "start", "kind": "map"}
         _DRAWING = True
         t0 = time.monotonic()
         try:
             draw_seed = (int(seed) % 2 ** 32 if seed is not None
                          else random.randrange(2 ** 32))
-            profile = graphs.map_profile()
             client = ComfyClient(timeout=30.0)
+            use_control = control_png is not None
+            reqs = graphs.needs(profile) if use_control else {
+                k: v for k, v in graphs.needs(profile).items()
+                if k != "controlnet"}
 
             async def draw() -> str:
                 async with gpu.turn():
-                    installed = await client.check(graphs.needs(profile))
-                    graph = graphs.build(profile, text, profile["negative"],
-                                         draw_seed, 1, installed)
+                    installed = await client.check(reqs)
+                    if use_control:
+                        ref = await client.upload_image(
+                            control_png.read_bytes(),
+                            f"{proj0}-map-control.png")
+                        graph = graphs.build_control(
+                            profile, text, profile["negative"], draw_seed,
+                            ref, installed)
+                    else:
+                        graph = graphs.build(profile, text,
+                                             profile["negative"],
+                                             draw_seed, 1, installed)
                     pid = await client.queue(graph)
                     try:
                         pics = await client.wait(
@@ -82,8 +103,14 @@ class Map:
                                       "checkpoint": profile["checkpoint"]},
                             "workflow": "comfyui-direct", "prompt_id": pid,
                             "created_at": datetime.now(timezone.utc).isoformat()}
-                    proj = project_dir or userdata.mint_project_dir(title)
-                    path = userdata.save_map(proj, title or model.name,
+                    if use_control:
+                        prov["controlnet"] = {
+                            "model": profile["controlnet"],
+                            "strength": profile["control_strength"],
+                            "control_image":
+                                str(control_png.relative_to(
+                                    userdata.user_root()))}
+                    path = userdata.save_map(proj0, title or model.name,
                                              png, prov)
                     return str(path.relative_to(userdata.user_root()))
 
