@@ -398,6 +398,48 @@ class SketchTests(unittest.TestCase):
                                                style="numbers"))
 
 
+class AssembleTests(unittest.TestCase):
+    """WB-044 D-4 — composed battlemap: deterministic assembly."""
+
+    ICON = bytes.fromhex(
+        "89504e470d0a1a0a0000000d49484452000000100000001008060000"
+        "1ff3ff610000001b49444154789c63fcffff3f0304ff0134c2fc"
+        "ccf017d0040ff9e90000000049454e44ae426082")
+
+    def _icon(self):
+        from PIL import Image
+
+        import io
+
+        buf = io.BytesIO()
+        Image.new("RGBA", (16, 16), (180, 60, 40, 255)).save(buf, "PNG")
+        return buf.getvalue()
+
+    def test_assembly_is_deterministic_and_uses_icons(self):
+        import io
+
+        from PIL import Image
+
+        icons = {"table": self._icon()}
+        a = mapgen.assemble_battlemap(SCENE, icons)
+        self.assertEqual(a, mapgen.assemble_battlemap(SCENE, icons))
+        img = Image.open(io.BytesIO(a))
+        self.assertEqual(img.size, (1024, 1024))
+        # an icon pasted changes the output vs the no-icon (placeholder) run
+        self.assertNotEqual(a, mapgen.assemble_battlemap(SCENE, {}))
+
+    def test_floor_tile_changes_the_floor(self):
+        from PIL import Image
+
+        import io
+
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 64), (120, 90, 60)).save(buf, "PNG")
+        with_tile = mapgen.assemble_battlemap(SCENE, {}, floor_tile=buf.getvalue())
+        without = mapgen.assemble_battlemap(SCENE, {})
+        self.assertNotEqual(with_tile, without)
+
+
 class BuildRowTests(unittest.TestCase):
     """R-9.1 — the Confirm row renders Map + 3D Scene + Map notes, wired."""
 
@@ -437,6 +479,14 @@ class ControlTests(unittest.TestCase):
     def test_build_control_requires_controlnet(self):
         with self.assertRaises(GraphError):
             graphs.build_control(graphs.map_profile(), "x", "", 1, "c.png")
+
+    def test_img2img_keeps_sampler_wired(self):
+        profile = graphs.map_profile()
+        graph = graphs.build_img2img(profile, "a map", "bad", 13, "p.png", 0.45)
+        self.assertEqual(graph["9e"]["class_type"], "VAEEncode")
+        self.assertEqual(graph["9e"]["inputs"]["vae"], ["1", 2])
+        self.assertEqual(graph["5"]["inputs"]["latent_image"], ["9e", 0])
+        self.assertEqual(graph["5"]["inputs"]["denoise"], 0.45)
 
     def test_control_upload_and_queue(self):
         import asyncio

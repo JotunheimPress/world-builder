@@ -154,6 +154,22 @@ def build(profile: dict, positive: str, negative: str, seed: int, batch: int = 1
                      w, h, steps, cfg)
 
 
+def build_img2img(profile: dict, positive: str, negative: str, seed: int,
+                  image_ref: str, denoise: float,
+                  installed: dict | None = None) -> dict:
+    """img2img (WB-044 phase 0): keep the control image's composition and
+    re-texture it at `denoise`. The image encodes through the checkpoint's
+    own VAE; the sampler starts from that latent."""
+    base = build(profile, positive, negative, seed, 1, installed)
+    base["9"] = {"class_type": "LoadImage",
+                 "inputs": {"image": image_ref, "upload": "image"}}
+    base["9e"] = {"class_type": "VAEEncode",
+                  "inputs": {"pixels": ["9", 0], "vae": ["1", 2]}}
+    base["5"]["inputs"]["latent_image"] = ["9e", 0]
+    base["5"]["inputs"]["denoise"] = denoise
+    return base
+
+
 def _with_lora(graph: dict, lora_name: str, strength: float) -> dict:
     """Insert a LoraLoader between the checkpoint's MODEL/CLIP outputs and
     their consumers (WB_MAP_LORA, WB-039). Node id `1l`; the KSampler reads

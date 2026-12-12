@@ -273,28 +273,104 @@ def label_map(png: bytes, scene: dict, frame: str = "frame",
     return buf.getvalue()
 
 
+def _grid_cells(size_x_m: float, size_z_m: float) -> tuple:
+    return (max(1, round(_feet(size_x_m) / 5)),
+            max(1, round(_feet(size_z_m) / 5)))
+
+
+def _draw_grid_rect(d, l: float, t: float, rw: float, rh: float,
+                    size_x_m: float, size_z_m: float,
+                    line=(30, 30, 30, 64)) -> None:
+    """The 5-foot grid inside one rectangle (cells across = room feet/5)."""
+    cols, rows = _grid_cells(size_x_m, size_z_m)
+    for i in range(1, cols):
+        x = l + rw * i / cols
+        d.line([(x, t), (x, t + rh)], fill=line, width=1)
+    for j in range(1, rows):
+        y = t + rh * j / rows
+        d.line([(l, y), (l + rw, y)], fill=line, width=1)
+
+
 def draw_grid(png: bytes, size_x_m: float, size_z_m: float) -> bytes:
-    """R-3.1/R-3.2 — the programmatic 5-foot grid: `round(room_feet / 5)`
-    cells across (x) and down (z), thin low-opacity lines. Deterministic:
-    the same PNG and room size answer byte-identical output."""
+    """R-3.1/R-3.2 — the programmatic 5-foot grid over a full-frame map."""
     import io
 
     from PIL import Image, ImageDraw
 
     img = Image.open(io.BytesIO(png)).convert("RGBA")
     w, h = img.size
-    cols = max(1, round(_feet(size_x_m) / 5))
-    rows = max(1, round(_feet(size_z_m) / 5))
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(overlay)
-    line = (30, 30, 30, 64)
-    for i in range(1, cols):
-        x = round(w * i / cols)
-        d.line([(x, 0), (x, h)], fill=line, width=1)
-    for j in range(1, rows):
-        y = round(h * j / rows)
-        d.line([(0, y), (w, y)], fill=line, width=1)
+    _draw_grid_rect(ImageDraw.Draw(overlay), 0, 0, w, h, size_x_m, size_z_m)
     out = Image.alpha_composite(img, overlay).convert("RGB")
     buf = io.BytesIO()
     out.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def assemble_battlemap(scene: dict, icons: dict, px: int = 1024,
+                       floor_tile: bytes | None = None) -> bytes:
+    """WB-044 D-4 — the composed battlemap: floor tile, exact 5-ft grid,
+    walls with door gaps and window marks, then the library icons pasted
+    at their resolved positions and world footprints. Everything here is
+    deterministic code — the model's only contributions are the icons and
+    the floor tile. Use `label_map(frame='sketch')` for the labeled twin:
+    same geometry, so chips sit exactly on the icons."""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    room = scene["rooms"][0]
+    sx, sz = float(room["size"]["x"]), float(room["size"]["z"])
+    img = Image.new("RGB", (px, px), (238, 230, 211))       # parchment margin
+    d = ImageDraw.Draw(img)
+    l, t, rw, rh = sketch_geometry(scene, px)
+    # floor: the tile tiled across the room rect (clipped to it)
+    floor = Image.new("RGB", (round(rw), round(rh)), (222, 208, 180))
+    if floor_tile:
+        tile = Image.open(io.BytesIO(floor_tile)).convert("RGB")
+        for ty in range(0, floor.height, tile.height):
+            for tx in range(0, floor.width, tile.width):
+                floor.paste(tile, (tx, ty))
+    img.paste(floor, (round(l), round(t)))
+    # walls
+    wall = max(4, round(min(rw, rh) * 0.03))
+    d.rectangle([l, t, l + rw, t + rh], outline=(56, 40, 30), width=wall)
+    d2 = ImageDraw.Draw(img)
+    for obj in room.get("objects") or []:
+        typ = (obj.get("type") or "")
+        mount = obj.get("mount") or {}
+        pos = obj.get("position") or {}
+        sc = obj.get("scale") or {}
+        cx = l + (float(pos.get("x", 0.0)) / sx) * rw
+        cy = t + (float(pos.get("z", 0.0)) / sz) * rh
+        fw = max(6.0, min(float(sc.get("x", 1.0)) * 0.6 * (rw / sx), rw * 0.4))
+        fh = max(6.0, min(float(sc.get("z", 1.0)) * 0.6 * (rh / sz), rh * 0.4))
+        if typ in ("door", "window") and str(mount.get("anchor", "")).startswith("wall_"):
+            # cut the wall band and mark the feature
+            d2.rectangle([cx - fw / 2 - wall, cy - fh / 2 - wall,
+                          cx + fw / 2 + wall, cy + fh / 2 + wall],
+                         fill=(238, 230, 211))
+            color = (146, 104, 58) if typ == "door" else (176, 205, 224)
+            d2.rectangle([cx - fw / 2, cy - fh / 2,
+                          cx + fw / 2, cy + fh / 2], fill=color,
+                         outline=(56, 40, 30), width=2)
+            continue
+        icon = icons.get(typ)
+        if icon is None:
+            d2.rectangle([cx - fw / 2, cy - fh / 2,
+                          cx + fw / 2, cy + fh / 2],
+                         fill=(170, 170, 170), outline=(0, 0, 0), width=2)
+            continue
+        im = Image.open(io.BytesIO(icon)).convert("RGBA")
+        f = min(fw / im.width, fh / im.height, 3.0)   # never over-scale
+        im = im.resize((max(1, round(im.width * f)),
+                        max(1, round(im.height * f))), Image.LANCZOS)
+        img.paste(im, (round(cx - im.width / 2), round(cy - im.height / 2)),
+                  im)
+    # the exact grid, drawn over the room only
+    overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    _draw_grid_rect(ImageDraw.Draw(overlay), l, t, rw, rh, sx, sz)
+    img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
     return buf.getvalue()
