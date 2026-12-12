@@ -11,10 +11,10 @@ from __future__ import annotations
 FT_PER_M = 3.28084
 
 _LIGHT_PHRASES = (
-    ("fireplace", "with a cheery fire burning on the hearth"),
-    ("torch", "lit by wall torches"),
-    ("sconce", "lit by wall torches"),
-    ("chandelier", "under a glowing chandelier"),
+    ("fireplace", "has a cheery fire burning on the hearth"),
+    ("torch", "is lit by wall torches"),
+    ("sconce", "is lit by wall torches"),
+    ("chandelier", "sits under a glowing chandelier"),
 )
 
 
@@ -75,8 +75,7 @@ def _light_phrase(room: dict) -> str:
     types = {(o.get("type") or "").lower() for o in room.get("objects") or []}
     for kind, phrase in _LIGHT_PHRASES:
         if any(kind in t for t in types if t):
-            return f"The room is {phrase}" if kind != "fireplace" \
-                else f"The room {phrase}"
+            return f"The room {phrase}"
     if any("window" in t for t in types if t):
         return "The room is in daylight"
     return "The room is in dim lamplight"

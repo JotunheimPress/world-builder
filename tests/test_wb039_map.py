@@ -80,7 +80,7 @@ class AssemblyTests(unittest.TestCase):
 
     def test_light_phrase_from_typed_fixture(self):
         # the stove is typed fireplace -> cheery fire phrase (overrides window)
-        self.assertIn("with a cheery fire burning on the hearth", self.out)
+        self.assertIn("has a cheery fire burning on the hearth", self.out)
 
     def test_style_suffix_converts_meters_to_feet(self):
         self.assertIn("map of a 26 by 20 foot room", self.out)
@@ -175,6 +175,20 @@ class GraphTests(unittest.TestCase):
         self.assertEqual(list(needs(profile)), ["checkpoints"])
         with self.assertRaises(GraphError):
             build({**profile, "family": "nope"}, "x", "", 1)
+
+    def test_sd15_graph_uses_plain_text_encode(self):
+        """SD1.5-class checkpoints (AbsoluteReality) refuse CLIPTextEncodeSDXL
+        — the live-run finding, 2026-12-12."""
+        profile = {**graphs.map_profile(), "family": "sd15"}
+        graph = build(profile, "a map", "bad", 7)
+        self.assertEqual(graph["2"]["class_type"], "CLIPTextEncode")
+        self.assertEqual(graph["2"]["inputs"]["text"], "a map")
+        self.assertEqual(graph["3"]["inputs"]["text"], "bad")
+        self.assertEqual(graph["1"]["inputs"]["ckpt_name"], profile["checkpoint"])
+        # CheckpointLoaderSimple outputs: 0=MODEL, 1=CLIP, 2=VAE — the live
+        # refusal of 2026-12-12 was a CLIP input linked to output 0.
+        self.assertEqual(graph["2"]["inputs"]["clip"], ["1", 1])
+        self.assertEqual(graph["6"]["inputs"]["vae"], ["1", 2])
 
 
 class ClientTests(unittest.TestCase):

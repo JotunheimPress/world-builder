@@ -6,6 +6,8 @@ text to image, no LoRAs, no img2img, one image per run. Node ids and wiring
 are kept as there, so a test can compare the two on the same input.
 
   sdxl    CheckpointLoaderSimple, CLIPTextEncodeSDXL both ways, KSampler, the profile's negative
+  sd15    CheckpointLoaderSimple, CLIPTextEncode both ways, EmptyLatentImage, KSampler — for
+          SD1.5-class checkpoints (AbsoluteReality etc.), which CLIPTextEncodeSDXL refuses
   zimage  UNETLoader + CLIPLoader(lumina2, qwen_3_4b) + VAELoader(ae), ModelSamplingAuraFlow shift 3,
           EmptySD3LatentImage, KSampler; CFG 1 never reads a negative, so it is sent empty
   flux2   UNETLoader + CLIPLoader(flux2) + VAELoader, CFGGuider with a zeroed negative (Klein distilled)
@@ -26,7 +28,8 @@ FLUX2_VAES = ("flux2-vae.safetensors", "full_encoder_small_decoder.safetensors")
 PREFIX = "world_builder_map"
 
 # The kinds of model file ComfyUI lists (client.KINDS), and which kind each family's model is.
-LOADER = {"sdxl": "checkpoints", "zimage": "diffusion_models", "flux2": "diffusion_models"}
+LOADER = {"sdxl": "checkpoints", "sd15": "checkpoints",
+          "zimage": "diffusion_models", "flux2": "diffusion_models"}
 TEXT_ENCODERS = "text_encoders"
 VAES = "vae"
 
@@ -102,12 +105,17 @@ def build(profile: dict, positive: str, negative: str, seed: int, batch: int = 1
     steps = int(profile["steps"])
     cfg = float(profile["cfg"])
     files = needs(profile, installed)
-    if family == "sdxl":
-        def enc(text):
-            return {"class_type": "CLIPTextEncodeSDXL",
-                    "inputs": {"width": w, "height": h, "crop_w": 0,
-                               "crop_h": 0, "text_g": text, "text_l": text,
-                               "clip": ["1", 0]}}
+    if family in ("sdxl", "sd15"):
+        if family == "sd15":
+            def enc(text):
+                return {"class_type": "CLIPTextEncode",
+                        "inputs": {"text": text, "clip": ["1", 1]}}
+        else:
+            def enc(text):
+                return {"class_type": "CLIPTextEncodeSDXL",
+                        "inputs": {"width": w, "height": h, "crop_w": 0,
+                                   "crop_h": 0, "text_g": text, "text_l": text,
+                                   "clip": ["1", 1]}}
         return {
             "1": {"class_type": "CheckpointLoaderSimple",
                   "inputs": {"ckpt_name": files["checkpoints"]}},
