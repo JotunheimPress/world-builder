@@ -23,6 +23,7 @@ from PIL import Image
 
 INSTALLED = {
     "CheckpointLoaderSimple": ("ckpt_name", ["juggernautXL_ragnarokBy.safetensors"]),
+    "LoraLoader": ("lora_name", ["sdxl_dnd_battlemap_lora.safetensors"]),
     "UNETLoader": ("unet_name", ["flux-2-klein-4b.safetensors", "z_image_turbo_bf16.safetensors"]),
     "CLIPLoader": ("clip_name", ["qwen_3_4b.safetensors"]),
     "VAELoader": ("vae_name", ["ae.safetensors", "flux2-vae.safetensors"]),

@@ -33,8 +33,9 @@ LOADER = {"sdxl": "checkpoints", "sd15": "checkpoints",
 TEXT_ENCODERS = "text_encoders"
 VAES = "vae"
 
-_NEGATIVE = ("blurry, low quality, watermark, text, cartoon, top-down blueprint "
-             "lines, grid lines, isometric")
+_NEGATIVE = ("blurry, low quality, watermark, text, cartoon, "
+             "perspective view, interior view, first-person view, walls, "
+             "ceiling, room interior, isometric, photorealistic, people")
 
 
 def map_profile() -> dict:
@@ -52,6 +53,8 @@ def map_profile() -> dict:
         "cfg": float(os.environ.get("WB_MAP_CFG", "7.0")),
         "sampler": os.environ.get("WB_MAP_SAMPLER", "dpmpp_2m"),
         "scheduler": os.environ.get("WB_MAP_SCHEDULER", "karras"),
+        "lora": os.environ.get("WB_MAP_LORA", ""),
+        "lora_strength": float(os.environ.get("WB_MAP_LORA_STRENGTH", "1.0")),
     }
 
 
@@ -83,6 +86,8 @@ def needs(profile: dict, installed: dict | None = None) -> dict:
     if family not in LOADER:
         raise GraphError(f"model.family: {family!r} isn't one World Builder draws with")
     out = {LOADER[family]: ckpt}
+    if profile.get("lora"):
+        out["loras"] = profile["lora"]
     if family == "zimage":
         out[TEXT_ENCODERS], out[VAES] = ZIMAGE_TEXT_ENCODER, ZIMAGE_VAE
     elif family == "flux2":
@@ -114,9 +119,10 @@ def build(profile: dict, positive: str, negative: str, seed: int, batch: int = 1
             def enc(text):
                 return {"class_type": "CLIPTextEncodeSDXL",
                         "inputs": {"width": w, "height": h, "crop_w": 0,
-                                   "crop_h": 0, "text_g": text, "text_l": text,
-                                   "clip": ["1", 1]}}
-        return {
+                                   "crop_h": 0, "target_width": w,
+                                   "target_height": h, "text_g": text,
+                                   "text_l": text, "clip": ["1", 1]}}
+        graph = {
             "1": {"class_type": "CheckpointLoaderSimple",
                   "inputs": {"ckpt_name": files["checkpoints"]}},
             "2": enc(positive),
@@ -133,8 +139,31 @@ def build(profile: dict, positive: str, negative: str, seed: int, batch: int = 1
             "6": {"class_type": "VAEDecode", "inputs": {"samples": ["5", 0], "vae": ["1", 2]}},
             "7": {"class_type": "SaveImage", "inputs": {"filename_prefix": PREFIX, "images": ["6", 0]}},
         }
+        if profile.get("lora"):
+            graph = _with_lora(graph, profile["lora"],
+                               profile["lora_strength"])
+        return graph
     return _non_sdxl(family, profile, files, positive, negative, seed,
                      w, h, steps, cfg)
+
+
+def _with_lora(graph: dict, lora_name: str, strength: float) -> dict:
+    """Insert a LoraLoader between the checkpoint's MODEL/CLIP outputs and
+    their consumers (WB_MAP_LORA, WB-039). Node id `1l`; the KSampler reads
+    the LoRA's MODEL output, both text encoders its CLIP output."""
+    g = {k: dict(v, inputs=dict(v["inputs"])) for k, v in graph.items()}
+    g["1l"] = {"class_type": "LoraLoader",
+               "inputs": {"lora_name": lora_name,
+                          "strength_model": strength,
+                          "strength_clip": strength,
+                          "model": list(g["5"]["inputs"]["model"]),
+                          "clip": list(g["2"]["inputs"]["clip"])}}
+    g["5"]["inputs"]["model"] = ["1l", 0]
+    for node in ("2", "3"):
+        clip = g[node]["inputs"].get("clip")
+        if isinstance(clip, list) and clip[0] == "1":
+            g[node]["inputs"]["clip"] = ["1l", 1]
+    return g
 
 
 def _non_sdxl(family, profile, files, positive, negative, seed, w, h, steps, cfg):

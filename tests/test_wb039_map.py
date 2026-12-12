@@ -92,7 +92,8 @@ class AssemblyTests(unittest.TestCase):
     def test_empty_notes_are_omitted(self):
         out = mapgen.build_map_prompt(PROMPT, SCENE, "")
         self.assertFalse(out.endswith("moody lantern light"))
-        self.assertTrue(out.endswith("artwork and objects."))
+        self.assertTrue(out.endswith("No first-person view, "
+                                     "no ceiling, no horizon."))
 
     def test_no_lights_and_no_window_means_dim(self):
         room = json.loads(json.dumps(ROOM))
@@ -189,6 +190,22 @@ class GraphTests(unittest.TestCase):
         # refusal of 2026-12-12 was a CLIP input linked to output 0.
         self.assertEqual(graph["2"]["inputs"]["clip"], ["1", 1])
         self.assertEqual(graph["6"]["inputs"]["vae"], ["1", 2])
+
+    def test_lora_inserts_loader_and_remaps(self):
+        """WB_MAP_LORA: the LoraLoader node sits between the checkpoint's
+        MODEL/CLIP outputs and their consumers; pre-flight checks the file."""
+        profile = {**graphs.map_profile(),
+                   "lora": "sdxl_dnd_battlemap_lora.safetensors"}
+        self.assertEqual(needs(profile)["loras"],
+                         "sdxl_dnd_battlemap_lora.safetensors")
+        graph = build(profile, "a map", "bad", 9)
+        self.assertEqual(graph["1l"]["class_type"], "LoraLoader")
+        self.assertEqual(graph["1l"]["inputs"]["model"], ["1", 0])
+        self.assertEqual(graph["1l"]["inputs"]["clip"], ["1", 1])
+        self.assertEqual(graph["5"]["inputs"]["model"], ["1l", 0])
+        self.assertEqual(graph["2"]["inputs"]["clip"], ["1l", 1])
+        self.assertEqual(graph["3"]["inputs"]["clip"], ["1l", 1])
+        self.assertEqual(graph["6"]["inputs"]["vae"], ["1", 2])  # VAE bypasses the LoRA
 
 
 class ClientTests(unittest.TestCase):

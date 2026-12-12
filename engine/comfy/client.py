@@ -22,6 +22,7 @@ import httpx
 
 DEFAULT_URL = "http://host.containers.internal:8188"
 KINDS = {"checkpoints": ("CheckpointLoaderSimple", "ckpt_name"),
+         "loras": ("LoraLoader", "lora_name"),
          "diffusion_models": ("UNETLoader", "unet_name"),
          "text_encoders": ("CLIPLoader", "clip_name"),
          "vae": ("VAELoader", "vae_name")}

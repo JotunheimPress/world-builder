@@ -82,12 +82,18 @@ def _light_phrase(room: dict) -> str:
 
 
 def style_suffix(room: dict) -> str:
-    """R-2.5: the fixed suffix; room meters convert to feet (battlemap
-    convention), rounded."""
+    """R-2.5 + the 2026-12-12 map-vocabulary rework: lead with the strict
+    top-down orthographic framing a battlemap needs — the model's training
+    data otherwise pulls every render toward a perspective room interior.
+    Room meters convert to feet (battlemap convention), rounded."""
     fx, fz = _feet(room["size"]["x"]), _feet(room["size"]["z"])
-    return (f"Generate a 2D plan view map of a {fx} by {fz} foot room in the "
-            "style of a D&D battlemap for a table-top gaming session. "
-            "The map must be in color using a fantasy style of artwork and objects.")
+    return (f"Top-down view from directly above, orthographic: a 2D battle "
+            f"map of a {fx} by {fz} foot room in the style of a D&D battlemap "
+            "for a table-top gaming session, drawn as fantasy cartography in "
+            "color. The floor fills the whole frame as seen from above; "
+            "furniture and objects are viewed from directly overhead; walls "
+            "appear only as the room's outer boundary. No first-person view, "
+            "no ceiling, no horizon.")
 
 
 def build_map_prompt(prompt: str, scene: dict, map_notes: str = "") -> str:
