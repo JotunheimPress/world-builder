@@ -58,6 +58,8 @@ def map_profile() -> dict:
         "controlnet": os.environ.get("WB_MAP_CONTROLNET", ""),
         "control_strength": float(os.environ.get("WB_MAP_CONTROL_STRENGTH",
                                                  "0.75")),
+        "control_source": os.environ.get("WB_MAP_CONTROL_SOURCE", "drawio"),
+        "labels": os.environ.get("WB_MAP_LABELS", "numbers"),
     }
 
 

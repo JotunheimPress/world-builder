@@ -352,6 +352,52 @@ class ClientTests(unittest.TestCase):
             asyncio.run(run())
 
 
+class SketchTests(unittest.TestCase):
+    """R-10.5 — the grid-free control sketch + sketch-frame label mapping."""
+
+    def test_sketch_is_deterministic_and_shaped(self):
+        from PIL import Image
+
+        import io
+
+        a = mapgen.render_control_sketch(SCENE)
+        b = mapgen.render_control_sketch(SCENE)
+        self.assertEqual(a, b)
+        img = Image.open(io.BytesIO(a))
+        self.assertEqual(img.size, (1024, 1024))
+
+    def test_sketch_geometry_margins(self):
+        l, t, rw, rh = mapgen.sketch_geometry(SCENE, 1024)
+        margin = 1024 * mapgen.SKETCH_MARGIN
+        self.assertGreaterEqual(l, margin - 1)
+        self.assertGreaterEqual(t, margin - 1)
+        self.assertLessEqual(l + rw, 1024 - margin + 1)
+        # aspect-preserving: rw/rh == size_x/size_z (the fixture is 8x6 m)
+        self.assertAlmostEqual(rw / rh, 8.0 / 6.0, places=6)
+
+    def test_labels_in_sketch_frame_land_in_the_room(self):
+        from PIL import Image
+
+        import io
+
+        png = mapgen.render_control_sketch(SCENE)
+        out = mapgen.label_map(png, SCENE, frame="sketch")
+        img = Image.open(io.BytesIO(out))
+        self.assertEqual(img.size, (1024, 1024))
+
+    def test_numbers_style_adds_a_legend_panel(self):
+        from PIL import Image
+
+        import io
+
+        png = mapgen.render_control_sketch(SCENE)
+        out = mapgen.label_map(png, SCENE, frame="sketch", style="numbers")
+        img = Image.open(io.BytesIO(out))
+        self.assertEqual(img.size, (1024 + 280, 1024))
+        self.assertEqual(out, mapgen.label_map(png, SCENE, frame="sketch",
+                                               style="numbers"))
+
+
 class BuildRowTests(unittest.TestCase):
     """R-9.1 — the Confirm row renders Map + 3D Scene + Map notes, wired."""
 

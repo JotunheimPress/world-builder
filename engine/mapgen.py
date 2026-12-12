@@ -119,56 +119,157 @@ def build_map_prompt(prompt: str, scene: dict, map_notes: str = "",
     return " ".join(p for p in parts if p)
 
 
-def label_map(png: bytes, scene: dict) -> bytes:
-    """The labeled review twin (owner request, 2026-12-12): the finished
-    battlemap with each object's name drawn at its resolved plan position —
-    x across (east), z down (south), scaled to the image, matching
-    `draw_grid`'s frame convention. The clean PNG stays untouched; this is
-    saved beside it so the owner can see what the model placed where."""
+SKETCH_MARGIN = 0.06   # the room occupies (1 - 2*margin) of the sketch canvas
+
+
+def sketch_geometry(scene: dict, px: int = 1024) -> tuple:
+    """The control-sketch geometry (R-10.5): the room rectangle inside a
+    square canvas, aspect-preserving with a margin. Shared by the sketch
+    renderer and the sketch-frame label mapping, so a label's coordinates
+    are the same system the control image was drawn in."""
+    room = scene["rooms"][0]
+    sx, sz = float(room["size"]["x"]), float(room["size"]["z"])
+    avail = px * (1 - 2 * SKETCH_MARGIN)
+    scale = min(avail / sx, avail / sz)
+    rw, rh = sx * scale, sz * scale
+    return (px - rw) / 2, (px - rh) / 2, rw, rh
+
+
+def render_control_sketch(scene: dict, px: int = 1024) -> bytes:
+    """R-10.5 — the grid-free control sketch, rendered from the scene JSON:
+    the room as a thick-walled rectangle, each object as a footprint at its
+    resolved position. Deterministic, and the same geometry maps the
+    labeled twin's chips (label_map frame='sketch'). Footprint size is an
+    approximation from the object's scale (the schema stores a scale
+    multiplier, not world dimensions) — the canny signal needs a visible
+    blob of roughly the right size in roughly the right place."""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    room = scene["rooms"][0]
+    img = Image.new("RGB", (px, px), (255, 255, 255))
+    d = ImageDraw.Draw(img)
+    l, t, rw, rh = sketch_geometry(scene, px)
+    sx, sz = float(room["size"]["x"]), float(room["size"]["z"])
+    wall = max(4, round(min(rw, rh) * 0.03))
+    d.rectangle([l, t, l + rw, t + rh], outline=(0, 0, 0), width=wall)
+    for obj in room.get("objects") or []:
+        pos = obj.get("position") or {}
+        sc = obj.get("scale") or {}
+        cx = l + (float(pos.get("x", 0.0)) / sx) * rw
+        cy = t + (float(pos.get("z", 0.0)) / sz) * rh
+        fw = max(6.0, min(float(sc.get("x", 1.0)) * 0.6 * (rw / sx), rw * 0.4))
+        fh = max(6.0, min(float(sc.get("z", 1.0)) * 0.6 * (rh / sz), rh * 0.4))
+        d.rectangle([cx - fw / 2, cy - fh / 2, cx + fw / 2, cy + fh / 2],
+                    fill=(150, 150, 150), outline=(0, 0, 0), width=3)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def label_map(png: bytes, scene: dict, frame: str = "frame",
+              style: str = "names") -> bytes:
+    """The labeled review twin: markers at each object's plan position.
+
+    frame — the coordinate system the art was conditioned in: "frame"
+    maps scene meters across the whole image (the drawio-control case,
+    best effort); "sketch" maps through `sketch_geometry`, the exact
+    system the control sketch was drawn in (R-10.5), so chips land where
+    the sketch placed the objects.
+
+    style — "names" draws name chips; "numbers" draws numbered circles
+    plus a legend panel appended to the right (name list always truthful,
+    independent of where the model painted). The clean PNG is never
+    touched; this twin is saved beside it."""
     import io
 
     from PIL import Image, ImageDraw, ImageFont
 
     room = scene["rooms"][0]
-    size_x, size_z = float(room["size"]["x"]), float(room["size"]["z"])
+    sx, sz = float(room["size"]["x"]), float(room["size"]["z"])
     img = Image.open(io.BytesIO(png)).convert("RGBA")
     w, h = img.size
+    if frame == "sketch":
+        l0, t0, rw, rh = sketch_geometry(scene, w)
+
+        def map_xy(xm, zm):
+            return l0 + (xm / sx) * rw, t0 + (zm / sz) * rh
+    else:
+        def map_xy(xm, zm):
+            return (xm / sx) * w, (zm / sz) * h
+
+    font = ImageFont.load_default(size=18)
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(overlay)
-    font = ImageFont.load_default(size=18)
     placed = []                            # boxes already drawn (nudge order)
-    for obj in room.get("objects") or []:
+    chips = []
+    for idx, obj in enumerate(room.get("objects") or [], start=1):
         pos = obj.get("position") or {}
-        x = (float(pos.get("x", 0.0)) / size_x) * w
-        y = (float(pos.get("z", 0.0)) / size_z) * h
+        x, y = map_xy(float(pos.get("x", 0.0)), float(pos.get("z", 0.0)))
         text = obj.get("name") or obj.get("id") or "object"
-        l, t, r, b = d.textbbox((x, y), text, font=font, anchor="mm")
+        if style == "numbers":
+            r = 14
+            l, t2, r2, b = x - r, y - r, x + r, y + r
+        else:
+            l, t2, r2, b = d.textbbox((x, y), text, font=font, anchor="mm")
         # clamp inside the frame — wall/edge objects would hang off the map
         if l < 2:
             x += 2 - l
-        elif r > w - 2:
-            x += (w - 2) - r
-        if t < 2:
-            y += 2 - t
+        elif r2 > w - 2:
+            x += (w - 2) - r2
+        if t2 < 2:
+            y += 2 - t2
         elif b > h - 2:
             y += (h - 2) - b
-        l, t, r, b = d.textbbox((x, y), text, font=font, anchor="mm")
+        l, t2, r2, b = ((x - r, y - r, x + r, y + r) if style == "numbers"
+                        else d.textbbox((x, y), text, font=font, anchor="mm"))
         pad = 3
-        box = [l - pad, t - pad, r + pad, b + pad]
-        # nudge down past already-placed labels so nothing hides another
+        box = [l - pad, t2 - pad, r2 + pad, b + pad]
+
         def _hits(bx):
             return any(not (bx[2] < p[0] or bx[0] > p[2]
                             or bx[3] < p[1] or bx[1] > p[3]) for p in placed)
+
         while _hits(box) and b < h - 2:
             y += 20
-            l, t, r, b = d.textbbox((x, y), text, font=font, anchor="mm")
-            box = [l - pad, t - pad, r + pad, b + pad]
+            if style == "numbers":
+                l, t2, r2, b = x - r, y - r, x + r, y + r
+            else:
+                l, t2, r2, b = d.textbbox((x, y), text, font=font,
+                                           anchor="mm")
+            box = [l - pad, t2 - pad, r2 + pad, b + pad]
         placed.append(box)
-        d.rectangle(box, fill=(255, 255, 255, 200))
-        d.text((x, y), text, font=font, fill=(20, 20, 20, 255), anchor="mm")
-    out = Image.alpha_composite(img, overlay).convert("RGB")
+        chips.append((idx, x, y, text))
+        if style == "numbers":
+            d.ellipse([x - r, y - r, x + r, y + r],
+                      fill=(255, 255, 255, 230), outline=(20, 20, 20, 255),
+                      width=2)
+            d.text((x, y), str(idx), font=font, fill=(20, 20, 20, 255),
+                   anchor="mm")
+        else:
+            d.rectangle(box, fill=(255, 255, 255, 200))
+            d.text((x, y), text, font=font, fill=(20, 20, 20, 255),
+                   anchor="mm")
+    out = Image.alpha_composite(img, overlay)
+    if style == "numbers":
+        # the legend panel: appended right, always truthful about intent
+        panel_w = 280
+        canvas = Image.new("RGBA", (w + panel_w, h), (255, 255, 255, 255))
+        canvas.paste(out, (0, 0))
+        d2 = ImageDraw.Draw(canvas)
+        y = 16
+        d2.text((12, y), "Objects", font=font, fill=(0, 0, 0, 255))
+        y += 30
+        for idx, _x, _y, text in chips:
+            d2.text((14, y), f"{idx}  {text}", font=font,
+                    fill=(20, 20, 20, 255))
+            y += 24
+            if y > h - 24:
+                break
+        out = canvas
     buf = io.BytesIO()
-    out.save(buf, "PNG")
+    out.convert("RGB").save(buf, "PNG")
     return buf.getvalue()
 
 

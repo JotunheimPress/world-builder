@@ -55,13 +55,19 @@ class Map:
         profile = graphs.map_profile()
         proj0 = project_dir or userdata.mint_project_dir(title)
         control_png = None
+        control_sketch = None
         if profile["controlnet"]:
-            d = userdata.project_path(proj0) / "drawio"
-            pngs = sorted(d.glob("*.png"), key=lambda p: p.stat().st_mtime,
-                          reverse=True) if d.is_dir() else []
-            control_png = pngs[0] if pngs else None
+            if profile["control_source"] == "sketch":
+                control_sketch = mapgen.render_control_sketch(scene)
+            else:
+                d = userdata.project_path(proj0) / "drawio"
+                pngs = sorted(d.glob("*.png"), key=lambda p: p.stat().st_mtime,
+                              reverse=True) if d.is_dir() else []
+                control_png = pngs[0] if pngs else None
+        use_control = profile["controlnet"] and (control_sketch is not None
+                                                 or control_png is not None)
         text = mapgen.build_map_prompt(prompt, scene, notes or "",
-                                       objects=control_png is None)
+                                       objects=not use_control)
         yield {"type": "start", "kind": "map"}
         _DRAWING = True
         t0 = time.monotonic()
@@ -69,7 +75,6 @@ class Map:
             draw_seed = (int(seed) % 2 ** 32 if seed is not None
                          else random.randrange(2 ** 32))
             client = ComfyClient(timeout=30.0)
-            use_control = control_png is not None
             reqs = graphs.needs(profile) if use_control else {
                 k: v for k, v in graphs.needs(profile).items()
                 if k != "controlnet"}
@@ -78,9 +83,13 @@ class Map:
                 async with gpu.turn():
                     installed = await client.check(reqs)
                     if use_control:
-                        ref = await client.upload_image(
-                            control_png.read_bytes(),
-                            f"{proj0}-map-control.png")
+                        if control_sketch is not None:
+                            data, ref_name = control_sketch, \
+                                f"{proj0}-sketch-control.png"
+                        else:
+                            data, ref_name = control_png.read_bytes(), \
+                                f"{proj0}-map-control.png"
+                        ref = await client.upload_image(data, ref_name)
                         graph = graphs.build_control(
                             profile, text, profile["negative"], draw_seed,
                             ref, installed)
@@ -107,13 +116,19 @@ class Map:
                         prov["controlnet"] = {
                             "model": profile["controlnet"],
                             "strength": profile["control_strength"],
+                            "source": profile["control_source"],
                             "control_image":
                                 str(control_png.relative_to(
-                                    userdata.user_root()))}
+                                    userdata.user_root()))
+                                if control_png is not None else "sketch"}
                     path = userdata.save_map(proj0, title or model.name,
                                              png, prov)
                     lpath = path.with_name(path.stem + "-labeled.png")
-                    lpath.write_bytes(mapgen.label_map(png, scene))
+                    lpath.write_bytes(mapgen.label_map(
+                        png, scene,
+                        frame="sketch" if control_sketch is not None
+                        else "frame",
+                        style=profile["labels"]))
                     root = userdata.user_root()
                     return (str(path.relative_to(root)),
                             str(lpath.relative_to(root)))
