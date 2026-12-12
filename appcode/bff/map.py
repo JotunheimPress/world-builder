@@ -112,7 +112,11 @@ class Map:
                                     userdata.user_root()))}
                     path = userdata.save_map(proj0, title or model.name,
                                              png, prov)
-                    return str(path.relative_to(userdata.user_root()))
+                    lpath = path.with_name(path.stem + "-labeled.png")
+                    lpath.write_bytes(mapgen.label_map(png, scene))
+                    root = userdata.user_root()
+                    return (str(path.relative_to(root)),
+                            str(lpath.relative_to(root)))
 
             task = asyncio.ensure_future(draw())
             while True:
@@ -126,8 +130,10 @@ class Map:
             rel = task.result()
             yield {"type": "result",
                    "elapsed": round(time.monotonic() - t0, 1),
-                   "path": rel,
-                   "url": "/api/scene/files/raw?path=" + rel}
+                   "path": rel[0],
+                   "url": "/api/scene/files/raw?path=" + rel[0],
+                   "labeled_path": rel[1],
+                   "labeled_url": "/api/scene/files/raw?path=" + rel[1]}
         except NotInstalled as e:
             yield {"type": "error",
                    "error": str(e) + " — set WB_MAP_CHECKPOINT to an "

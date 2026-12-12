@@ -173,6 +173,23 @@ class SaveMapTests(unittest.TestCase):
             self.assertFalse((p2.parent / (p2.stem + ".json")).exists())
 
 
+class LabelTests(unittest.TestCase):
+    """The labeled review twin — names at resolved plan positions."""
+
+    def test_labeled_twin_is_deterministic_and_distinct(self):
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (100, 60), (200, 180, 140)).save(buf, "PNG")
+        png = buf.getvalue()
+        out = mapgen.label_map(png, SCENE)
+        img = Image.open(io.BytesIO(out))
+        self.assertEqual(img.size, (100, 60))
+        self.assertNotEqual(out, png)          # labels drawn
+        self.assertEqual(out, mapgen.label_map(png, SCENE))  # deterministic
+
+
+
 class GraphTests(unittest.TestCase):
     """Graph builders keep npc_maker's node ids/wiring on the same input."""
 

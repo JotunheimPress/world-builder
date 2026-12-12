@@ -851,8 +851,11 @@ class WorldBuilder(MainWindow):
                 elif kind == "result":
                     rel = ev.get("path", "")
                     self._set_gen(f"Map done: {rel}")
-                    self._flash(f"Battlemap saved: {rel}", ok=True)
-                    self._show_map_result(ev.get("url") or "")
+                    self._flash(f"Battlemap saved: {rel} (labeled twin "
+                                f"{ev.get('labeled_path', '')})", ok=True)
+                    # the labeled twin shows on Confirm — the review surface
+                    self._show_map_result(ev.get("labeled_url")
+                                          or ev.get("url") or "")
         except Exception as e:  # noqa: BLE001 — transport failures surface
             self._flash(f"map failed: {e}", ok=False)
             toast(f"map failed: {e}")

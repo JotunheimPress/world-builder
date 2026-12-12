@@ -119,6 +119,39 @@ def build_map_prompt(prompt: str, scene: dict, map_notes: str = "",
     return " ".join(p for p in parts if p)
 
 
+def label_map(png: bytes, scene: dict) -> bytes:
+    """The labeled review twin (owner request, 2026-12-12): the finished
+    battlemap with each object's name drawn at its resolved plan position —
+    x across (east), z down (south), scaled to the image, matching
+    `draw_grid`'s frame convention. The clean PNG stays untouched; this is
+    saved beside it so the owner can see what the model placed where."""
+    import io
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    room = scene["rooms"][0]
+    size_x, size_z = float(room["size"]["x"]), float(room["size"]["z"])
+    img = Image.open(io.BytesIO(png)).convert("RGBA")
+    w, h = img.size
+    overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay)
+    font = ImageFont.load_default(size=18)
+    for obj in room.get("objects") or []:
+        pos = obj.get("position") or {}
+        x = (float(pos.get("x", 0.0)) / size_x) * w
+        y = (float(pos.get("z", 0.0)) / size_z) * h
+        text = obj.get("name") or obj.get("id") or "object"
+        l, t, r, b = d.textbbox((x, y), text, font=font, anchor="mm")
+        pad = 3
+        d.rectangle([l - pad, t - pad, r + pad, b + pad],
+                    fill=(255, 255, 255, 200))
+        d.text((x, y), text, font=font, fill=(20, 20, 20, 255), anchor="mm")
+    out = Image.alpha_composite(img, overlay).convert("RGB")
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    return buf.getvalue()
+
+
 def draw_grid(png: bytes, size_x_m: float, size_z_m: float) -> bytes:
     """R-3.1/R-3.2 — the programmatic 5-foot grid: `round(room_feet / 5)`
     cells across (x) and down (z), thin low-opacity lines. Deterministic:
