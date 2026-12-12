@@ -2061,15 +2061,23 @@ class WorldBuilder(MainWindow):
             return
         # WB-041 phase 2: the hidden snapshot frame (a map's PNG render)
         # answers here too — routed by source, never by pending-flag alone
-        # (the live pane autosaves during a snapshot).
-        snap = js.document.getElementById("wb-snapshot-frame")
+        # (the live pane autosaves during a snapshot). get_el, not a raw
+        # getElementById: a missing frame is JS null, and `is not None`
+        # does not catch JsNull (the WB-026 bug class) — an unguarded
+        # .contentWindow here killed the whole handler, so the drawio
+        # frame's init was never answered and the pane sat on "Loading…"
+        # (owner live pass 2026-12-12, both projects, every restore).
+        snap = get_el("wb-snapshot-frame")
         if snap is not None:
-            same_source = getattr(js.Object, "is")(event.source,
-                                                   snap.contentWindow)
+            try:
+                same_source = getattr(js.Object, "is")(event.source,
+                                                       snap.contentWindow)
+            except Exception:  # noqa: BLE001 — frame gone or not loaded yet
+                same_source = False
             if same_source:
                 self._on_snapshot_message(msg)
                 return
-        frame = js.document.getElementById("wb-drawio-frame")
+        frame = get_el("wb-drawio-frame")
         if frame is None:
             return
         action = msg.get("event")
