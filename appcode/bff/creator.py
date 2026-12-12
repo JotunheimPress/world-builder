@@ -10,10 +10,11 @@ the live interview state lives at ``<project>/interview.json`` (spec
 R-7.1), written before and after every step so a closed page never loses
 one (R-7.4 — the npc_maker 2026-11-12 lesson).
 
-``_STEP_LOCK`` serializes the interview's model calls (R-7.2): one step on
-the GPU at a time. It is acquired on the executor thread — never in the
-event loop. When WB-039 lands its process-wide GPU turn, this lock joins
-that regime.
+``_STEP_LOCK`` serializes the interview's model calls (R-7.2) on the
+executor thread — never in the event loop. Every step also holds the
+process-wide GPU turn (``engine.gpu``, WB-039 R-9.2), so interview steps
+and battlemap draws never share the GPU.
+
 """
 from __future__ import annotations
 
@@ -321,6 +322,7 @@ class Creator:
         persist the result. A failed step leaves the stored state clean
         (the engine guarantees byte-identical state on failure)."""
         from engine import creator
+        from engine import gpu
 
         loop = asyncio.get_running_loop()
         try:
@@ -364,15 +366,18 @@ class Creator:
         st.working = "Working on the interview..."   # stale markers die here
         creator.store_state(d, st)
         t0 = time.monotonic()
-        task = loop.run_in_executor(None, guarded)
-        while True:
-            try:
-                await asyncio.wait_for(asyncio.shield(task),
-                                       timeout=_TICK_SECONDS)
-                break
-            except asyncio.TimeoutError:
-                yield {"type": "tick",
-                       "elapsed": round(time.monotonic() - t0, 1)}
+        async with gpu.turn():          # WB-039 R-9.2: the map draw and the
+            # interview never share the GPU; ticks keep the stream alive
+            # while this step waits behind another holder.
+            task = loop.run_in_executor(None, guarded)
+            while True:
+                try:
+                    await asyncio.wait_for(asyncio.shield(task),
+                                           timeout=_TICK_SECONDS)
+                    break
+                except asyncio.TimeoutError:
+                    yield {"type": "tick",
+                           "elapsed": round(time.monotonic() - t0, 1)}
         creator.store_state(d, st)
         elapsed = round(time.monotonic() - t0, 1)
         if "error" in box:

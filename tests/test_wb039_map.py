@@ -1,0 +1,291 @@
+"""WB-039 offline tests — prompt assembly (R-2.7), grid geometry (R-3.2),
+the ComfyUI client against the fake server (R-7.3/R-8.7), and the map
+artifact helper (R-6.1/R-8.5). No GPU, no live backend."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+os.environ.setdefault("JOTUNHEIM_USER_ROOT", tempfile.mkdtemp(prefix="wb039-test-"))
+
+import httpx  # noqa: E402
+
+from engine import mapgen  # noqa: E402
+from engine.comfy import ComfyClient, ComfyError, GraphError, build, graphs, needs  # noqa: E402
+import userdata  # noqa: E402
+from tests import fake_comfy_server as fake  # noqa: E402
+
+ROOM = {
+    "size": {"x": 8.0, "y": 3.0, "z": 6.0},
+    "objects": [
+        {"id": "window_1", "name": "a leaded window", "type": "window",
+         "mount": {"anchor": "wall_north", "relation": "embedded",
+                   "offset_along": 2.0, "height": 1.2},
+         "position": {"x": 2.0, "y": 1.5, "z": 0.0}},
+        {"id": "stove_1", "name": "a wood stove", "type": "fireplace",
+         "position": {"x": 1.0, "y": 0.0, "z": 4.0}},
+        {"id": "rug_1", "name": "a round rug", "type": "rug",
+         "position": {"x": 4.0, "y": 0.0, "z": 3.0}},
+        {"id": "tapestry_1", "name": "a tapestry", "type": "decor",
+         "mount": {"anchor": "wall_east", "relation": "adjacent",
+                   "offset_along": -2.5, "height": 1.8},
+         "position": {"x": 8.0, "y": 1.8, "z": 1.0}},
+        {"id": "chair_1", "name": "a reading chair", "type": "chair",
+         "position": {"x": 7.0, "y": 0.0, "z": 2.5},
+         "parent_id": "table_1", "association": "furniture_set"},
+        {"id": "table_1", "name": "a side table", "type": "table",
+         "position": {"x": 6.4, "y": 0.0, "z": 2.5}},
+    ],
+    "lights": [{"id": "l1", "kind": "omni", "position": {"x": 4, "y": 2.8, "z": 3},
+                "energy": 2.0, "color": "#ffd9a0"}],
+}
+SCENE = {"schema_version": "1", "name": "Wizard's Study",
+         "description": "a study", "rooms": [ROOM],
+         "player_spawn": {"position": {"x": 1, "y": 0, "z": 1}, "facing_deg": 90}}
+
+PROMPT = "A cozy wizard's study in a stone tower."
+
+
+class AssemblyTests(unittest.TestCase):
+    """R-7.1 — deterministic assembly: order, prose, conversion, omission."""
+
+    def setUp(self):
+        self.out = mapgen.build_map_prompt(PROMPT, SCENE, "  moody lantern light  ")
+
+    def test_prompt_is_the_verbatim_seed(self):
+        self.assertTrue(self.out.startswith(PROMPT))
+
+    def test_wall_mount_names_wall_and_thirds(self):
+        # north wall (len 8): offset 2.0 from center -> east of center -> east end
+        self.assertIn("a leaded window on the north wall, toward the east end",
+                      self.out)
+        # east wall (len 6): offset -2.5 from center -> toward the north end
+        self.assertIn("a tapestry on the east wall, toward the north end",
+                      self.out)
+
+    def test_floor_prose_and_association(self):
+        self.assertIn("a wood stove in the southwest corner of the room", self.out)
+        self.assertIn("a round rug in the middle of the room", self.out)
+        self.assertIn("a reading chair beside the a side table", self.out)
+
+    def test_light_phrase_from_typed_fixture(self):
+        # the stove is typed fireplace -> cheery fire phrase (overrides window)
+        self.assertIn("with a cheery fire burning on the hearth", self.out)
+
+    def test_style_suffix_converts_meters_to_feet(self):
+        self.assertIn("map of a 26 by 20 foot room", self.out)
+        self.assertIn("D&D battlemap", self.out)
+
+    def test_map_notes_come_last(self):
+        self.assertTrue(self.out.endswith("moody lantern light"))
+
+    def test_empty_notes_are_omitted(self):
+        out = mapgen.build_map_prompt(PROMPT, SCENE, "")
+        self.assertFalse(out.endswith("moody lantern light"))
+        self.assertTrue(out.endswith("artwork and objects."))
+
+    def test_no_lights_and_no_window_means_dim(self):
+        room = json.loads(json.dumps(ROOM))
+        room["objects"] = [o for o in room["objects"]
+                           if o.get("type") not in ("window", "fireplace")]
+        out = mapgen.build_map_prompt(PROMPT, {"rooms": [room]})
+        self.assertIn("in dim lamplight", out)
+
+    def test_is_pure(self):
+        self.assertEqual(mapgen.build_map_prompt(PROMPT, SCENE),
+                         mapgen.build_map_prompt(PROMPT, SCENE, ""))
+
+
+class GridTests(unittest.TestCase):
+    """R-7.2 — overlay geometry on a synthetic PNG, deterministic."""
+
+    def _png(self, w=100, h=60, rgb=(200, 180, 140)):
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (w, h), rgb).save(buf, "PNG")
+        return buf.getvalue()
+
+    def test_cell_counts_follow_room_feet(self):
+        # 8 m x 6 m -> 26 ft x 20 ft -> 5 cells across, 4 down
+        png = self._png(100, 60)
+        out = mapgen.draw_grid(png, 8.0, 6.0)
+        self.assertNotEqual(out, png)
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(out)).convert("RGB")
+        # a vertical line near x = 100*1/5 = 20 has the overlay colour
+        self.assertNotEqual(img.getpixel((20, 30)), (200, 180, 140))
+        self.assertEqual(img.getpixel((10, 22)), (200, 180, 140))  # between lines
+        # a horizontal line near y = 60*1/4 = 15
+        self.assertNotEqual(img.getpixel((50, 15)), (200, 180, 140))
+
+    def test_deterministic_bytes(self):
+        png = self._png()
+        self.assertEqual(mapgen.draw_grid(png, 8.0, 6.0),
+                         mapgen.draw_grid(png, 8.0, 6.0))
+
+
+class SaveMapTests(unittest.TestCase):
+    """R-6.1/R-8.5 — timestamped, never overwritten, provenance beside it."""
+
+    def test_saves_png_and_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.environ.get("JOTUNHEIM_USER_ROOT")
+            os.environ["JOTUNHEIM_USER_ROOT"] = tmp
+            try:
+                p1 = userdata.save_map("proj", "Wizard's Study", b"PNG1",
+                                       {"seed": 7, "prompt": "x"})
+                p2 = userdata.save_map("proj", "Wizard's Study", b"PNG2")
+            finally:
+                if old is None:
+                    os.environ.pop("JOTUNHEIM_USER_ROOT", None)
+                else:
+                    os.environ["JOTUNHEIM_USER_ROOT"] = old
+            self.assertEqual(p1.parent.name, "map")
+            self.assertNotEqual(p1.name, p2.name)      # never overwritten
+            self.assertTrue(p1.read_bytes() == b"PNG1")
+            prov = json.loads((p1.parent / (p1.stem + ".json")).read_text())
+            self.assertEqual(prov["seed"], 7)
+            self.assertFalse((p2.parent / (p2.stem + ".json")).exists())
+
+
+class GraphTests(unittest.TestCase):
+    """Graph builders keep npc_maker's node ids/wiring on the same input."""
+
+    def test_sdxl_graph_shape(self):
+        profile = graphs.map_profile()
+        graph = build(profile, "a map", "bad", 42)
+        self.assertEqual(graph["1"]["class_type"], "CheckpointLoaderSimple")
+        self.assertEqual(graph["7"]["inputs"]["filename_prefix"], graphs.PREFIX)
+        self.assertEqual(graph["2"]["inputs"]["text_g"], "a map")
+
+    def test_needs_and_unknown_family(self):
+        profile = graphs.map_profile()
+        self.assertEqual(list(needs(profile)), ["checkpoints"])
+        with self.assertRaises(GraphError):
+            build({**profile, "family": "nope"}, "x", "", 1)
+
+
+class ClientTests(unittest.TestCase):
+    """R-7.3/R-8.7 — the real client code against the fake server."""
+
+    def _client(self):
+        return ComfyClient(base_url="http://fake", poll_s=0.01,
+                           transport=httpx.ASGITransport(app=fake.app))
+
+    def setUp(self):
+        fake.STATE.reset()
+
+    def test_happy_path_returns_png(self):
+        import asyncio
+
+        async def run():
+            c = self._client()
+            profile = graphs.map_profile()
+            await c.check(needs(profile))
+            pid = await c.queue(build(profile, "a map", "bad", 1))
+            pics = await c.wait(pid)
+            await c.forget(pid)
+            return pics
+
+        pics = asyncio.run(run())
+        self.assertEqual(len(pics), 1)
+        self.assertEqual(pics[0][:4].hex(), "89504e47")   # PNG magic
+
+    def test_pre_flight_missing_file(self):
+        import asyncio
+
+        from engine.comfy import NotInstalled
+
+        async def run():
+            c = self._client()
+            await c.check({"checkpoints": "not_there.safetensors"})
+
+        with self.assertRaises(NotInstalled):
+            asyncio.run(run())
+
+    def test_refusal_and_failure_surface_reason(self):
+        import asyncio
+
+        async def run():
+            c = self._client()
+            fake.STATE.refuse = "nope"
+            try:
+                await c.queue({"1": {}})
+            finally:
+                fake.STATE.refuse = ""
+            fake.STATE.fail = "OOM in the sampler"
+            pid = await c.queue(build(graphs.map_profile(), "x", "", 2))
+            await c.wait(pid)
+
+        with self.assertRaises(ComfyError):
+            asyncio.run(run())
+
+    def test_hold_then_interrupt_is_cancelled(self):
+        import asyncio
+
+        async def run():
+            c = self._client()
+            fake.STATE.hold = True
+            pid = await c.queue(build(graphs.map_profile(), "x", "", 3))
+            try:
+                await asyncio.wait_for(c.wait(pid), 0.5)
+            except (asyncio.TimeoutError, TimeoutError):
+                pass
+            await c.interrupt(pid)
+            await c.wait(pid)          # now answers execution_interrupted
+
+        with self.assertRaises(ComfyError):  # ComfyCancelled is a ComfyError
+            asyncio.run(run())
+
+    def test_lost_job_detection(self):
+        import asyncio
+
+        async def run():
+            c = self._client()
+            pid = await c.queue(build(graphs.map_profile(), "x", "", 4))
+            fake.STATE.jobs[pid]["lost"] = True
+            await c.wait(pid)
+
+        with self.assertRaises(ComfyError) as ctx:
+            asyncio.run(run())
+        self.assertIn("lost the drawing", str(ctx.exception))
+
+    def test_unreachable_is_typed(self):
+        import asyncio
+
+        from engine.comfy import ComfyUnreachable
+
+        async def run():
+            c = ComfyClient(base_url="http://127.0.0.1:1", timeout=0.2)
+            await c.installed("checkpoints")
+
+        with self.assertRaises(ComfyUnreachable):
+            asyncio.run(run())
+
+
+class BuildRowTests(unittest.TestCase):
+    """R-9.1 — the Confirm row renders Map + 3D Scene + Map notes, wired."""
+
+    def test_row_elements_and_wiring(self):
+        src = (Path(REPO_ROOT) / "appcode" / "wb.py").read_text(encoding="utf-8")
+        for needle in ("id='wb-build-map'", "id='wb-build'",
+                       "id='wb-map-notes'", "id='wb-confirm-battlemap'"):
+            self.assertIn(needle, src)
+        self.assertIn("self._generate_map()", src)
+        self.assertIn("Map().generate(", src)
+
+
+if __name__ == "__main__":
+    unittest.main()

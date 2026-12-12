@@ -75,12 +75,14 @@ if podman network exists "$NETWORK"; then
   NET_ARG="--network=$NETWORK"
   KOBOLD_URL="http://koboldcpp:5001"
   JP_AUTH_URL_VAL="http://jp-auth:8080"
+  COMFYUI_URL_VAL="${COMFYUI_BASE_URL:-http://comfyui:8188}"
   echo "==> Joining network: $NETWORK (KoboldCPP reachable by container name)"
 else
   # Fallback: host networking — localhost:5001 works directly
   NET_ARG="--network=host"
   KOBOLD_URL="http://localhost:5001"
   JP_AUTH_URL_VAL="${JP_AUTH_URL:-http://localhost:8080}"
+  COMFYUI_URL_VAL="${COMFYUI_BASE_URL:-http://localhost:8188}"
   echo "==> Network '$NETWORK' not found; falling back to host networking"
 fi
 
@@ -94,6 +96,7 @@ podman run -d \
   -e "KOBOLD_URL=${KOBOLD_URL}" \
   -e "FORTUNA_URL=http://fortuna:8009" \
   -e "JP_AUTH_URL=${JP_AUTH_URL_VAL}" \
+  -e "COMFYUI_BASE_URL=${COMFYUI_URL_VAL}" \
   -e "WB_API_AUTH=${WB_API_AUTH:-1}" \
   -v "$SCRIPT_DIR/data:/app/data:z" \
   -v "$USER_ROOT:/root/jotunheimPress:z" \

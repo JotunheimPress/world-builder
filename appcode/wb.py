@@ -48,6 +48,7 @@ from ui.themes import current as current_theme
 from ui.themes import picker_html
 from bff.creator import Creator
 from bff.files import Files
+from bff.map import Map
 from bff.generate import Generate
 
 # NB: wapyt ships notifications as the SUBPACKAGE wapyt.message; the
@@ -255,7 +256,14 @@ class WorldBuilder(MainWindow):
             "margin:6px 0'><b>Confirm</b>"
             "<span style='opacity:0.6'>static check of what will build</span>"
             "<span style='flex:1'></span>"
-            "<button id='wb-build' style='padding:6px 14px'>Build</button></div>"
+            "<span style='opacity:0.6'>Map notes:</span>"
+            "<input id='wb-map-notes' style='padding:4px 8px;width:170px' "
+            "title='Optional extra style/mood context appended to the "
+            "battlemap prompt (WB-039 R-2.6)' placeholder='e.g. dusk, rainy'>"
+            "<button id='wb-build-map' style='padding:6px 14px'>Map</button>"
+            "<button id='wb-build' style='padding:6px 14px'>3D Scene</button></div>"
+            "<img id='wb-confirm-battlemap' style='display:none;max-width:100%;"
+            "border:1px solid rgba(127,127,127,0.3);border-radius:6px'>"
             "<img id='wb-confirm-plan' style='display:none;max-width:100%;"
             "border:1px solid rgba(127,127,127,0.3);border-radius:6px'>"
             "<div id='wb-confirm-nomap' style='display:none;font-size:13px;"
@@ -374,6 +382,13 @@ class WorldBuilder(MainWindow):
             self._proxies.append(create_proxy(
                 lambda *_: spawn(self._send_to_builder(), "build")))
             build_btn.addEventListener("click", self._proxies[-1])
+        # WB-039 R-9.1: the Confirm stage's Map button — independent of the
+        # 3D Scene path (R-1.3): each disables only while its own job runs.
+        map_btn = get_el("wb-build-map")
+        if map_btn is not None:
+            self._proxies.append(create_proxy(
+                lambda *_: spawn(self._generate_map(), "map")))
+            map_btn.addEventListener("click", self._proxies[-1])
 
         # WB-035 R-2.2: drawio pane postMessage bridge — the embed sends
         # {event:"init"} when ready (we answer with our scene XML) and
@@ -662,6 +677,9 @@ class WorldBuilder(MainWindow):
             return
         seed_raw = js.document.getElementById("wb-seed").value
         seed = int(seed_raw) if seed_raw else None
+        # WB-039 R-2.1: the generation prompt is the battlemap prompt's
+        # verbatim seed; remembered for the Confirm stage's Map button.
+        self._generation_prompt = prompt
 
         self._busy = True  # R-A3: selection locked until reveal completes
         self._set_gen("Generating... (local LLM, 30-120s)")
@@ -801,6 +819,54 @@ class WorldBuilder(MainWindow):
             self._flash(f"post-generation error: {e!r}", ok=False)
 
     # ---- WB-010 handoff (Step C) ----------------------------------------
+
+    # WB-039 R-9.1/R-9.4: the Confirm stage's battlemap job.
+    async def _generate_map(self) -> None:
+        if not self._has_scene or not self._scene:
+            toast("No scene to map — generate one first.")
+            return
+        btn = get_el("wb-build-map")
+        notes_el = get_el("wb-map-notes")
+        notes = str(notes_el.value or "") if notes_el is not None else ""
+        # R-2.1: the generation prompt verbatim; a restored session falls
+        # back to the scene's own description.
+        prompt = getattr(self, "_generation_prompt", "") \
+            or (self._scene.get("description") or "")
+        if btn is not None:
+            btn.disabled = True
+        self._set_gen("Map: rendering battlemap…")
+        try:
+            async for ev in Map().generate(prompt, self._scene,
+                                           self._project_title,
+                                           self._creator_project or "",
+                                           notes):
+                if not isinstance(ev, dict):
+                    continue
+                kind = ev.get("type")
+                if kind == "tick":
+                    self._set_gen(f"Map: rendering… {ev.get('elapsed', 0)}s")
+                elif kind == "error":
+                    self._flash(f"map failed: {ev.get('error')}", ok=False)
+                    toast(f"map failed: {ev.get('error')}")
+                elif kind == "result":
+                    rel = ev.get("path", "")
+                    self._set_gen(f"Map done: {rel}")
+                    self._flash(f"Battlemap saved: {rel}", ok=True)
+                    self._show_map_result(ev.get("url") or "")
+        except Exception as e:  # noqa: BLE001 — transport failures surface
+            self._flash(f"map failed: {e}", ok=False)
+            toast(f"map failed: {e}")
+        finally:
+            if btn is not None:
+                btn.disabled = False
+            self._set_gen("Ready (local LLM, 30-60s)")
+
+    def _show_map_result(self, url: str) -> None:
+        """R-6.2: the finished battlemap shows on the Confirm page."""
+        img = get_el("wb-confirm-battlemap")
+        if img is not None and url:
+            img.src = url
+            img.style.display = "block"
 
     async def _send_to_builder(self):
         from pyodide.http import pyfetch

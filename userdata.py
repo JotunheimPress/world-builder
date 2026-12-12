@@ -145,3 +145,29 @@ def newest_png(project_dir: str) -> bytes | None:
     pngs = sorted(d.glob("*.png"), key=lambda p: p.stat().st_mtime,
                   reverse=True)
     return pngs[0].read_bytes() if pngs else None
+
+
+def save_map(project_dir: str, title: str, png_bytes: bytes,
+             provenance: dict | None = None) -> Path:
+    """WB-039 R-6.1/R-8.5 — the generated battlemap lands in the project's
+    ``map/`` folder, timestamped, never overwritten, with the provenance
+    JSON (seed, prompt, model family/checkpoint, workflow id, created_at)
+    beside it. Returns the PNG path."""
+    d = project_path(project_dir) / "map"
+    d.mkdir(parents=True, exist_ok=True)
+    slug = slugify(title or "map")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = d / f"{slug}-{stamp}.png"
+    n = 0
+    while path.exists() and n < 20:
+        n += 1
+        path = d / f"{slug}-{stamp}-{n}.png"
+    path.write_bytes(png_bytes)
+    if provenance is not None:
+        import json
+
+        (d / (path.stem + ".json")).write_text(
+            json.dumps(provenance, indent=1, sort_keys=True) + "\n",
+            encoding="utf-8")
+    return path
+
