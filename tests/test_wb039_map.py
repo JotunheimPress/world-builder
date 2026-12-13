@@ -20,7 +20,7 @@ os.environ.setdefault("JOTUNHEIM_USER_ROOT", tempfile.mkdtemp(prefix="wb039-test
 
 import httpx  # noqa: E402
 
-from engine import mapgen  # noqa: E402
+from engine import icons, mapgen  # noqa: E402
 from engine.comfy import ComfyClient, ComfyError, GraphError, build, graphs, needs  # noqa: E402
 import userdata  # noqa: E402
 from tests import fake_comfy_server as fake  # noqa: E402
@@ -399,6 +399,51 @@ class SketchTests(unittest.TestCase):
                                                style="numbers"))
 
 
+class NormalizeTests(unittest.TestCase):
+    """WB-044 — flood-fill background removal keeps interior pixels."""
+
+    def test_interior_matching_pixels_survive(self):
+        from PIL import Image
+
+        import io
+
+        # green border, object = red square with a green center dot:
+        # a color-distance wipe would hole the dot; flood fill keeps it
+        img = Image.new("RGBA", (32, 32), (0, 200, 0, 255))
+        px = img.load()
+        for x in range(8, 24):
+            for y in range(8, 24):
+                px[x, y] = (200, 40, 40, 255)
+        for x in range(14, 18):
+            for y in range(14, 18):
+                px[x, y] = (0, 200, 0, 255)
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        out = icons.normalize_icon(buf.getvalue())
+        got = Image.open(io.BytesIO(out)).convert("RGBA")
+        greens = sum(1 for p in got.getdata()
+                     if p[3] and abs(p[0] - 0) < 60 and abs(p[1] - 200) < 60)
+        self.assertGreater(greens, 0)     # the interior dot survived
+
+    def test_white_background_also_removed(self):
+        from PIL import Image
+
+        import io
+
+        img = Image.new("RGBA", (32, 32), (255, 255, 255, 255))
+        px = img.load()
+        for x in range(8, 24):
+            for y in range(8, 24):
+                px[x, y] = (180, 60, 40, 255)
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        out = icons.normalize_icon(buf.getvalue())
+        got = Image.open(io.BytesIO(out)).convert("RGBA")
+        # trim: the background is gone — the crop is exactly the object bbox
+        self.assertEqual(got.size, (16, 16))
+        self.assertTrue(all(p[3] == 255 for p in got.getdata()))
+
+
 class AssembleTests(unittest.TestCase):
     """WB-044 D-4 — composed battlemap: deterministic assembly."""
 
@@ -428,6 +473,19 @@ class AssembleTests(unittest.TestCase):
         self.assertEqual(img.size, (1024, 1024))
         # an icon pasted changes the output vs the no-icon (placeholder) run
         self.assertNotEqual(a, mapgen.assemble_battlemap(SCENE, {}))
+
+    def test_door_window_never_paste_icons(self):
+        """Door/window are wall features by TYPE — their library icons
+        (opaque backgrounds) must never reach the canvas."""
+        room = json.loads(json.dumps(ROOM))
+        room["objects"] = [{"id": "door_1", "name": "a door", "type": "door",
+                            "position": {"x": 0.0, "y": 0.0, "z": -3.0},
+                            "rotation_deg": {"x": 0, "y": 0, "z": 0},
+                            "scale": {"x": 1, "y": 1, "z": 1},
+                            "collision": "box"}]
+        scene = {"rooms": [room]}
+        a = mapgen.assemble_battlemap(scene, {"door": self._icon()})
+        self.assertEqual(a, mapgen.assemble_battlemap(scene, {}))
 
     def test_floor_tile_changes_the_floor(self):
         from PIL import Image

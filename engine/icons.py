@@ -18,31 +18,57 @@ def icon_prompt(type_name: str) -> str:
     return _PROMPT.format(type=type_name.replace("_", " "))
 
 
-def normalize_icon(png: bytes, max_side: int = ICON_MAX_SIDE) -> bytes:
-    """Remove the chroma background (sampled from the corners), trim to the
-    object's bounding box, downscale to `max_side`. Deterministic."""
+def normalize_icon(png: bytes, max_side: int = ICON_MAX_SIDE,
+                   thresh: int = 110) -> bytes:
+    """Remove the chroma background, trim to the object's bounding box,
+    downscale to `max_side`. Deterministic.
+
+    Background removal is a FLOOD FILL from the image borders (owner live
+    check 2026-12-12): only background connected to the edge is removed,
+    so object pixels that happen to match the background color survive —
+    a plain color-distance wipe left holes and see-through icons."""
     import io
+    from collections import deque
 
     from PIL import Image
 
     img = Image.open(io.BytesIO(png)).convert("RGBA")
     w, h = img.size
     px = img.load()
-    # the background color: the corner median
     corners = [px[0, 0], px[w - 1, 0], px[0, h - 1], px[w - 1, h - 1]]
     bg = tuple(sorted(c[i] for c in corners)[1] for i in range(3))
-    dist = lambda p: abs(p[0] - bg[0]) + abs(p[1] - bg[1]) + abs(p[2] - bg[2])
-    thresh = 150
+
+    def close(p) -> bool:
+        return (abs(p[0] - bg[0]) + abs(p[1] - bg[1])
+                + abs(p[2] - bg[2])) < thresh
+
+    visited = [[False] * w for _ in range(h)]
+    q = deque()
+    for x in range(w):
+        for y in (0, h - 1):
+            if close(px[x, y]) and not visited[y][x]:
+                visited[y][x] = True
+                q.append((x, y))
+    for y in range(h):
+        for x in (0, w - 1):
+            if close(px[x, y]) and not visited[y][x]:
+                visited[y][x] = True
+                q.append((x, y))
+    while q:
+        x, y = q.popleft()
+        px[x, y] = (px[x, y][0], px[x, y][1], px[x, y][2], 0)
+        for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if 0 <= nx < w and 0 <= ny < h and not visited[ny][nx] \
+                    and close(px[nx, ny]):
+                visited[ny][nx] = True
+                q.append((nx, ny))
     minx, miny, maxx, maxy = w, h, -1, -1
     for y in range(h):
         for x in range(w):
-            p = px[x, y]
-            if dist(p) < thresh:
-                px[x, y] = (p[0], p[1], p[2], 0)
-            else:
+            if px[x, y][3]:
                 minx, miny = min(minx, x), min(miny, y)
                 maxx, maxy = max(maxx, x), max(maxy, y)
-    if maxx < 0:                      # everything looked like background
+    if maxx < 0:
         raise ValueError("icon normalization found no object")
     cropped = img.crop((minx, miny, maxx + 1, maxy + 1))
     side = max(cropped.size)

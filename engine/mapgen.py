@@ -263,11 +263,12 @@ def label_map(png: bytes, scene: dict, frame: str = "frame",
         canvas.paste(out, (0, 0))
         d2 = ImageDraw.Draw(canvas)
         y = 16
-        d2.text((12, y), "Objects", font=font, fill=(0, 0, 0, 255))
+        d2.text((panel_w / 2, y), "Objects", font=font, fill=(0, 0, 0, 255),
+                anchor="ma")
         y += 30
         for idx, _x, _y, text in chips:
-            d2.text((14, y), f"{idx}  {text}", font=font,
-                    fill=(20, 20, 20, 255))
+            d2.text((panel_w - 12, y), f"{idx}  {text}", font=font,
+                    fill=(20, 20, 20, 255), anchor="ra")
             y += 24
             if y > h - 24:
                 break
@@ -349,11 +350,9 @@ def assemble_battlemap(scene: dict, icons: dict, px: int = 1024,
         cy = t + (0.5 + float(pos.get("z", 0.0)) / sz) * rh
         fw = max(6.0, min(float(sc.get("x", 1.0)) * 0.6 * (rw / sx), rw * 0.4))
         fh = max(6.0, min(float(sc.get("z", 1.0)) * 0.6 * (rh / sz), rh * 0.4))
-        if typ in ("door", "window") and str(mount.get("anchor", "")).startswith("wall_"):
-            # cut the wall band and mark the feature
-            d2.rectangle([cx - fw / 2 - wall, cy - fh / 2 - wall,
-                          cx + fw / 2 + wall, cy + fh / 2 + wall],
-                         fill=(238, 230, 211))
+        if typ in ("door", "window"):
+            # a wall feature, by TYPE — never a pasted icon (their library
+            # icons carry opaque backgrounds that break the wall/floor)
             color = (146, 104, 58) if typ == "door" else (176, 205, 224)
             d2.rectangle([cx - fw / 2, cy - fh / 2,
                           cx + fw / 2, cy + fh / 2], fill=color,
