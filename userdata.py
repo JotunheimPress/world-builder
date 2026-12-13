@@ -147,6 +147,17 @@ def newest_png(project_dir: str) -> bytes | None:
     return pngs[0].read_bytes() if pngs else None
 
 
+def save_plan_sketch(project_dir: str, png: bytes) -> Path:
+    """WB-044: the deterministic plan snapshot (``drawio/plan-sketch.png``)
+    — derived data, overwritten by each generation; the raw file route
+    serves it to cross-app callers."""
+    d = project_path(project_dir) / "drawio"
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / "plan-sketch.png"
+    path.write_bytes(png)
+    return path
+
+
 def save_map(project_dir: str, title: str, png_bytes: bytes,
              provenance: dict | None = None) -> Path:
     """WB-039 R-6.1/R-8.5 — the generated battlemap lands in the project's

@@ -199,7 +199,7 @@ class GenerationRunner:
             "godot": {"path": exported["path"], "scene_file": exported["scene_file"]},
             "drawio": {"path": saved["path"]},
             "definition": {"path": definition},
-            "png": None,                      # the pane's PNG export; an API caller has none
+            "png": _plan_png(saved["project_dir"], scene),
             "files": n,
         })
 
@@ -249,6 +249,20 @@ class Generations:
             if p is not None:
                 out.append((p, entry_id))
         return out
+
+
+def _plan_png(project_dir: str, scene: dict) -> Optional[dict]:
+    """WB-044: the report's png entry — a deterministic plan snapshot (the
+    sketch renderer), because an API generation has no pane export. Best
+    effort: a render failure leaves the entry None."""
+    try:
+        import userdata
+        from engine import mapgen
+
+        return {"path": _rel(userdata.save_plan_sketch(
+            project_dir, mapgen.render_control_sketch(scene)))}
+    except Exception:  # noqa: BLE001 — the report survives without the png
+        return None
 
 
 # ---- the real pipeline (the page's routes, without the session state) --------------

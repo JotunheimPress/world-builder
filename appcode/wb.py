@@ -405,7 +405,15 @@ class WorldBuilder(MainWindow):
         # WB-031 R-1: hash routing + per-screen enter hooks.
         self._proxies.append(create_proxy(self._on_hashchange))
         js.window.addEventListener("hashchange", self._proxies[-1])
-        self.go((js.location.hash or "#/create").lstrip("#/") or "create")
+        first = (js.location.hash or "#/create").lstrip("#/") or "create"
+        if first.startswith("restore/"):
+            # the cross-app deep link (wb-scenario-addon): a Mythwarden
+            # "View in World Builder" opens this and we restore straight
+            # into the scene
+            self.go("history")
+            spawn(self._restore_history(first.split("/", 1)[1]), "restore")
+        else:
+            self.go(first)
 
         # A-3: continuous health poll — first check immediately, then 5 s.
         spawn(self._health_loop(), "health")
