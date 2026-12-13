@@ -392,8 +392,17 @@ def build_router(deps: WBDeps) -> APIRouter:
         return {"id": iid, "state": st.model_dump(),
                 "labels": interviews.labels()}
 
+    @router.get(declare("GET", "/interviews/{iid}/review"))
+    async def interview_review(iid: str, caller=Depends(router.who)):
+        """The compiled prompt for the caller to edit before generating
+        (spec R-4.4) — deterministic, no model call."""
+        from engine import interviews
+
+        return interviews.review(iid)
+
     @router.post(declare("POST", "/interviews/{iid}/generate"))
-    async def interview_generate(iid: str, caller=Depends(router.who)):
+    async def interview_generate(iid: str, body: Optional[dict] = None,
+                                 caller=Depends(router.who)):
         """Finalize (spec R-4): fill what is open, compile the definition,
         adopt the project folder, submit the generation — streamed; the
         terminal event carries `generation_id` + `project_id`."""
@@ -403,10 +412,14 @@ def build_router(deps: WBDeps) -> APIRouter:
             raise Problem("unavailable",
                           "generations aren't wired in this install")
         interviews.check_step(iid)
+        prompt = (body or {}).get("prompt")
+        if prompt is not None and not isinstance(prompt, str):
+            raise Problem("invalid-request", "`prompt` must be a string")
 
         async def stream():
             async for ev in interviews.finalize(
-                    iid, deps.generations.submit):
+                    iid, deps.generations.submit,
+                    given_prompt=(prompt or "").strip()):
                 yield f"data: {json.dumps(ev)}\n\n"
 
         return StreamingResponse(stream(), media_type="text/event-stream")

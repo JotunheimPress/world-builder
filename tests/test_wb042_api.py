@@ -662,6 +662,7 @@ class OpenApiTests(unittest.TestCase):
             f"{BASE}/interviews/{{iid}}/answer",
             f"{BASE}/interviews/{{iid}}/deeper",
             f"{BASE}/interviews/{{iid}}/aspects/{{key}}",
+            f"{BASE}/interviews/{{iid}}/review",
             f"{BASE}/interviews/{{iid}}/generate"})
 
 

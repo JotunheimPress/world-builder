@@ -99,6 +99,16 @@ def adopt(iid: str, project_dir: str) -> None:
     shutil.rmtree(drafts_root() / iid, ignore_errors=True)
 
 
+def review(iid: str) -> dict:
+    """R-4.4 — the compiled prompt for the caller to edit before the
+    generate (no model call: the compile is deterministic)."""
+    st = check_step(iid)
+    from engine.creator import compile_prompt
+
+    return {"id": iid, "prompt": compile_prompt(st),
+            "state": st.model_dump(), "labels": labels()}
+
+
 def check_step(iid: str):
     """The pre-stream validation (a Problem raised inside a streaming
     generator can't become problem+json — the routes call this BEFORE
@@ -161,7 +171,8 @@ async def step(iid: str, fn: Callable, kind: str) -> AsyncIterator[dict]:
                "state": st.model_dump(), "labels": labels()}
 
 
-async def finalize(iid: str, submit: Callable) -> AsyncIterator[dict]:
+async def finalize(iid: str, submit: Callable,
+                   given_prompt: str = "") -> AsyncIterator[dict]:
     """R-4 — the generate verb's stream: fill what is still open (npc_maker
     semantics, provenance `ai`), compile prompt+intent deterministically,
     adopt the project folder, save the definition, submit the generation.
@@ -178,7 +189,9 @@ async def finalize(iid: str, submit: Callable) -> AsyncIterator[dict]:
     def work() -> None:
         try:
             creator.fill_open(st)
-            box["prompt"] = creator.compile_prompt(st)
+            # R-4.4: the caller's edited prompt generates and is what the
+            # definition saves (WB-040 R-7c semantics); None = compile
+            box["prompt"] = given_prompt if given_prompt else creator.compile_prompt(st)
             box["intent"] = creator.compile_intent(st)
         except Exception as e:  # noqa: BLE001
             box["error"] = e
