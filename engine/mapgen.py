@@ -163,8 +163,9 @@ def render_control_sketch(scene: dict, px: int = 1024) -> bytes:
         # icon at the room's top-left (owner live check 2026-12-12)
         cx = l + (0.5 + float(pos.get("x", 0.0)) / sx) * rw
         cy = t + (0.5 + float(pos.get("z", 0.0)) / sz) * rh
-        fw = max(6.0, min(float(sc.get("x", 1.0)) * 0.6 * (rw / sx), rw * 0.4))
-        fh = max(6.0, min(float(sc.get("z", 1.0)) * 0.6 * (rh / sz), rh * 0.4))
+        px_m = rw / sx
+        fw = min(max(0.5, float(sc.get("x", 1.0)) * 0.6) * px_m, rw * 0.4)
+        fh = min(max(0.5, float(sc.get("z", 1.0)) * 0.6) * px_m, rh * 0.4)
         d.rectangle([cx - fw / 2, cy - fh / 2, cx + fw / 2, cy + fh / 2],
                     fill=(150, 150, 150), outline=(0, 0, 0), width=3)
     buf = io.BytesIO()
@@ -263,11 +264,12 @@ def label_map(png: bytes, scene: dict, frame: str = "frame",
         canvas.paste(out, (0, 0))
         d2 = ImageDraw.Draw(canvas)
         y = 16
-        d2.text((panel_w / 2, y), "Objects", font=font, fill=(0, 0, 0, 255),
-                anchor="ma")
+        px0 = w                                   # the panel's left edge
+        d2.text((px0 + panel_w / 2, y), "Objects", font=font,
+                fill=(0, 0, 0, 255), anchor="ma")
         y += 30
         for idx, _x, _y, text in chips:
-            d2.text((panel_w - 12, y), f"{idx}  {text}", font=font,
+            d2.text((px0 + panel_w - 12, y), f"{idx}  {text}", font=font,
                     fill=(20, 20, 20, 255), anchor="ra")
             y += 24
             if y > h - 24:
@@ -348,8 +350,10 @@ def assemble_battlemap(scene: dict, icons: dict, px: int = 1024,
         sc = obj.get("scale") or {}
         cx = l + (0.5 + float(pos.get("x", 0.0)) / sx) * rw
         cy = t + (0.5 + float(pos.get("z", 0.0)) / sz) * rh
-        fw = max(6.0, min(float(sc.get("x", 1.0)) * 0.6 * (rw / sx), rw * 0.4))
-        fh = max(6.0, min(float(sc.get("z", 1.0)) * 0.6 * (rh / sz), rh * 0.4))
+        px_m = rw / sx                        # uniform px per meter
+        # 0.5 m floor: sub-square objects must still be visible
+        fw = min(max(0.5, float(sc.get("x", 1.0)) * 0.6) * px_m, rw * 0.4)
+        fh = min(max(0.5, float(sc.get("z", 1.0)) * 0.6) * px_m, rh * 0.4)
         if typ in ("door", "window"):
             # a wall feature, by TYPE — never a pasted icon (their library
             # icons carry opaque backgrounds that break the wall/floor)

@@ -397,6 +397,16 @@ class SketchTests(unittest.TestCase):
         self.assertEqual(img.size, (1024 + 280, 1024))
         self.assertEqual(out, mapgen.label_map(png, SCENE, frame="sketch",
                                                style="numbers"))
+        # the legend text lives INSIDE the panel, not over the map
+        img = img.convert("RGBA")
+        panel_dark = sum(1 for x in range(1024 + 40, img.width)
+                         for y in range(0, 200)
+                         if sum(img.getpixel((x, y))[:3]) < 250)
+        self.assertGreater(panel_dark, 50)
+        over_map = sum(1 for x in range(240, 300)
+                       for y in range(0, 60)
+                       if sum(img.getpixel((x, y))[:3]) < 250)
+        self.assertEqual(over_map, 0)   # nothing drawn over the art there
 
 
 class NormalizeTests(unittest.TestCase):
@@ -486,6 +496,30 @@ class AssembleTests(unittest.TestCase):
         scene = {"rooms": [room]}
         a = mapgen.assemble_battlemap(scene, {"door": self._icon()})
         self.assertEqual(a, mapgen.assemble_battlemap(scene, {}))
+
+    def test_small_objects_get_a_visible_footprint(self):
+        """Owner live check: scale-0.05 objects vanished — the 0.5 m floor
+        keeps every icon at least about one grid square."""
+        import io
+
+        from PIL import Image
+
+        room = json.loads(json.dumps(ROOM))
+        room["objects"] = [{"id": "pin_1", "name": "a pin", "type": "table",
+                            "position": {"x": 0.0, "y": 0.0, "z": 0.0},
+                            "rotation_deg": {"x": 0, "y": 0, "z": 0},
+                            "scale": {"x": 0.05, "y": 0.05, "z": 0.05},
+                            "collision": "box"}]
+        buf = io.BytesIO()
+        Image.new("RGBA", (16, 16), (180, 60, 40, 255)).save(buf, "PNG")
+        out = mapgen.assemble_battlemap({"rooms": [room]}, {"table": buf.getvalue()})
+        img = Image.open(io.BytesIO(out)).convert("RGB")
+        # the room center — the pin's position — shows the icon, not floor
+        l, t2, rw, rh = mapgen.sketch_geometry({"rooms": [room]}, 1024)
+        cx, cy = round(l + 0.5 * rw), round(t2 + 0.5 * rh)
+        r, g, b = img.getpixel((cx, cy))
+        self.assertTrue(r > 140 and g < 110 and b < 90,
+                        f"expected the red icon at the center, got {(r, g, b)}")
 
     def test_floor_tile_changes_the_floor(self):
         from PIL import Image
