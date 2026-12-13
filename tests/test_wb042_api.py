@@ -655,7 +655,14 @@ class OpenApiTests(unittest.TestCase):
         self.assertEqual(paths, {
             f"{BASE}/projects", f"{BASE}/projects/{{project_id}}",
             f"{BASE}/projects/{{project_id}}/artifacts",
-            f"{BASE}/generations", f"{BASE}/generations/{{gen_id}}"})
+            f"{BASE}/generations", f"{BASE}/generations/{{gen_id}}",
+            # WB-043: the interview resource (spec R-1..R-4)
+            f"{BASE}/interviews", f"{BASE}/interviews/{{iid}}",
+            f"{BASE}/interviews/{{iid}}/next",
+            f"{BASE}/interviews/{{iid}}/answer",
+            f"{BASE}/interviews/{{iid}}/deeper",
+            f"{BASE}/interviews/{{iid}}/aspects/{{key}}",
+            f"{BASE}/interviews/{{iid}}/generate"})
 
 
 if __name__ == "__main__":

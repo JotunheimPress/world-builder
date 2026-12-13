@@ -15,6 +15,7 @@ additive phases — `RULES` is where they land.
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -23,7 +24,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 from fastapi import APIRouter, Depends, Request, Security
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
@@ -303,6 +304,112 @@ def build_router(deps: WBDeps) -> APIRouter:
         if found is None:
             raise Problem("not-found", "no such generation")
         return found
+
+    # ---- interviews (WB-043, spec R-1..R-4) ------------------------------------------------
+    def _sse(events) -> StreamingResponse:
+        async def stream():
+            async for ev in events:
+                yield f"data: {json.dumps(ev)}\n\n"
+        return StreamingResponse(stream(), media_type="text/event-stream")
+
+    @router.post(declare("POST", "/interviews"), status_code=201)
+    async def start_interview(body: dict, caller=Depends(router.who)):
+        """A fresh interview in the drafts area (spec R-1.1)."""
+        from engine import interviews
+
+        title = (body or {}).get("title")
+        if title is not None and not isinstance(title, str):
+            raise Problem("invalid-request", "`title` must be a string")
+        iid, st = interviews.new_draft((title or "").strip())
+        return JSONResponse({"id": iid, "state": st.model_dump(),
+                             "labels": interviews.labels()}, status_code=201)
+
+    @router.get(declare("GET", "/interviews/{iid}"))
+    async def get_interview(iid: str, caller=Depends(router.who)):
+        """The interview's state: aspects, provenance, current, working (R-1.2)."""
+        from engine import interviews
+
+        return {"id": iid, "state": interviews.load(iid).model_dump(),
+                "labels": interviews.labels()}
+
+    @router.delete(declare("DELETE", "/interviews/{iid}"), status_code=204)
+    async def delete_interview(iid: str, caller=Depends(router.who)):
+        """The draft folder goes with it (spec R-1.3)."""
+        from engine import interviews
+
+        interviews.load(iid)
+        interviews.delete(iid)
+        return Response(status_code=204)
+
+    @router.post(declare("POST", "/interviews/{iid}/next"))
+    async def interview_next(iid: str, caller=Depends(router.who)):
+        """The next question — the LLM ask, streamed (spec R-2.1)."""
+        from engine import creator, interviews
+
+        interviews.check_step(iid)
+        return _sse(interviews.step(iid, lambda st: creator.ask(st), "ask"))
+
+    @router.post(declare("POST", "/interviews/{iid}/answer"))
+    async def interview_answer(iid: str, body: dict, caller=Depends(router.who)):
+        """Answer / you-decide / skip (spec R-2.2)."""
+        from engine import creator, interviews
+
+        interviews.check_step(iid)
+        action = (body or {}).get("action", "answer")
+        text = (body or {}).get("text", "")
+        if action == "answer":
+            fn = lambda st: creator.answer(st, text or "")
+        elif action == "you-decide":
+            fn = lambda st: creator.decide(st)
+        elif action == "skip":
+            fn = lambda st: creator.skip(st)
+        else:
+            raise Problem("invalid-request", "unknown action")
+        return _sse(interviews.step(iid, fn, action))
+
+    @router.post(declare("POST", "/interviews/{iid}/deeper"))
+    async def interview_deeper(iid: str, caller=Depends(router.who)):
+        """The optional-aspect second pass (spec R-2.3)."""
+        from engine import creator, interviews
+
+        interviews.check_step(iid)
+        return _sse(interviews.step(iid, lambda st: creator.go_deeper(st),
+                                    "deeper"))
+
+    @router.put(declare("PUT", "/interviews/{iid}/aspects/{key}"))
+    async def interview_edit(iid: str, key: str, body: dict,
+                             caller=Depends(router.who)):
+        """A value set by hand: it becomes the caller's (spec R-3.1)."""
+        from engine import creator, interviews
+
+        st = interviews.load(iid)
+        value = (body or {}).get("text")
+        try:
+            creator.edit(st, key, value)
+        except creator.CreatorError as exc:
+            raise Problem("invalid-request", str(exc)) from None
+        interviews.store(iid, st)
+        return {"id": iid, "state": st.model_dump(),
+                "labels": interviews.labels()}
+
+    @router.post(declare("POST", "/interviews/{iid}/generate"))
+    async def interview_generate(iid: str, caller=Depends(router.who)):
+        """Finalize (spec R-4): fill what is open, compile the definition,
+        adopt the project folder, submit the generation — streamed; the
+        terminal event carries `generation_id` + `project_id`."""
+        from engine import creator, interviews
+
+        if deps.generations is None:
+            raise Problem("unavailable",
+                          "generations aren't wired in this install")
+        interviews.check_step(iid)
+
+        async def stream():
+            async for ev in interviews.finalize(
+                    iid, deps.generations.submit):
+                yield f"data: {json.dumps(ev)}\n\n"
+
+        return StreamingResponse(stream(), media_type="text/event-stream")
 
     return router
 
