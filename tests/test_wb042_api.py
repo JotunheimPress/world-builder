@@ -336,7 +336,7 @@ def fake_steps(root: Path, gate: dict | None = None):
     """Instant pipeline steps writing real files under `root` (the fixture user
     data root); `gate["go"]` False makes `generate` wait — the queueing test."""
 
-    async def generate(text, mode, seed=None, hid=""):
+    async def generate(text, mode, seed=None, hid="", project_title=""):
         while gate is not None and not gate.get("go", True):
             await asyncio.sleep(0.01)
         return {"scene": {"name": "The Golden Goose Tavern", "rooms": []},
@@ -478,7 +478,7 @@ class GenerationsTests(unittest.TestCase):
         from engine.generations import Steps
 
         def broken_steps():
-            async def generate(text, mode, seed=None, hid=""):
+            async def generate(text, mode, seed=None, hid="", project_title=""):
                 raise RuntimeError("the model is down")
             s = fake_steps(self.root)
             return Steps(generate=generate, render=s.render, save_drawio=s.save_drawio,

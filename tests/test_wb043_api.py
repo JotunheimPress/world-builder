@@ -37,8 +37,9 @@ class _FakeGens:
     def __init__(self):
         self.submitted = []
 
-    async def submit(self, text, mode, seed):
-        self.submitted.append({"text": text, "mode": mode, "seed": seed})
+    async def submit(self, text, mode, seed, project_title=""):
+        self.submitted.append({"text": text, "mode": mode, "seed": seed,
+                               "project_title": project_title})
         return {"id": "gen-1", "status": "queued"}
 
 

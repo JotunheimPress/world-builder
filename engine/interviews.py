@@ -225,7 +225,10 @@ async def finalize(iid: str, submit: Callable,
     creator.store_state(project_id, st)
     shutil.rmtree(drafts_root() / iid, ignore_errors=True)
     path = creator.save_definition(project_id, st, prompt, intent)
-    gen = await submit(prompt, "prompt", None)
+    # the interview's title is the project: the runner's payload carries it,
+    # so the drawio/build/export mint lands in THIS folder (the split-brain
+    # bug: the definition here, the build in a scene-named twin project)
+    gen = await submit(prompt, "prompt", None, st.title or "")
     yield {"type": "result", "elapsed": elapsed,
            "generation_id": (gen or {}).get("id"),
            "project_id": project_id,

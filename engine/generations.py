@@ -125,12 +125,13 @@ class GenerationRunner:
         self._queue: asyncio.Queue = asyncio.Queue()
         self._worker: Optional[asyncio.Task] = None
 
-    async def submit(self, text: str, mode: str, seed: Optional[int] = None) -> dict:
+    async def submit(self, text: str, mode: str, seed: Optional[int] = None,
+                     project_title: str = "") -> dict:
         hid = self.store.new(stub_payload(text, mode, seed))
         if not hid:
             raise Problem("unavailable", "the history index refused the generation")
         self.store.patch(hid, {"api_queue_position": self._queue.qsize()})
-        await self._queue.put((hid, text, mode, seed))
+        await self._queue.put((hid, text, mode, seed, project_title))
         self._ensure_worker()
         return resource(self.store.one(hid) or {}, hid)
 
@@ -143,9 +144,9 @@ class GenerationRunner:
 
     async def _work(self) -> None:
         while True:
-            hid, text, mode, seed = await self._queue.get()
+            hid, text, mode, seed, project_title = await self._queue.get()
             try:
-                await self._run(hid, text, mode, seed)
+                await self._run(hid, text, mode, seed, project_title)
             except StepFailure as e:
                 self.store.patch(hid, {"api_status": "failed", "api_stage": e.stage,
                                        "api_error": e.reason, "api_updated_at": _now()})
@@ -161,9 +162,11 @@ class GenerationRunner:
         fields["api_updated_at"] = _now()
         self.store.patch(hid, fields)
 
-    async def _run(self, hid: str, text: str, mode: str, seed: Optional[int]) -> None:
+    async def _run(self, hid: str, text: str, mode: str, seed: Optional[int],
+                   project_title: str = "") -> None:
         await self._patch(hid, api_status="generating", api_stage="asking the model")
-        payload = await self.steps.generate(text, mode, seed, hid)
+        payload = await self.steps.generate(text, mode, seed, hid,
+                                            project_title=project_title)
         payload.pop("history_id", None)
         self.store.patch(hid, {**payload, "api_status": "planning",
                                "api_stage": "rendering the plan"})
@@ -283,7 +286,7 @@ def real_steps(intent_mode: bool = True, strict: bool = False) -> Steps:
     are lazy so importing this module stays cheap."""
 
     async def generate(text: str, mode: str, seed: Optional[int],
-                       hid: str = "") -> dict:
+                       hid: str = "", project_title: str = "") -> dict:
         import asyncio
 
         import scenestate
@@ -296,7 +299,8 @@ def real_steps(intent_mode: bool = True, strict: bool = False) -> Steps:
         use_intent = intent_mode if mode == "prompt" else False
         result = await asyncio.to_thread(generate_scene, text, seed=seed,
                                          intent_mode=use_intent, strict=strict)
-        return scenestate.build_payload(result, text, history_id=hid)
+        return scenestate.build_payload(result, text, history_id=hid,
+                                        project_title=project_title)
 
     async def render(scene: dict, title: str) -> dict:
         import math
