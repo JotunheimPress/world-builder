@@ -31,20 +31,20 @@ ROOM = {
         {"id": "window_1", "name": "a leaded window", "type": "window",
          "mount": {"anchor": "wall_north", "relation": "embedded",
                    "offset_along": 2.0, "height": 1.2},
-         "position": {"x": 2.0, "y": 1.5, "z": 0.0}},
+         "position": {"x": 2.0, "y": 1.5, "z": -3.0}},
         {"id": "stove_1", "name": "a wood stove", "type": "fireplace",
-         "position": {"x": 1.0, "y": 0.0, "z": 4.0}},
+         "position": {"x": 2.0, "y": 0.0, "z": 2.0}},
         {"id": "rug_1", "name": "a round rug", "type": "rug",
-         "position": {"x": 4.0, "y": 0.0, "z": 3.0}},
+         "position": {"x": 0.0, "y": 0.0, "z": 0.0}},
         {"id": "tapestry_1", "name": "a tapestry", "type": "decor",
          "mount": {"anchor": "wall_east", "relation": "adjacent",
                    "offset_along": -2.5, "height": 1.8},
-         "position": {"x": 8.0, "y": 1.8, "z": 1.0}},
+         "position": {"x": 4.0, "y": 1.8, "z": -2.5}},
         {"id": "chair_1", "name": "a reading chair", "type": "chair",
-         "position": {"x": 7.0, "y": 0.0, "z": 2.5},
+         "position": {"x": 1.0, "y": 0.0, "z": 0.5},
          "parent_id": "table_1", "association": "furniture_set"},
         {"id": "table_1", "name": "a side table", "type": "table",
-         "position": {"x": 6.4, "y": 0.0, "z": 2.5}},
+         "position": {"x": 0.5, "y": 0.0, "z": 0.5}},
     ],
     "lights": [{"id": "l1", "kind": "omni", "position": {"x": 4, "y": 2.8, "z": 3},
                 "energy": 2.0, "color": "#ffd9a0"}],
@@ -74,7 +74,8 @@ class AssemblyTests(unittest.TestCase):
                       self.out)
 
     def test_floor_prose_and_association(self):
-        self.assertIn("a wood stove in the southwest corner of the room", self.out)
+        # centered coords: stove x=+1 (east of center), z=+4 (south)
+        self.assertIn("a wood stove in the southeast corner of the room", self.out)
         self.assertIn("a round rug in the middle of the room", self.out)
         self.assertIn("a reading chair beside the a side table", self.out)
 

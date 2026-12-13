@@ -44,7 +44,8 @@ def _along_phrase(anchor: str, offset_along: float, wall_len: float) -> str:
 def _floor_phrase(x: float, z: float, size_x: float, size_z: float) -> str:
     """R-2.3 floor placement prose: center, named corners. x grows east,
     z grows south (north = smaller z) — the builder's axes."""
-    fx, fz = x / max(size_x, 0.001), z / max(size_z, 0.001)
+    fx, fz = (x / max(size_x, 0.001)) + 0.5, (z / max(size_z, 0.001)) + 0.5
+    fx, fz = min(max(fx, 0.0), 1.0), min(max(fz, 0.0), 1.0)
     if 1 / 3 <= fx <= 2 / 3 and 1 / 3 <= fz <= 2 / 3:
         return "in the middle of the room"
     ns = "north" if fz < 0.5 else "south"
@@ -157,8 +158,11 @@ def render_control_sketch(scene: dict, px: int = 1024) -> bytes:
     for obj in room.get("objects") or []:
         pos = obj.get("position") or {}
         sc = obj.get("scale") or {}
-        cx = l + (float(pos.get("x", 0.0)) / sx) * rw
-        cy = t + (float(pos.get("z", 0.0)) / sz) * rh
+        # scene positions are ROOM-CENTERED (x in [-sx/2, sx/2]) — the
+        # drawio renderer's convention; a corner-origin mapping piled every
+        # icon at the room's top-left (owner live check 2026-12-12)
+        cx = l + (0.5 + float(pos.get("x", 0.0)) / sx) * rw
+        cy = t + (0.5 + float(pos.get("z", 0.0)) / sz) * rh
         fw = max(6.0, min(float(sc.get("x", 1.0)) * 0.6 * (rw / sx), rw * 0.4))
         fh = max(6.0, min(float(sc.get("z", 1.0)) * 0.6 * (rh / sz), rh * 0.4))
         d.rectangle([cx - fw / 2, cy - fh / 2, cx + fw / 2, cy + fh / 2],
@@ -194,10 +198,10 @@ def label_map(png: bytes, scene: dict, frame: str = "frame",
         l0, t0, rw, rh = sketch_geometry(scene, w)
 
         def map_xy(xm, zm):
-            return l0 + (xm / sx) * rw, t0 + (zm / sz) * rh
+            return l0 + (0.5 + xm / sx) * rw, t0 + (0.5 + zm / sz) * rh
     else:
         def map_xy(xm, zm):
-            return (xm / sx) * w, (zm / sz) * h
+            return (0.5 + xm / sx) * w, (0.5 + zm / sz) * h
 
     font = ImageFont.load_default(size=18)
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -341,8 +345,8 @@ def assemble_battlemap(scene: dict, icons: dict, px: int = 1024,
         mount = obj.get("mount") or {}
         pos = obj.get("position") or {}
         sc = obj.get("scale") or {}
-        cx = l + (float(pos.get("x", 0.0)) / sx) * rw
-        cy = t + (float(pos.get("z", 0.0)) / sz) * rh
+        cx = l + (0.5 + float(pos.get("x", 0.0)) / sx) * rw
+        cy = t + (0.5 + float(pos.get("z", 0.0)) / sz) * rh
         fw = max(6.0, min(float(sc.get("x", 1.0)) * 0.6 * (rw / sx), rw * 0.4))
         fh = max(6.0, min(float(sc.get("z", 1.0)) * 0.6 * (rh / sz), rh * 0.4))
         if typ in ("door", "window") and str(mount.get("anchor", "")).startswith("wall_"):
