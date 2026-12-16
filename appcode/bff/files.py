@@ -580,18 +580,27 @@ class Files:
                     # WB-041 phase 2 (R-P2.1): a project folder goes only
                     # when no History row references it and no live
                     # interview lives there — the orphan-cleanup door.
+                    import creator as _creator_mod
                     import scenestate
 
                     rows = [r for r in scenestate.list_generated()
                             if (r.get("project_dir") or "") == parts[0]]
                     if rows:
-                        return {"ok": False, "error":
-                                f"{len(rows)} history scene(s) still use "
-                                "this project — delete those rows first"}
+                        # the orphan-cleanup door CASCADES: the caller asked
+                        # to delete the folder, so the rows that reference it
+                        # go with it (owner live pass 2026-12-13 — the plain
+                        # refusal left the orphans undeletable)
+                        for r in rows:
+                            scenestate.delete_generated(r.get("id") or "")
                     if (target / "interview.json").exists():
-                        return {"ok": False, "error":
-                                "this project has a live interview — "
-                                "start over or delete it first"}
+                        try:
+                            st = _creator_mod.load_state(parts[0])
+                        except Exception:  # noqa: BLE001 — unreadable = deletable
+                            st = None
+                        if st is not None and st.status != "saved":
+                            return {"ok": False, "error":
+                                    "this project has a live interview — "
+                                    "start over or delete it first"}
                     shutil.rmtree(target)
                 elif not (len(parts) == 4 and parts[1] == "godot"
                           and parts[2] == "scenes"):
