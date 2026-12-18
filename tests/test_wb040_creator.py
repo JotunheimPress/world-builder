@@ -365,6 +365,21 @@ class CompileTests(EngineTestCase):
         self.assertEqual(two.count, 2)
         self.assertTrue(intent.style)           # mood/light phrases
 
+    def test_compile_intent_style_carries_full_sentences(self) -> None:
+        """The mood/light/materials aspects are full sentences — the recorded
+        intent must carry them whole, never mid-word fragments (a 40-char
+        chop produced "A cool, ethereal glow that suggests floa")."""
+        self._ready_state()
+        mood = ("A cool, ethereal glow that suggests floating above the "
+                "physical world")
+        self.state.aspects["mood"].status = "yours"
+        self.state.aspects["mood"].value = mood
+        intent = creator.compile_intent(self.state)
+        self.assertIn(mood, intent.style)
+        # and the model validator keeps it too (the same chop lived there)
+        IntentOutput.model_validate(intent.model_dump())
+        self.assertIn(mood, intent.style)
+
     def test_compile_intent_none_without_items(self) -> None:
         self.assertIsNone(creator.compile_intent(self.state))
 

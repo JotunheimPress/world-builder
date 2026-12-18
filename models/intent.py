@@ -22,6 +22,9 @@ class IntentRoom(BaseModel):
     z: float
 
 
+STYLE_MAX = 200
+
+
 class IntentItem(BaseModel):
     """One requested object group: `count` of `type`, roughly `place`d."""
 
@@ -77,7 +80,10 @@ class IntentOutput(BaseModel):
     @field_validator("style")
     @classmethod
     def _cap_style(cls, v: list[str]) -> list[str]:
-        return [s[:40] for s in v][:8]
+        # the interview's mood/light/materials are full sentences, not style
+        # keywords — cap each string, never mid-thought (40 chars produced
+        # fragments like "A cool, ethereal glow that suggests floa")
+        return [s[:STYLE_MAX] for s in v][:8]
 
     def types(self) -> list[str]:
         """Requested types in emission order, deduplicated."""

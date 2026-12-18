@@ -26,7 +26,7 @@ from models.interview import (
     InterviewSource,
     InterviewTurn,
 )
-from models.intent import IntentItem, IntentOutput
+from models.intent import STYLE_MAX, IntentItem, IntentOutput
 from engine import creator_grammar
 from engine.llm import DEFAULT_BASE_URL, Generation, complete
 
@@ -603,7 +603,11 @@ def compile_intent(state: Interview) -> Optional[IntentOutput]:
     for key in ("mood", "light", "materials"):
         st = state.aspects.get(key)
         if st is not None and isinstance(st.value, str) and st.value.strip():
-            style.append(st.value.strip()[:40])
+            # the aspects are full sentences — carry them whole (a 40-char
+            # chop produced mid-word fragments in the recorded intent,
+            # found live on "Inner Sanctum", 2026-12-18); the model's
+            # validator caps each string at STYLE_MAX
+            style.append(st.value.strip()[:STYLE_MAX])
     return IntentOutput(items=items[:24], style=style[:8])
 
 
