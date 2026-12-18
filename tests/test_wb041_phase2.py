@@ -88,11 +88,15 @@ class Phase2DeleteTests(unittest.TestCase):
         self.assertTrue(out["ok"], out)
         self.assertFalse((self.root() / "orphan").exists())
 
-    def test_referenced_folder_is_refused_with_the_row_count(self):
+    def test_referenced_folder_cascades_its_rows(self):
+        """608d8bd (owner live pass 2026-12-13): the caller asked to delete
+        the folder, so the History rows that reference it go with it — the
+        plain refusal left the orphans undeletable forever."""
         out = asyncio.run(self.files.delete("shared"))
-        self.assertFalse(out["ok"])
-        self.assertIn("2 history scene(s)", out["error"])
-        self.assertTrue((self.root() / "shared").exists())
+        self.assertTrue(out["ok"], out)
+        self.assertFalse((self.root() / "shared").exists())
+        self.assertEqual([r for r in scenestate.list_generated()
+                          if (r.get("project_dir") or "") == "shared"], [])
 
     def test_live_interview_refuses_the_folder(self):
         out = asyncio.run(self.files.delete("live"))
@@ -149,6 +153,24 @@ class Phase2DeleteTests(unittest.TestCase):
         self.assertFalse(out["folder_removed"])
         self.assertIn("live interview", out.get("note", ""))
         self.assertTrue((self.root() / "live").exists())
+
+    def test_saved_interview_chains_the_folder(self):
+        """A finalized (saved) interview is the scene's own history: the
+        History-row delete takes the folder with it — the same rule the file
+        explorer's door has had since 608d8bd. Without this, a cross-app
+        delete (Mythwarden's, 2026-12-16) left a definition-only orphan."""
+        proj = self.root() / "saved-proj"
+        (proj / "definitions").mkdir(parents=True)
+        (proj / "definitions" / "s.json").write_text("{}")
+        (proj / "interview.json").write_text(json.dumps({"status": "saved"}))
+        hid = scenestate.record_generated({
+            "scene": {"name": "Saved Scene"}, "prompt": "x",
+            "project_dir": "saved-proj", "project_title": "Saved"})
+        out = scenestate.delete_generated_and_folder(hid)
+        self.assertTrue(out["ok"], out)
+        self.assertTrue(out["folder_removed"])
+        self.assertFalse(proj.exists())
+        self.assertIsNone(scenestate.load_generated(hid))
 
     def test_row_without_project_dir_is_index_only(self):
         hid = scenestate.record_generated({"scene": {"name": "Bare"}})

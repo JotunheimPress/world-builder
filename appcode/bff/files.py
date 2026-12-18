@@ -580,7 +580,7 @@ class Files:
                     # WB-041 phase 2 (R-P2.1): a project folder goes only
                     # when no History row references it and no live
                     # interview lives there — the orphan-cleanup door.
-                    import creator as _creator_mod
+                    from engine import creator as _creator_mod
                     import scenestate
 
                     rows = [r for r in scenestate.list_generated()

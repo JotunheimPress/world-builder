@@ -277,9 +277,21 @@ def delete_generated_and_folder(history_id: str) -> dict:
         if not folder.is_dir():
             return out
         if (folder / "interview.json").exists():
-            out["note"] = ("the project's live interview kept the folder — "
-                           "start over or delete it from the file explorer")
-            return out
+            # the same rule as the file explorer's orphan-cleanup door
+            # (files.py, owner live pass 2026-12-13): only a LIVE interview
+            # (asking/offered) keeps the folder — a finalized (saved) one is
+            # the scene's own history and goes with it. Without this, a
+            # cross-app delete (Mythwarden's) left a definition-only orphan.
+            try:
+                from engine import creator as _creator_mod
+
+                st = _creator_mod.load_state(project)
+            except Exception:  # noqa: BLE001 — unreadable = deletable
+                st = None
+            if st is not None and st.status != "saved":
+                out["note"] = ("the project's live interview kept the folder — "
+                               "start over or delete it from the file explorer")
+                return out
         files = sum(1 for p in folder.rglob("*")
                     if p.is_file() and not p.is_symlink())
         shutil.rmtree(folder)
