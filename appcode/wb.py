@@ -2922,8 +2922,24 @@ class WorldBuilder(MainWindow):
             rows = []
             for item in child.get("items") or []:
                 if item.get("kind") == "build":
-                    continue          # a folder: nothing to preview (owner
-                    # finding: it landed in the slideshow as a dead slide)
+                    # a build DIRECTORY: nothing to preview (it once landed
+                    # in the slideshow as a dead slide), but the listing row
+                    # stays — it is the door to the build's files and its
+                    # delete (owner, 2026-12-18: the blanket skip left every
+                    # Godot-builds group expandable but empty)
+                    files_bit = (f" · {item.get('files')} files"
+                                 if item.get("files") is not None else "")
+                    rows.append(
+                        "<div style='font-size:12px;padding:2px 0 2px 34px'>"
+                        + "<span class='mdi mdi-cube-outline' "
+                        "style='opacity:0.7;margin-right:4px'></span>"
+                        + _esc(item.get("label"))
+                        + f" <span style='opacity:0.55'>{files_bit}</span>"
+                        + " <button data-f-act='delbuild' data-f-path='"
+                        + _esc(item.get("id"))
+                        + "' style='padding:1px 8px;color:#ff8a80'>"
+                        "Delete</button></div>")
+                    continue
                 if item.get("png"):
                     # WB-041 phase 2 (R-P2.3, owner feedback): the map's
                     # slide is the png picture - the separate xml slide was
@@ -3000,6 +3016,16 @@ class WorldBuilder(MainWindow):
         out = await Files().delete(folder)
         if out.get("ok"):
             self._flash("deleted folder: " + folder, ok=True)
+            await self._render_history()
+        else:
+            self._flash(out.get("error") or "delete failed", ok=False)
+
+    async def _delete_build_folder(self, path: str) -> None:
+        """Remove one Godot build folder — the delete door behind the
+        History listing's build rows (owner, 2026-12-18)."""
+        out = await Files().delete(path)
+        if out.get("ok"):
+            self._flash("deleted build: " + path, ok=True)
             await self._render_history()
         else:
             self._flash(out.get("error") or "delete failed", ok=False)
@@ -3092,6 +3118,12 @@ class WorldBuilder(MainWindow):
                 "Import this build into its project's godot folder and "
                 "mark the scene built?",
                 {"kind": "importb", "build": build})
+            return
+        if act == "delbuild":
+            self._confirm_show(
+                "Delete this Godot build folder (the scene files inside "
+                "it)? The History row stays. This cannot be undone.",
+                {"kind": "delbuild", "path": path})
             return
         if act == "open":
             self._files_open(path, folder)
@@ -3314,6 +3346,9 @@ class WorldBuilder(MainWindow):
         elif act == "yes" and action.get("kind") == "importb":
             spawn(self._import_build(
                 str(action.get("build") or "")), "build import")
+        elif act == "yes" and action.get("kind") == "delbuild":
+            spawn(self._delete_build_folder(
+                str(action.get("path") or "")), "build delete")
         elif act == "yes" and action.get("kind") == "discardbuilds":
             spawn(self._discard_builds(), "builds discard")
         elif act == "yes" and action.get("kind") == "discardbuild":
