@@ -43,17 +43,17 @@ class _FakeGens:
         return {"id": "gen-1", "status": "queued"}
 
 
-def _deps():
+def _deps(gens=None):
     async def anonymous(request, given=None):
         return {"subject": "anonymous"}
 
     return WBDeps(verify=anonymous, projects_root=lambda: Path(_TMP.name),
-                  generations=_FakeGens())
+                  generations=gens or _FakeGens())
 
 
-def _app():
+def _app(gens=None):
     application = FastAPI()
-    application.include_router(build_router(_deps()))
+    application.include_router(build_router(_deps(gens)))
     install(application)
     return application
 
@@ -69,7 +69,8 @@ class InterviewWalkTests(unittest.TestCase):
     generate → the generation job."""
 
     def setUp(self):
-        self.client = TestClient(_app())
+        self.gens = _FakeGens()
+        self.client = TestClient(_app(self.gens))
         r = self.client.post(BASE + "/interviews",
                              json={"title": "The Golden Goose"})
         self.assertEqual(r.status_code, 201, r.text)
@@ -122,6 +123,10 @@ class InterviewWalkTests(unittest.TestCase):
         self.assertEqual(evs[0]["kind"], "generate")
         self.assertEqual(evs[-1]["type"], "result")
         self.assertEqual(evs[-1]["generation_id"], "gen-1")
+        # the split-brain fix: the submission carries the interview's title,
+        # so the mint lands in the interview's own project folder
+        self.assertEqual(self.gens.submitted[-1]["project_title"],
+                         "The Golden Goose")
         project_id = evs[-1]["project_id"]
         self.assertTrue(project_id)
         # R-5.2: the state moved into the project folder (assert against

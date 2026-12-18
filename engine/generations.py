@@ -215,8 +215,15 @@ class Generations:
     def __init__(self, store: GenerationStore, runner: GenerationRunner):
         self.store, self.runner = store, runner
 
-    async def submit(self, text: str, mode: str, seed: Optional[int] = None) -> dict:
-        return await self.runner.submit(text, mode, seed)
+    async def submit(self, text: str, mode: str, seed: Optional[int] = None,
+                     project_title: str = "") -> dict:
+        # `project_title` forwards (WB-043's split-brain fix): the runner's
+        # payload carries it, so the drawio/build/export mint lands in the
+        # interview's OWN project folder. The adapter dropped it once —
+        # finalize died mid-stream with a TypeError and left an orphaned
+        # definition-only folder (found from Mythwarden's guided flow,
+        # 2026-12-16).
+        return await self.runner.submit(text, mode, seed, project_title)
 
     def page_of(self, limit: int = 50, cursor: Optional[str] = None,
                 project_id: Optional[str] = None) -> dict:

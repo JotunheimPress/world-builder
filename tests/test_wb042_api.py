@@ -665,6 +665,31 @@ class OpenApiTests(unittest.TestCase):
             f"{BASE}/interviews/{{iid}}/review",
             f"{BASE}/interviews/{{iid}}/generate"})
 
+    def test_submit_carries_project_title(self):
+        """WB-043's finalize submits with the interview's title, so the
+        drawio/build/export mint lands in the interview's OWN project folder
+        (the split-brain fix). The router's adapter must forward it — it once
+        took only (text, mode, seed), so finalize died mid-stream with a
+        TypeError and left an orphaned definition-only folder (found from
+        Mythwarden's guided flow, 2026-12-16)."""
+        from engine.generations import Generations
+
+        class _SpyRunner:
+            def __init__(self):
+                self.got = None
+
+            async def submit(self, text, mode, seed=None, project_title=""):
+                self.got = (text, mode, seed, project_title)
+                return {"id": "gen-x", "status": "queued"}
+
+        runner = _SpyRunner()
+        gens = Generations(FakeStore(), runner)
+        out = asyncio.run(gens.submit("a tavern", "prompt", None,
+                                      "The Saucy Wench"))
+        self.assertEqual(out["id"], "gen-x")
+        self.assertEqual(runner.got,
+                         ("a tavern", "prompt", None, "The Saucy Wench"))
+
 
 if __name__ == "__main__":
     unittest.main()
