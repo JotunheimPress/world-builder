@@ -14,7 +14,10 @@ The interview's Notable objects are free text. Two things then go wrong
 for any object the catalog doesn't know:
 
 1. `creator.compile_intent` slugs the phrase into an `IntentItem.type`
-   (`_slug`, 64 chars) that **cannot match the catalog vocabulary** — the
+   (`_slug`, up to 64 chars — but the schema a learned record must
+   survive, `SceneObject.type`, caps at **32** chars, pattern
+   `^[a-z0-9_]+$`; keep learned types at <= 32) that **cannot match the
+   catalog vocabulary** — the
    solver's `_resolve_type` defers it, and the room comes out bare.
    Live example (2026-12-18, "Inner Sanctum" via Mythwarden): "A single,
    translucent glass sphere containing a swirling galaxy projection"
@@ -90,14 +93,20 @@ A rule record exactly as `seed.yaml` defines them, plus provenance:
       aliases: [glass sphere, galaxy orb]
       primitive: SphereMesh            # from the builder's supported set
       size: {w: 0.6, h: 0.6, d: 0.6}   # inferred from room + crowding
-      mount: {anchor: floor, relation: adjacent, height: 1.2}
+      mount: {anchor: floor, relation: on, height: 1.2}
+                                           # floor allows ONLY "on";
+                                           # walls: embedded/adjacent;
+                                           # ceiling: hanging
       collision: none
       provenance: {source: learned, from: "<the description>",
                    created: "<iso>", by: "<jp-auth subject>"}
 
 Only fields the schema already supports (Phase-A: no appearance fields).
 Additive-only: a learned record never patches a seed/bill record — a
-colliding `type` becomes `type-2` or is refused with a clear message.
+colliding `type` becomes `type_2` (underscore: `SceneObject.type` is
+`^[a-z0-9_]+$`, max 32 chars) or is refused with a clear message. The
+type is also the WB-044 icon key, so it must stay a valid file name —
+the same pattern guarantees that.
 
 ## Auto-deeper (the general rule)
 

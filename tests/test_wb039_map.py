@@ -202,9 +202,18 @@ class LabelTests(unittest.TestCase):
         out = mapgen.label_map(buf.getvalue(), {"rooms": [room]})
         img = Image.open(io.BytesIO(out)).convert("RGB")
         w, h = img.size
-        # the pixel at the very corner is no longer bare background: the
-        # clamped white chip covers it
-        self.assertNotEqual(img.getpixel((w - 1, h - 1)), (200, 180, 140))
+        # WB-047 #46.1: labels map through the aspect-correct room rect —
+        # the corner object's clamped white chip covers the rect's corner
+        # region (it no longer reaches the bare image corner, because the
+        # rect is letterboxed into the square canvas)
+        l0, t0, rw, rh = mapgen.room_rect(8.0, 6.0, w, h)
+        bg = (200, 180, 140)
+        covered = any(
+            img.getpixel((px, py)) != bg
+            for px in range(max(0, int(l0 + rw) - 14), min(w, int(l0 + rw)))
+            for py in range(max(0, int(t0 + rh) - 14), min(h, int(t0 + rh))))
+        self.assertTrue(covered,
+                        "the corner object's chip must cover the rect corner")
 
 
 
@@ -598,6 +607,126 @@ class ControlTests(unittest.TestCase):
             return len(pics)
 
         self.assertEqual(asyncio.run(run()), 1)
+
+
+
+
+class Fix46GridTests(unittest.TestCase):
+    """WB-047 #46 — grid/geometry alignment and the label nudge."""
+
+    def _png(self, w=1024, h=1024, color=(240, 240, 240)):
+        import io as _io
+        from PIL import Image as _Image
+        buf = _io.BytesIO()
+        _Image.new("RGB", (w, h), color).save(buf, "PNG")
+        return buf.getvalue()
+
+    def test_frame_grid_cells_are_square_for_a_nonsquare_room(self):
+        """#46.1: a 12x9 m room on a square image kept full-frame mapping,
+        giving 128x171 px '5-ft' cells. The grid now covers the aspect-
+        correct centered rect, so cells stay square."""
+        out = mapgen.draw_grid(self._png(), 12.0, 9.0)
+        from PIL import Image
+        img = Image.open(io.BytesIO(out)).convert("RGB")
+        w, h = img.size
+        l0, t0, rw, rh = mapgen.room_rect(12.0, 9.0, w, h)
+        # cells: cols x rows over the rect — square because the rect is
+        # aspect-correct (uniform px-per-meter)
+        cols, rows = mapgen._grid_cells(12.0, 9.0)
+        cell = rw / cols
+        self.assertAlmostEqual(rh / rows, cell, delta=1.0)
+        # no grid lines in the letterbox bands (column through the rect)
+        col_x = int(l0 + rw * 0.5)
+        dark_ys = [y for y in range(h)
+                   if sum(img.getpixel((col_x, y))) < 500]
+        self.assertTrue(all(t0 <= y <= t0 + rh for y in dark_ys), dark_ys)
+
+    def test_sketch_grid_follows_the_sketch_rect(self):
+        """#46.1: in the sketch/control path the art shows the room inside
+        the sketch geometry — the grid used to spread over the whole image
+        and ran into the margins; it now matches sketch_geometry, like the
+        labels already did."""
+        scene = {"rooms": [json.loads(json.dumps(ROOM))]}
+        out = mapgen.draw_grid(self._png(), 8.0, 6.0,
+                               frame="sketch", scene=scene)
+        from PIL import Image
+        img = Image.open(io.BytesIO(out)).convert("RGB")
+        w, h = img.size
+        l0, t0, rw, rh = mapgen.sketch_geometry(scene, w)
+        col_x = int(l0 + rw * 0.5)
+        dark_ys = [y for y in range(h)
+                   if sum(img.getpixel((col_x, y))) < 500]
+        self.assertTrue(all(t0 <= y <= t0 + rh for y in dark_ys), dark_ys)
+
+    def test_bottom_edge_label_stays_inside(self):
+        """#46.4: the collision nudge pushed a bottom-edge chip 20 px at a
+        time and never re-clamped — the chip slid past h-2."""
+        from PIL import Image
+        img_in = self._png(300, 200, (10, 10, 10))
+        room = json.loads(json.dumps(ROOM))
+        room["objects"].append(
+            {"id": "south_1", "name": "Southmost Thing", "type": "shelf",
+             "position": {"x": 0.0, "y": 0.0, "z": 3.0}})   # exact south wall
+        out = mapgen.label_map(img_in, {"rooms": [room]})
+        img = Image.open(io.BytesIO(out)).convert("RGB")
+        w, h = img.size
+        # the chip fill is white at alpha 0.78 over (10,10,10): any chip
+        # pixel is much brighter than the background
+        bright = lambda p: p[0] > 180 and p[1] > 180 and p[2] > 180
+        for x in range(w):
+            self.assertFalse(bright(img.getpixel((x, h - 1))),
+                             f"chip pixel past the frame edge ({x},{h - 1})")
+
+    def test_bottom_clamped_chip_tries_upward(self):
+        """#46.4: a chip already clamped to the bottom skipped the nudge
+        loop entirely and was drawn over the previous chip at the same
+        spot; it now walks upward into free space."""
+        from PIL import Image
+        img_in = self._png(400, 300, (10, 10, 10))
+        room = json.loads(json.dumps(ROOM))
+        for oid in ("south_a", "south_b"):
+            room["objects"].append(
+                {"id": oid, "name": "Stacked Thing", "type": "shelf",
+                 "position": {"x": 0.0, "y": 0.0, "z": 3.0}})
+        out = mapgen.label_map(img_in, {"rooms": [room]})
+        img = Image.open(io.BytesIO(out)).convert("RGB")
+        w, h = img.size
+        bright = lambda p: p[0] > 180 and p[1] > 180 and p[2] > 180
+        rows_with_chip = [y for y in range(h)
+                          if any(bright(img.getpixel((x, y)))
+                                 for x in range(w))]
+        span = max(rows_with_chip) - min(rows_with_chip)
+        # two stacked chips: the second sits ABOVE the first — the white
+        # band is taller than one chip alone (the old code drew both on
+        # the same spot: one chip-height band pinned to the bottom)
+        self.assertGreater(span, 30, rows_with_chip[:3])
+        self.assertLessEqual(max(rows_with_chip), h - 2)
+
+    def test_control_png_skips_the_plan_snapshot(self):
+        """#46.7: "newest drawio png" picked the auto-saved plan-sketch.png
+        (margined, labeled with the wrong frame) as the ControlNet control
+        image; the picker now skips it."""
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent
+                               / "appcode"))
+        import bff.map as bff_map
+        import os as _os
+        import userdata as _ud
+        old = _os.environ.get("JOTUNHEIM_USER_ROOT")
+        try:
+            tmp = tempfile.mkdtemp()
+            _os.environ["JOTUNHEIM_USER_ROOT"] = tmp
+            d = _ud.project_path("pick-proj") / "drawio"
+            d.mkdir(parents=True)
+            (d / "plan-sketch.png").write_bytes(b"NEWEST")
+            (d / "tavern-map.png").write_bytes(b"OLDER")
+            got = bff_map._newest_drawio_png("pick-proj")
+            self.assertIsNotNone(got)
+            self.assertEqual(got.name, "tavern-map.png")
+        finally:
+            if old is None:
+                _os.environ.pop("JOTUNHEIM_USER_ROOT", None)
+            else:
+                _os.environ["JOTUNHEIM_USER_ROOT"] = old
 
 
 if __name__ == "__main__":

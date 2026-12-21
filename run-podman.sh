@@ -30,13 +30,23 @@ while [[ $# -gt 0 ]]; do
 done
 
 # ---- Build image if missing or rebuild requested -----------
+# WB-047 #46.3: the sibling bifrost checkout is OPTIONAL — run-podman.sh
+# passed the build context unconditionally, so the Containerfile's
+# pinned-clone fallback never ran and a machine without ../bifrost
+# couldn't build at all. Pass the context only when the checkout exists.
+BIFROST_ARGS=()
+if [[ -d "$SCRIPT_DIR/../bifrost" ]]; then
+  BIFROST_ARGS=(--build-context "bifrost-src=$SCRIPT_DIR/../bifrost")
+else
+  echo "==> No sibling ../bifrost checkout; building bifrost from the pinned commit"
+fi
 if [[ "$REBUILD" -eq 1 ]] || ! podman image exists "$IMAGE"; then
   echo "==> Building image $IMAGE …"
-  podman build --format docker --build-context "bifrost-src=$SCRIPT_DIR/../bifrost" \
+  podman build --format docker "${BIFROST_ARGS[@]}" \
     -t "$IMAGE" -f "$SCRIPT_DIR/Containerfile" "$SCRIPT_DIR"
 elif [[ "$BONLY" -eq 1 ]]; then
   echo "==> Rebuilding image $IMAGE (code may have changed) …"
-  podman build --format docker --build-context "bifrost-src=$SCRIPT_DIR/../bifrost" \
+  podman build --format docker "${BIFROST_ARGS[@]}" \
     -t "$IMAGE" -f "$SCRIPT_DIR/Containerfile" "$SCRIPT_DIR"
 fi
 if [[ "$BONLY" -eq 1 ]]; then
@@ -74,7 +84,7 @@ fi
 if podman network exists "$NETWORK"; then
   NET_ARG="--network=$NETWORK"
   KOBOLD_URL="http://koboldcpp:5001"
-  JP_AUTH_URL_VAL="http://jp-auth:8080"
+  JP_AUTH_URL_VAL="${JP_AUTH_URL:-http://jp-auth:8080}"
   COMFYUI_URL_VAL="${COMFYUI_BASE_URL:-http://comfyui:8188}"
   echo "==> Joining network: $NETWORK (KoboldCPP reachable by container name)"
 else
@@ -85,6 +95,21 @@ else
   COMFYUI_URL_VAL="${COMFYUI_BASE_URL:-http://localhost:8188}"
   echo "==> Network '$NETWORK' not found; falling back to host networking"
 fi
+
+# ---- Map-draw profile passthrough (WB_MAP_*; engine/comfy/graphs.py) ----
+# Every WB_MAP_* the host set reaches the container; unset ones take the
+# engine defaults (a host without the default checkpoint can now actually
+# point the launcher at what it has).
+WB_MAP_ARGS=()
+for K in WB_MAP_FAMILY WB_MAP_CHECKPOINT WB_MAP_NEGATIVE WB_MAP_WIDTH \
+         WB_MAP_HEIGHT WB_MAP_STEPS WB_MAP_CFG WB_MAP_SAMPLER \
+         WB_MAP_SCHEDULER WB_MAP_LORA WB_MAP_LORA_STRENGTH \
+         WB_MAP_CONTROLNET WB_MAP_CONTROL_STRENGTH WB_MAP_CONTROL_SOURCE \
+         WB_MAP_LABELS WB_MAP_TIMEOUT; do
+  if [[ -n "${!K:-}" ]]; then
+    WB_MAP_ARGS+=(-e "$K=${!K}")
+  fi
+done
 
 # ---- Run ---------------------------------------------------
 echo "==> Starting $CONTAINER on port $PORT …"
@@ -98,6 +123,7 @@ podman run -d \
   -e "JP_AUTH_URL=${JP_AUTH_URL_VAL}" \
   -e "COMFYUI_BASE_URL=${COMFYUI_URL_VAL}" \
   -e "WB_API_AUTH=${WB_API_AUTH:-1}" \
+  "${WB_MAP_ARGS[@]}" \
   -v "$SCRIPT_DIR/data:/app/data:z" \
   -v "$USER_ROOT:/root/jotunheimPress:z" \
   -e "JOTUNHEIM_USER_ROOT=/root/jotunheimPress" \
