@@ -65,8 +65,16 @@ def mint_project_dir(title: str, fallback: str = "") -> str:
     slug = slugify(title or fallback or "scene")
     root = user_root()
     if root.is_dir():
-        candidates = sorted(root.glob(f"{slug}-*"),
-                            key=lambda p: p.stat().st_mtime, reverse=True)
+        # WB-047 #44.3: the match is the EXACT slug + 8-digit datestamp — a
+        # plain prefix glob adopted "tavern-brawl-at-dawn-<date>" when an
+        # interview titled "Tavern" was finalized, overwriting that live
+        # interview's state (found in Brian's review of v0.4.3).
+        import re
+
+        candidates = sorted(
+            (d for d in root.glob(f"{slug}-*")
+             if re.fullmatch(re.escape(slug) + r"-\d{8}", d.name)),
+            key=lambda p: p.stat().st_mtime, reverse=True)
         if candidates:
             return candidates[0].name
     return f"{slug}-{datetime.now().strftime('%Y%m%d')}"
