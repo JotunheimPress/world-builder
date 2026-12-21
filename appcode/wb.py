@@ -1987,8 +1987,9 @@ class WorldBuilder(MainWindow):
                                         "tries": 0}
         self._flash("rendering the png snapshot…", ok=None)
         # a dropped frame must not strand the pending state
-        fallback = js.setTimeout(create_proxy(self._snapshot_timeout), 12000)
-        self._proxies.append(fallback)
+        self._files_snapshot_timer = js.setTimeout(
+            create_proxy(self._snapshot_timeout), 12000)
+        self._proxies.append(self._files_snapshot_timer)
 
     def _on_snapshot_message(self, msg: dict) -> None:
         """The hidden snapshot frame's side of the drawio protocol: init
@@ -2022,7 +2023,7 @@ class WorldBuilder(MainWindow):
         if not pending:
             return
         frame = js.document.getElementById("wb-snapshot-frame")
-        if frame is not None:
+        if frame:
             frame.contentWindow.postMessage(
                 json.dumps({"action": "export", "format": "png"}), "*")
 
@@ -2034,6 +2035,12 @@ class WorldBuilder(MainWindow):
             self._flash("the snapshot render stalled - try again", ok=False)
 
     def _snapshot_cleanup(self) -> None:
+        # WB-047 #45.4: clear THIS map's stall timer — a timer from a
+        # previous map used to survive cleanup and kill the next one
+        timer = getattr(self, "_files_snapshot_timer", None)
+        if timer:
+            js.clearTimeout(timer)
+        self._files_snapshot_timer = None
         self._files_snapshot_pending = None
         host = get_el("wb-snapshot-host")
         if host is not None:
@@ -3062,13 +3069,7 @@ class WorldBuilder(MainWindow):
 
     def _files_toggle(self, folder: str) -> None:
         el = js.document.getElementById("wb-files-of-" + folder)
-        if el is None:
-            return
-        el.style.display = "" if el.style.display == "none" else "none"
-
-    def _files_toggle(self, folder: str) -> None:
-        el = js.document.getElementById("wb-files-of-" + folder)
-        if el is None:
+        if not el:      # Pyodide: a miss is JsNull — falsy, but not None
             return
         el.style.display = "" if el.style.display == "none" else "none"
 

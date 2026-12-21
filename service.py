@@ -314,10 +314,13 @@ def build_app():
         if ctype is None or not target.is_file():
             return JSONResponse(
                 {"ok": False, "error": "not a previewable image"}, 415)
-        data = target.read_bytes()
-        if len(data) > 8 * 1024 * 1024:
+        # WB-047 #45.8: the size gate runs BEFORE the read (the cap used to
+        # read the whole file first, so a huge file was fully loaded to be
+        # told it was too big)
+        if target.stat().st_size > 8 * 1024 * 1024:
             return JSONResponse(
                 {"ok": False, "error": "image too large to preview"}, 413)
+        data = target.read_bytes()
         return Response(data, media_type=ctype,
                         headers={"Cache-Control": "no-store"})
 

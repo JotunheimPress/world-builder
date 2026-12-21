@@ -15,6 +15,7 @@ it never generates a scene itself (design D-10).
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime
 from typing import Any, Optional
@@ -707,7 +708,11 @@ def store_state(project_dir: str, state: Interview) -> Path:
     state.updated_at = datetime.now().isoformat(timespec="seconds")
     path = userdata.project_path(project_dir) / INTERVIEW_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(state.model_dump_json(indent=2), encoding="utf-8")
+    # WB-047 #45.7: atomic — a concurrent orphan/lineage check reading the
+    # state during a step's store must never see a half-written file
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(state.model_dump_json(indent=2), encoding="utf-8")
+    os.replace(tmp, path)
     return path
 
 
