@@ -521,6 +521,130 @@ class Phase2SnapshotTests(unittest.TestCase):
         self.assertEqual(out["discarded"], 0)
 
 
+class Fix45Tests(unittest.TestCase):
+    """WB-047 #45 — the file-explorer delete fixes (Brian's review)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old_root = os.environ.get("JOTUNHEIM_USER_ROOT")
+        self._old_gen = os.environ.get("SCENE_GENERATED")
+        os.environ["JOTUNHEIM_USER_ROOT"] = self._tmp.name
+        os.environ["SCENE_GENERATED"] = str(
+            Path(self._tmp.name) / "scenes_generated")
+        self.root = Path(self._tmp.name) / "world-builder"
+        self.files = Files()
+
+    def tearDown(self) -> None:
+        if self._old_root is None:
+            os.environ.pop("JOTUNHEIM_USER_ROOT", None)
+        else:
+            os.environ["JOTUNHEIM_USER_ROOT"] = self._old_root
+        if self._old_gen is None:
+            os.environ.pop("SCENE_GENERATED", None)
+        else:
+            os.environ["SCENE_GENERATED"] = self._old_gen
+        self._tmp.cleanup()
+
+    def test_refused_delete_keeps_the_rows(self):
+        """#45.1: the live-interview refusal used to come AFTER the row
+        cascade — the rows were deleted, then the delete was refused, and
+        the folder was left orphaned with no History rows at all."""
+        project = self.root / "guarded"
+        (project / "drawio").mkdir(parents=True)
+        (project / "drawio" / "map.drawio").write_text("<mxfile/>")
+        (project / "interview.json").write_text(
+            json.dumps({"status": "asking"}))
+        hid = scenestate.record_generated({
+            "scene": {"name": "Guarded Scene"}, "prompt": "x",
+            "project_dir": "guarded", "project_title": "Guarded"})
+        out = asyncio.run(self.files.delete("guarded"))
+        self.assertFalse(out["ok"])
+        self.assertIn("live interview", out["error"])
+        # the refusal must not have eaten the rows
+        self.assertTrue(any(r["id"] == hid
+                            for r in scenestate.list_generated()))
+        self.assertTrue((project / "drawio" / "map.drawio").exists())
+
+    def test_drafts_folder_is_reserved(self):
+        drafts = self.root / "drafts"
+        (drafts / "i-abc123def456").mkdir(parents=True)
+        (drafts / "i-abc123def456" / "interview.json").write_text("{}")
+        out = asyncio.run(self.files.delete("drafts"))
+        self.assertFalse(out["ok"])
+        self.assertTrue(drafts.exists())
+        out = asyncio.run(self.files.adopt("drafts"))
+        self.assertFalse(out["ok"])
+
+    def test_map_folder_is_visible_and_counted(self):
+        """#45.2: the WB-039 map/ folder and the plan-sketch png were
+        invisible in the explorer (and uncounted in the delete confirm)
+        while the folder delete removed them all the same."""
+        project = self.root / "mapped"
+        (project / "map").mkdir(parents=True)
+        (project / "map" / "tavern-20261220-120000.png").write_bytes(b"PNG")
+        (project / "map" / "tavern-20261220-120000.json").write_text("{}")
+        (project / "drawio").mkdir()
+        (project / "drawio" / "plan-sketch.png").write_bytes(b"PNG")
+        tree = asyncio.run(self.files.tree())
+        proj = next(p for p in tree["projects"] if p["id"] == "mapped")
+        maps = next(c for c in proj["items"]
+                    if c.get("id") == "mapped/map")
+        labels = [i["label"] for i in maps["items"]]
+        self.assertIn("tavern-20261220-120000.png", labels)
+        self.assertIn("plan-sketch.png", labels)
+        self.assertGreaterEqual(proj["count"], 2)
+
+    def test_row_delete_clears_the_staged_lineage(self):
+        """#45.6: the staged lineage (LAST) kept pointing at the deleted
+        row/project — plan_save then recreated the folder as an orphan."""
+        hid = scenestate.record_generated({
+            "scene": {"name": "Staged Scene"}, "prompt": "x",
+            "project_dir": "staged-proj", "project_title": "Staged"})
+        scenestate.record_last({"history_id": hid,
+                                "project_dir": "staged-proj"})
+        self.assertIsNotNone(scenestate.LAST)
+        out = scenestate.delete_generated_and_folder(hid)
+        self.assertTrue(out["ok"])
+        self.assertIsNone(scenestate.LAST,
+                          "the staged lineage must not outlive its row")
+
+    def test_exact_dir_beats_the_title_heuristic(self):
+        """#45.5: a legacy row (no project_dir) whose normalized title
+        matches two similar projects must not steal the folder another
+        row claims by exact project_dir."""
+        a = self.root / "alpha-20261201"
+        (a / "drawio").mkdir(parents=True)
+        (a / "drawio" / "map.drawio").write_text("<mxfile/>")
+        b = self.root / "alpha-20261220"
+        (b / "drawio").mkdir(parents=True)
+        (b / "drawio" / "map.drawio").write_text("<mxfile/>")
+        scenestate.record_generated({
+            "scene": {"name": "Alpha One"}, "prompt": "x",
+            "project_dir": "alpha-20261201", "project_title": "Alpha One"})
+        scenestate.record_generated({          # legacy: no project_dir
+            "scene": {"name": "Alpha Two"}, "prompt": "x",
+            "project_title": "Alpha Two"})
+        out = asyncio.run(self.files.unclaimed())
+        ids = [o["id"] for o in out["orphan_folders"]]
+        # alpha-20261201 is claimed by its exact row — never orphaned
+        self.assertNotIn("alpha-20261201", ids)
+
+    def test_symlinked_root_previews(self):
+        """#45.3: _safe() resolved the root but the callers compared against
+        the unresolved one — a symlinked user root broke previews."""
+        real = Path(tempfile.mkdtemp())
+        (real / "world-builder" / "mapped").mkdir(parents=True)
+        (real / "world-builder" / "mapped" / "tavern.png").write_bytes(b"PNG")
+        link = Path(self._tmp.name) / "linked-root"
+        link.symlink_to(real, target_is_directory=True)
+        os.environ["JOTUNHEIM_USER_ROOT"] = str(link)
+        out = asyncio.run(self.files.preview("mapped/tavern.png"))
+        self.assertTrue(out.get("ok"), out)
+        self.assertTrue(out.get("previewable"))
+
+
+if __name__ == "__main__":
+    unittest.main()
 if __name__ == "__main__":
     unittest.main()
 

@@ -136,6 +136,16 @@ def _scene_slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", (name or "scene").lower()).strip("-") or "scene"
 
 
+def _atomic_write(path, text: str) -> None:
+    """WB-047 #45.7: temp file + os.replace — a concurrent reader (the
+    orphan/lineage checks) can no longer see a half-written index entry."""
+    import os
+
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def record_generated(payload: dict) -> str:
     """Persist one generation payload; returns its history id. Prunes the
     oldest beyond RETENTION. Never raises into the caller's flow."""
@@ -151,7 +161,7 @@ def record_generated(payload: dict) -> str:
             n += 1
             path = gdir / f"{hid}-{n}.json"
         hid = path.stem
-        path.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
+        _atomic_write(path, json.dumps(payload, indent=1) + "\n")
         _prune(gdir)
         return hid
     except Exception as e:  # noqa: BLE001 - history must never break generation
@@ -212,7 +222,7 @@ def update_generated(history_id: str, **fields) -> bool:
             return False
         d = json.loads(path.read_text(encoding="utf-8"))
         d.update(fields)
-        path.write_text(json.dumps(d, indent=1) + "\n", encoding="utf-8")
+        _atomic_write(path, json.dumps(d, indent=1) + "\n")
         return True
     except Exception as e:  # noqa: BLE001
         log.warning("update_generated failed: %r", e)
@@ -230,7 +240,7 @@ def mark_built(history_id: str, built_path: str) -> bool:
             return False
         d = json.loads(path.read_text(encoding="utf-8"))
         d["built"] = built_path
-        path.write_text(json.dumps(d, indent=1) + "\n", encoding="utf-8")
+        _atomic_write(path, json.dumps(d, indent=1) + "\n")
         return True
     except Exception as e:  # noqa: BLE001
         log.warning("mark_built failed: %r", e)
@@ -238,6 +248,10 @@ def mark_built(history_id: str, built_path: str) -> bool:
 
 
 def delete_generated(history_id: str) -> bool:
+    return _delete_generated(history_id)
+
+
+def _delete_generated(history_id: str) -> bool:
     """Remove one history entry. Bad id / missing file -> False."""
     if not _HISTORY_ID.match(history_id or ""):
         return False
@@ -250,6 +264,12 @@ def delete_generated(history_id: str) -> bool:
     except OSError as e:
         log.warning("delete_generated failed: %r", e)
         return False
+    finally:
+        # WB-047 #45.6: the staged lineage points at the deleted row —
+        # keeping it made plan_save recreate the folder as an orphan
+        global LAST
+        if LAST and LAST.get("history_id") == history_id:
+            LAST = None
 
 
 def delete_generated_and_folder(history_id: str) -> dict:
@@ -260,7 +280,7 @@ def delete_generated_and_folder(history_id: str) -> dict:
     rec = load_generated(history_id)
     if rec is None:
         return {"ok": False, "error": "history entry not found"}
-    if not delete_generated(history_id):
+    if not _delete_generated(history_id):
         return {"ok": False, "error": "history entry not found"}
     out: dict = {"ok": True, "deleted": history_id, "folder_removed": False,
                  "files": 0}

@@ -34,7 +34,7 @@ _IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg",
 def _root():
     import userdata
 
-    return userdata.user_root()
+    return userdata.user_root().resolve()   # resolved: matches _safe()
 
 
 def _outbox_dir() -> Path:
@@ -79,6 +79,8 @@ def _kind_and_label(rel: str) -> tuple:
         return "definition", name
     if sub == "drawio":
         return "map", name
+    if sub == "map" and name.endswith(".png"):
+        return "map", name   # WB-039: the composed/diffusion battlemap png
     if sub == "godot" and len(parts) >= 4 and parts[2] == "scenes":
         return "build", parts[3]
     if sub == "interview_sources":
@@ -186,7 +188,8 @@ class Files:
                                 "size": f.stat().st_size,
                                 "mtime": f.stat().st_mtime}
                         continue
-                    if kind == "map" and rel.endswith(".png"):
+                    if kind == "map" and rel.endswith(".png") \
+                            and f.with_suffix(".drawio").is_file():
                         continue                     # twins merge (R-1.1)
                     item = {"id": rel, "label": label, "kind": kind,
                             "size": f.stat().st_size,
@@ -289,9 +292,23 @@ class Files:
                 projects.append(proj)
         rows = scenestate.list_generated()
         referenced = set()
+        # WB-047 #45.5: pass 1 — the exact project_dir match against ALL
+        # projects, before any heuristic can steal a folder (a legacy row's
+        # title match used to claim whichever similar-named folder the
+        # newest-first walk reached first, and the heal made it permanent)
+        by_id = {p.get("id"): p for p in projects}
         for row in rows:
+            exact = by_id.get(row.get("project_dir") or "")
+            if exact is not None:
+                referenced.add(exact["id"])
+        # pass 2 — heuristics only for rows without an exact dir, and only
+        # into projects no exact row claimed
+        for row in rows:
+            if by_id.get(row.get("project_dir") or "") is not None:
+                continue
             match = next((proj for proj in projects
-                          if _row_matches_project(row, proj)), None)
+                          if proj["id"] not in referenced
+                          and _row_matches_project(row, proj)), None)
             if match is not None:
                 referenced.add(match["id"])
                 if not (row.get("project_dir") or ""):
@@ -498,6 +515,10 @@ class Files:
         if target.relative_to(_root()).as_posix().count("/") != 0 \
                 or not target.is_dir():
             return {"ok": False, "error": "not a project folder"}
+        if folder == "drafts":
+            return {"ok": False, "error":
+                    "the drafts folder holds the live interviews — it is "
+                    "never adoptable"}
         if any((r.get("project_dir") or "") == folder
                for r in scenestate.list_generated()):
             return {"ok": False, "error":
@@ -583,15 +604,10 @@ class Files:
                     from engine import creator as _creator_mod
                     import scenestate
 
-                    rows = [r for r in scenestate.list_generated()
-                            if (r.get("project_dir") or "") == parts[0]]
-                    if rows:
-                        # the orphan-cleanup door CASCADES: the caller asked
-                        # to delete the folder, so the rows that reference it
-                        # go with it (owner live pass 2026-12-13 — the plain
-                        # refusal left the orphans undeletable)
-                        for r in rows:
-                            scenestate.delete_generated(r.get("id") or "")
+                    if parts[0] == "drafts":
+                        return {"ok": False, "error":
+                                "the drafts folder holds the live interviews "
+                                "— it is never deletable"}
                     if (target / "interview.json").exists():
                         try:
                             st = _creator_mod.load_state(parts[0])
@@ -601,6 +617,15 @@ class Files:
                             return {"ok": False, "error":
                                     "this project has a live interview — "
                                     "start over or delete it first"}
+                    rows = [r for r in scenestate.list_generated()
+                            if (r.get("project_dir") or "") == parts[0]]
+                    if rows:
+                        # the orphan-cleanup door CASCADES: the caller asked
+                        # to delete the folder, so the rows that reference it
+                        # go with it (owner live pass 2026-12-13 — the plain
+                        # refusal left the orphans undeletable)
+                        for r in rows:
+                            scenestate.delete_generated(r.get("id") or "")
                     shutil.rmtree(target)
                 elif not (len(parts) == 4 and parts[1] == "godot"
                           and parts[2] == "scenes"):
