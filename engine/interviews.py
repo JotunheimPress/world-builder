@@ -112,126 +112,183 @@ def review(iid: str) -> dict:
 def check_step(iid: str):
     """The pre-stream validation (a Problem raised inside a streaming
     generator can't become problem+json — the routes call this BEFORE
-    opening the SSE response)."""
-    st = load(iid)
-    if st.status == "saved":
-        raise Problem("refused", "this interview is already finalized")
-    return st
-
-
-async def step(iid: str, fn: Callable, kind: str) -> AsyncIterator[dict]:
-    """One model-backed step (spec R-2), the page's `_step` pattern:
-    persist the in-flight marker, run the sync creator call on the
-    executor under the step lock, hold the process GPU turn, stream
-    start/tick, end with result (state+labels) or error. A step on a
-    finalized interview answers `refused` (R-4.3)."""
-    from engine import creator, gpu
-
-    loop = asyncio.get_running_loop()
+    opening the SSE response). WB-047 #44.1: a step in flight also refuses
+    here, so a hand edit (PUT aspects) during a step cannot overwrite the
+    state the step is about to store."""
     st = load(iid)
     if st.status == "saved":
         raise Problem("refused", "this interview is already finalized")
     if st.working and _STEP_LOCK.locked():
+        raise Problem("conflict",
+                      f"a step is already running ({st.working}) — try again "
+                      "when it finishes")
+    return st
+
+
+async def step(iid: str, fn: Callable, kind: str) -> AsyncIterator[dict]:
+    """One model-backed step (spec R-2, WB-047 #44.1/#44.4): the lock is
+    acquired ATOMICALLY before anything is yielded, and the whole job —
+    GPU turn, model call, store — runs as a detached task that outlives a
+    dropped stream (R-7.4, the page BFF's own rule). A second step while
+    one is in flight is refused, never queued into a stale overwrite."""
+    from engine import gpu
+
+    st = load(iid)
+    if st.status == "saved":
+        yield {"type": "error", "error": "this interview is already finalized"}
+        return
+    if not _STEP_LOCK.acquire(blocking=False):
         yield {"type": "error",
-               "error": f"a step is already running ({st.working})"}
+               "error": f"a step is already running ({st.working or 'another step'})"}
         return
     yield {"type": "start", "kind": kind}
+    st.working = "Working on the interview…"
+    store(iid, st)          # the in-flight marker is on disk before any await
+    t0 = time.monotonic()
+    done = asyncio.Event()
     box: dict = {}
 
-    def work() -> None:
+    def guarded() -> None:
+        """The executor body: run the step, then persist — even when the
+        stream that started it is gone (a vanished draft must not hide the
+        outcome; R-3.8 keeps the state unchanged on failure)."""
         try:
             box["value"] = fn(st)
         except Exception as e:  # noqa: BLE001 — surfaced as the error event
-            box["error"] = e
+            box["error"] = str(e)
+        st.working = ""
+        try:
+            store(iid, st)
+        except Exception:  # noqa: BLE001 — the draft may already be adopted
+            pass
 
-    def guarded() -> None:
-        with _STEP_LOCK:
-            work()
-
-    st.working = "Working on the interview…"
-    store(iid, st)
-    t0 = time.monotonic()
-    async with gpu.turn():
-        task = loop.run_in_executor(None, guarded)
-        while True:
+    async def job() -> None:
+        try:
+            async with gpu.turn():
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(None, guarded)
+        except Exception as e:  # noqa: BLE001 — turn/executor failures surface
+            box["error"] = str(e)
+            st.working = ""
             try:
-                await asyncio.wait_for(asyncio.shield(task),
-                                       timeout=TICK_SECONDS)
-                break
-            except asyncio.TimeoutError:
-                yield {"type": "tick",
-                       "elapsed": round(time.monotonic() - t0, 1)}
-    st.working = ""
-    store(iid, st)
+                store(iid, st)
+            except Exception:
+                pass
+        finally:
+            _STEP_LOCK.release()
+            done.set()
+
+    task = asyncio.create_task(job())
+    _RUNNING.add(task)
+    task.add_done_callback(_RUNNING.discard)
+
+    # the stream reports while the job lives; if the client goes away the
+    # GeneratorExit ends this generator and the job carries on untouched
+    while not done.is_set():
+        try:
+            await asyncio.wait_for(asyncio.shield(done.wait()),
+                                   timeout=TICK_SECONDS)
+        except asyncio.TimeoutError:
+            yield {"type": "tick", "elapsed": round(time.monotonic() - t0, 1)}
     elapsed = round(time.monotonic() - t0, 1)
-    if "error" in box:
-        yield {"type": "error", "error": str(box["error"]), "elapsed": elapsed}
+    if box.get("error"):
+        yield {"type": "error", "error": box["error"], "elapsed": elapsed}
     else:
+        st = load(iid)      # the worker stored the mutated state — one truth
         yield {"type": "result", "elapsed": elapsed,
                "state": st.model_dump(), "labels": labels()}
 
 
+_RUNNING: set = set()        # strong refs so in-flight jobs are never GC'd
+
+
+def step_in_flight() -> bool:
+    """WB-047 #44.1: true while a step holds the lock — the page BFF has its
+    own lock object, so this is the API-side authority for hand edits."""
+    return _STEP_LOCK.locked()
+
+
 async def finalize(iid: str, submit: Callable,
                    given_prompt: str = "") -> AsyncIterator[dict]:
-    """R-4 — the generate verb's stream: fill what is still open (npc_maker
-    semantics, provenance `ai`), compile prompt+intent deterministically,
-    adopt the project folder, save the definition, submit the generation.
-    The terminal event carries `generation_id` + `project_id`."""
+    """R-4 — the generate verb's stream (WB-047 #44.2/#44.3/#44.4): the lock
+    and the in-flight marker are taken atomically up front (a double-generate
+    is refused, not queued twice), and the whole job — fill, adopt, submit —
+    runs as a detached task that completes even if the stream drops."""
     from engine import creator, gpu
 
     st = load(iid)
     if st.status == "saved":
-        raise Problem("refused", "this interview is already finalized")
-    loop = asyncio.get_running_loop()
+        yield {"type": "error", "error": "this interview is already finalized"}
+        return
+    if not _STEP_LOCK.acquire(blocking=False):
+        yield {"type": "error",
+               "error": f"a step is already running ({st.working or 'another'})"}
+        return
     yield {"type": "start", "kind": "generate"}
-    box: dict = {}
+    st.working = "Finalizing…"
+    store(iid, st)
+    t0 = time.monotonic()
+    done = asyncio.Event()
+    box: dict = {"state": None, "project_id": None,
+                 "generation_id": None, "definition": None}
 
     def work() -> None:
+        creator.fill_open(st)
+        # R-4.4: the caller's edited prompt generates and is what the
+        # definition saves (WB-040 R-7c semantics); None = compile
+        box["prompt"] = given_prompt if given_prompt else creator.compile_prompt(st)
+        box["intent"] = creator.compile_intent(st)
+
+    async def job() -> None:
         try:
-            creator.fill_open(st)
-            # R-4.4: the caller's edited prompt generates and is what the
-            # definition saves (WB-040 R-7c semantics); None = compile
-            box["prompt"] = given_prompt if given_prompt else creator.compile_prompt(st)
-            box["intent"] = creator.compile_intent(st)
-        except Exception as e:  # noqa: BLE001
-            box["error"] = e
+            async with gpu.turn():
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(None, work)
+            # the adopt+submit move AFTER the GPU turn, inside the job: a
+            # dropped stream can no longer strand the interview half-adopted
+            st.working = ""
+            st.status = "saved"
+            import userdata
 
-    def guarded() -> None:
-        with _STEP_LOCK:
-            work()
-
-    t0 = time.monotonic()
-    async with gpu.turn():
-        task = loop.run_in_executor(None, guarded)
-        while True:
+            project_id = userdata.mint_project_dir(st.title or "scene")
+            creator.store_state(project_id, st)
+            shutil.rmtree(drafts_root() / iid, ignore_errors=True)
+            path = creator.save_definition(project_id, st, box["prompt"],
+                                           box["intent"])
+            # the interview's title is the project: the runner's payload
+            # carries it, so the drawio/build/export mint lands in THIS folder
+            gen = await submit(box["prompt"], "prompt", None, st.title or "")
+            box["generation_id"] = (gen or {}).get("id")
+            box["project_id"] = project_id
+            box["definition"] = str(path)
+            box["state"] = st.model_dump()
+        except Exception as e:  # noqa: BLE001 — surfaced as the error event
+            box["error"] = str(e)
+            st.working = ""
             try:
-                await asyncio.wait_for(asyncio.shield(task),
-                                       timeout=TICK_SECONDS)
-                break
-            except asyncio.TimeoutError:
-                yield {"type": "tick",
-                       "elapsed": round(time.monotonic() - t0, 1)}
+                store(iid, st)   # the draft may already be adopted+deleted
+            except Exception:
+                pass
+        finally:
+            _STEP_LOCK.release()
+            done.set()
+
+    task = asyncio.create_task(job())
+    _RUNNING.add(task)
+    task.add_done_callback(_RUNNING.discard)
+
+    while not done.is_set():
+        try:
+            await asyncio.wait_for(asyncio.shield(done.wait()),
+                                   timeout=TICK_SECONDS)
+        except asyncio.TimeoutError:
+            yield {"type": "tick", "elapsed": round(time.monotonic() - t0, 1)}
     elapsed = round(time.monotonic() - t0, 1)
-    if "error" in box:
-        yield {"type": "error", "error": str(box["error"]), "elapsed": elapsed}
-        return
-    st.working = ""
-    st.status = "saved"
-    prompt = box["prompt"]
-    intent = box["intent"]
-    import userdata
-
-    project_id = userdata.mint_project_dir(st.title or "scene")
-    creator.store_state(project_id, st)
-    shutil.rmtree(drafts_root() / iid, ignore_errors=True)
-    path = creator.save_definition(project_id, st, prompt, intent)
-    # the interview's title is the project: the runner's payload carries it,
-    # so the drawio/build/export mint lands in THIS folder (the split-brain
-    # bug: the definition here, the build in a scene-named twin project)
-    gen = await submit(prompt, "prompt", None, st.title or "")
-    yield {"type": "result", "elapsed": elapsed,
-           "generation_id": (gen or {}).get("id"),
-           "project_id": project_id,
-           "definition": str(path),
-           "state": st.model_dump(), "labels": labels()}
-
+    if box.get("error"):
+        yield {"type": "error", "error": box["error"], "elapsed": elapsed}
+    else:
+        yield {"type": "result", "elapsed": elapsed,
+               "generation_id": box["generation_id"],
+               "project_id": box["project_id"],
+               "definition": box["definition"],
+               "state": box["state"], "labels": labels()}

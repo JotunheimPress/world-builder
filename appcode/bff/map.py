@@ -68,8 +68,9 @@ class Map:
                                                  or control_png is not None)
         text = mapgen.build_map_prompt(prompt, scene, notes or "",
                                        objects=not use_control)
+        _DRAWING = True   # before the first await: the check-and-set is
+                          # atomic within the event loop (WB-047 #44.5)
         yield {"type": "start", "kind": "map"}
-        _DRAWING = True
         t0 = time.monotonic()
         try:
             draw_seed = (int(seed) % 2 ** 32 if seed is not None
@@ -80,6 +81,7 @@ class Map:
                 if k != "controlnet"}
 
             async def draw() -> str:
+                pid = None
                 async with gpu.turn():
                     installed = await client.check(reqs)
                     if use_control:
@@ -104,7 +106,8 @@ class Map:
                             timeout_s=float(os.environ.get(
                                 "WB_MAP_TIMEOUT", "900")))
                     except BaseException:
-                        await client.interrupt(pid)   # R-8.2, best effort
+                        if pid:
+                            await client.interrupt(pid)   # R-8.2, best effort
                         raise
                     png = mapgen.draw_grid(pics[0], room.size.x, room.size.z)
                     prov = {"seed": draw_seed, "prompt": text,
@@ -134,15 +137,22 @@ class Map:
                             str(lpath.relative_to(root)))
 
             task = asyncio.ensure_future(draw())
-            while True:
-                try:
-                    await asyncio.wait_for(asyncio.shield(task),
-                                           timeout=_TICK_SECONDS)
-                    break
-                except asyncio.TimeoutError:
-                    yield {"type": "tick",
-                           "elapsed": round(time.monotonic() - t0, 1)}
-            rel = task.result()
+            try:
+                while True:
+                    try:
+                        await asyncio.wait_for(asyncio.shield(task),
+                                               timeout=_TICK_SECONDS)
+                        break
+                    except asyncio.TimeoutError:
+                        yield {"type": "tick",
+                               "elapsed": round(time.monotonic() - t0, 1)}
+                rel = task.result()
+            finally:
+                # a stream that closed without a result cancels the draw:
+                # draw()'s own BaseException hook interrupts the ComfyUI job
+                # (R-8.2) and the GPU turn frees now, not at WB_MAP_TIMEOUT
+                if not task.done():
+                    task.cancel()
             yield {"type": "result",
                    "elapsed": round(time.monotonic() - t0, 1),
                    "path": rel[0],
