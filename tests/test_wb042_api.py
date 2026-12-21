@@ -102,9 +102,11 @@ class PageTests(unittest.TestCase):
         self.assertEqual(len(page(self._items(60), None, None)["items"]),
                          api.PAGE_DEFAULT)
 
-    def test_stale_cursor_answers_the_first_page(self):
-        out = page(self._items(3), 2, "gen-does-not-exist")
-        self.assertEqual([i["id"] for i in out["items"]], ["gen-002", "gen-001"])
+    def test_stale_cursor_is_an_error(self):
+        """WB-047 #47.1: a stale cursor used to restart at page one, so a
+        client paging behind a delete saw duplicates or never finished."""
+        with self.assertRaises(ValueError):
+            page(self._items(3), 2, "gen-does-not-exist")
 
 class AuthTests(unittest.TestCase):
     def test_missing_token_is_401_problem(self):
@@ -218,7 +220,7 @@ class ProjectsTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         out = r.json()
         self.assertEqual([i["id"] for i in out["items"]],
-                         ["the-study", "the-golden-goose-tavern-20261204"])
+                         ["the-golden-goose-tavern-20261204", "the-study"])
         tavern = next(i for i in out["items"] if i["id"].startswith("the-golden"))
         self.assertEqual(tavern["name"], "The Golden Goose Tavern")
         self.assertEqual(tavern["counts"], {"drawio": 1, "godot_builds": 1, "files": 5})
@@ -226,12 +228,23 @@ class ProjectsTests(unittest.TestCase):
 
     def test_list_projects_paged(self):
         one = self.client.get(f"{BASE}/projects", params={"limit": 1}).json()
-        self.assertEqual([i["id"] for i in one["items"]], ["the-study"])
+        self.assertEqual([i["id"] for i in one["items"]],
+                         ["the-golden-goose-tavern-20261204"])
         two = self.client.get(f"{BASE}/projects",
                               params={"limit": 1, "cursor": one["next_cursor"]}).json()
-        self.assertEqual([i["id"] for i in two["items"]],
-                         ["the-golden-goose-tavern-20261204"])
+        self.assertEqual([i["id"] for i in two["items"]], ["the-study"])
         self.assertIsNone(two["next_cursor"])
+
+    def test_long_title_mints_a_serveable_id(self):
+        """WB-047 #47.2: a title whose slug ran past the API's 120-char
+        project-id pattern minted a folder the API could not list or GET."""
+        import userdata
+        from engine.api import _PROJECT_ID
+
+        title = "A " * 60   # slug well over 111 chars
+        folder = userdata.mint_project_dir(title)
+        self.assertLessEqual(len(folder), 120)
+        self.assertTrue(_PROJECT_ID.match(folder))
 
     def test_missing_root_is_an_empty_page(self):
         with TestClient(_app_root(self.root / "nope")) as client:

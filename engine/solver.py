@@ -872,7 +872,12 @@ def solve_intent(intent: IntentOutput, *, user_prompt: str = "") -> SolverResult
     archetype = intent.archetype or "room"
     name = archetype.replace("_", " ").title()[:80]
     room_id = _safe_id(archetype, "generated_room")
-    description = (", ".join(intent.style) if intent.style else user_prompt)[:500]
+    joined = (", ".join(intent.style) if intent.style else user_prompt)
+    # #47.4: cut at a WORD boundary, never mid-word (the same class as the
+    # STYLE_MAX bug — the hard [:500] chop swallowed a sentence's tail)
+    if len(joined) > 500:
+        joined = joined[:500].rsplit(" ", 1)[0] + " …"
+    description = joined
     scene = {
         "schema_version": "1",
         "name": name or "Generated Scene",

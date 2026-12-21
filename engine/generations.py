@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
-from engine.api import Problem, page
+from engine.api import Problem, page, stamp_key
 
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,119}$")      # a history id (scenestate's rule)
 IN_FLIGHT = ("queued", "generating", "planning", "building")
@@ -106,6 +106,8 @@ def resource(p: dict, hid: str = "") -> dict:
            "project_id": p.get("project_dir") or None,
            "created_at": p.get("api_created_at"), "updated_at": p.get("api_updated_at"),
            "name": (p.get("scene") or {}).get("name") or "Untitled scene"}
+    if p.get("api_queue_position") is not None:
+        out["queue_position"] = p["api_queue_position"]   # R-13, surfaced
     if status == "failed":
         out["error"] = p.get("api_error") or ""
     if status == "done":
@@ -230,7 +232,10 @@ class Generations:
         items = [resource(p, entry_id) for p, entry_id in self._payloads()]
         if project_id:
             items = [i for i in items if i["project_id"] == project_id]
-        return page(items, limit, cursor)
+        # #47.1: by the ids' embedded timestamps, never by id string
+        # (an alphabetical sort put "zoo-…" before a newer "apple-…")
+        return page(items, limit, cursor,
+                                sort_key=lambda it: stamp_key(it["id"]))
 
     def one(self, gen_id: str) -> Optional[dict]:
         if not _ID.match(gen_id or ""):
