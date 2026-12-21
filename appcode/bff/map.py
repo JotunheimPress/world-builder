@@ -22,6 +22,21 @@ _TICK_SECONDS = 10.0
 _DRAWING = False
 
 
+def _newest_drawio_png(project_dir: str):
+    """The newest hand-drawn map png in the project's drawio folder — the
+    ControlNet control image (R-10.4). `plan-sketch.png` is skipped: it is
+    the plan page's AUTO-saved snapshot (margined, labeled with the wrong
+    frame), not a drawing the user made for control (WB-047 #46.7)."""
+    import userdata
+
+    d = userdata.project_path(project_dir) / "drawio"
+    pngs = sorted((p for p in d.glob("*.png")
+                   if p.name != "plan-sketch.png"),
+                  key=lambda p: p.stat().st_mtime,
+                  reverse=True) if d.is_dir() else []
+    return pngs[0] if pngs else None
+
+
 @backend_for_frontend
 class Map:
 
@@ -60,10 +75,7 @@ class Map:
             if profile["control_source"] == "sketch":
                 control_sketch = mapgen.render_control_sketch(scene)
             else:
-                d = userdata.project_path(proj0) / "drawio"
-                pngs = sorted(d.glob("*.png"), key=lambda p: p.stat().st_mtime,
-                              reverse=True) if d.is_dir() else []
-                control_png = pngs[0] if pngs else None
+                control_png = _newest_drawio_png(proj0)
         use_control = profile["controlnet"] and (control_sketch is not None
                                                  or control_png is not None)
         text = mapgen.build_map_prompt(prompt, scene, notes or "",
@@ -106,7 +118,14 @@ class Map:
                     except BaseException:
                         await client.interrupt(pid)   # R-8.2, best effort
                         raise
-                    png = mapgen.draw_grid(pics[0], room.size.x, room.size.z)
+                    try:
+                        await client.forget(pid)      # history hygiene
+                    except Exception:  # noqa: BLE001 — best effort
+                        pass
+                    png = mapgen.draw_grid(
+                        pics[0], room.size.x, room.size.z,
+                        frame="sketch" if control_sketch is not None
+                        else "frame", scene=scene)
                     prov = {"seed": draw_seed, "prompt": text,
                             "model": {"family": profile["family"],
                                       "checkpoint": profile["checkpoint"]},

@@ -123,17 +123,27 @@ def build_map_prompt(prompt: str, scene: dict, map_notes: str = "",
 SKETCH_MARGIN = 0.06   # the room occupies (1 - 2*margin) of the sketch canvas
 
 
+def room_rect(size_x_m: float, size_z_m: float, w: int, h: int,
+              margin: float = 0.0) -> tuple:
+    """The room rectangle inside a w×h canvas, aspect-PRESERVING and
+    centered (WB-047 #46.1): the same geometry the control sketch draws,
+    the grid overlays and the labels map against — a "5-ft" cell stays
+    square for any room shape. margin keeps a border band free."""
+    avail_w, avail_h = w * (1 - 2 * margin), h * (1 - 2 * margin)
+    scale = min(avail_w / size_x_m, avail_h / size_z_m)
+    rw, rh = size_x_m * scale, size_z_m * scale
+    return (w - rw) / 2, (h - rh) / 2, rw, rh
+
+
 def sketch_geometry(scene: dict, px: int = 1024) -> tuple:
     """The control-sketch geometry (R-10.5): the room rectangle inside a
     square canvas, aspect-preserving with a margin. Shared by the sketch
-    renderer and the sketch-frame label mapping, so a label's coordinates
-    are the same system the control image was drawn in."""
+    renderer, the sketch-frame grid and the sketch-frame label mapping, so
+    a label's coordinates are the same system the control image was drawn
+    in."""
     room = scene["rooms"][0]
     sx, sz = float(room["size"]["x"]), float(room["size"]["z"])
-    avail = px * (1 - 2 * SKETCH_MARGIN)
-    scale = min(avail / sx, avail / sz)
-    rw, rh = sx * scale, sz * scale
-    return (px - rw) / 2, (px - rh) / 2, rw, rh
+    return room_rect(sx, sz, px, px, SKETCH_MARGIN)
 
 
 def render_control_sketch(scene: dict, px: int = 1024) -> bytes:
@@ -201,8 +211,13 @@ def label_map(png: bytes, scene: dict, frame: str = "frame",
         def map_xy(xm, zm):
             return l0 + (0.5 + xm / sx) * rw, t0 + (0.5 + zm / sz) * rh
     else:
+        # WB-047 #46.1: the same aspect-correct rect draw_grid uses —
+        # grid, art framing and labels now agree (full-frame mapping gave
+        # non-square "5-ft" cells and labels near the frame edges)
+        l0, t0, rw, rh = room_rect(sx, sz, w, h)
+
         def map_xy(xm, zm):
-            return (0.5 + xm / sx) * w, (0.5 + zm / sz) * h
+            return l0 + (0.5 + xm / sx) * rw, t0 + (0.5 + zm / sz) * rh
 
     font = ImageFont.load_default(size=18)
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -230,20 +245,40 @@ def label_map(png: bytes, scene: dict, frame: str = "frame",
         l, t2, r2, b = ((x - r, y - r, x + r, y + r) if style == "numbers"
                         else d.textbbox((x, y), text, font=font, anchor="mm"))
         pad = 3
-        box = [l - pad, t2 - pad, r2 + pad, b + pad]
+
+        def _box(px_, py_):
+            if style == "numbers":
+                return [px_ - r - pad, py_ - r - pad,
+                        px_ + r + pad, py_ + r + pad]
+            l, t2, r2, b = d.textbbox((px_, py_), text, font=font,
+                                       anchor="mm")
+            return [l - pad, t2 - pad, r2 + pad, b + pad]
 
         def _hits(bx):
             return any(not (bx[2] < p[0] or bx[0] > p[2]
                             or bx[3] < p[1] or bx[1] > p[3]) for p in placed)
 
-        while _hits(box) and b < h - 2:
+        box = _box(x, y)
+        while _hits(box) and box[3] < h - 2:
             y += 20
-            if style == "numbers":
-                l, t2, r2, b = x - r, y - r, x + r, y + r
-            else:
-                l, t2, r2, b = d.textbbox((x, y), text, font=font,
-                                           anchor="mm")
-            box = [l - pad, t2 - pad, r2 + pad, b + pad]
+            box = _box(x, y)
+        # WB-047 #46.4: the nudge never leaves the frame — a chip pushed
+        # past the bottom edge is pulled back inside …
+        if box[3] > h - 2:
+            y -= box[3] - (h - 2)
+            box = _box(x, y)
+        if box[1] < 2:
+            y += 2 - box[1]
+            box = _box(x, y)
+        # … and a chip already clamped to the bottom (the downward loop
+        # never ran for it) tries UPWARD before accepting an overlap
+        while _hits(box) and box[1] > 2:
+            y -= 20
+            box = _box(x, y)
+            if box[1] < 2:
+                y += 2 - box[1]
+                box = _box(x, y)
+                break
         placed.append(box)
         chips.append((idx, x, y, text))
         if style == "numbers":
@@ -298,16 +333,26 @@ def _draw_grid_rect(d, l: float, t: float, rw: float, rh: float,
         d.line([(l, y), (l + rw, y)], fill=line, width=1)
 
 
-def draw_grid(png: bytes, size_x_m: float, size_z_m: float) -> bytes:
-    """R-3.1/R-3.2 — the programmatic 5-foot grid over a full-frame map."""
+def draw_grid(png: bytes, size_x_m: float, size_z_m: float,
+              frame: str = "frame", scene: dict | None = None) -> bytes:
+    """R-3.1/R-3.2 — the programmatic 5-foot grid, drawn over the ROOM's
+    rect, not the bare image box (WB-047 #46.1): frame="sketch" uses the
+    sketch geometry the art was conditioned on; frame="frame" uses the
+    aspect-correct centered rect, so a non-square room keeps SQUARE cells
+    instead of 128×171 px slivers."""
     import io
 
     from PIL import Image, ImageDraw
 
     img = Image.open(io.BytesIO(png)).convert("RGBA")
     w, h = img.size
+    if frame == "sketch" and scene is not None:
+        l0, t0, rw, rh = sketch_geometry(scene, w)
+    else:
+        l0, t0, rw, rh = room_rect(size_x_m, size_z_m, w, h)
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    _draw_grid_rect(ImageDraw.Draw(overlay), 0, 0, w, h, size_x_m, size_z_m)
+    _draw_grid_rect(ImageDraw.Draw(overlay), l0, t0, rw, rh,
+                    size_x_m, size_z_m)
     out = Image.alpha_composite(img, overlay).convert("RGB")
     buf = io.BytesIO()
     out.save(buf, "PNG")
