@@ -61,8 +61,11 @@ def mint_project_dir(title: str, fallback: str = "") -> str:
     project — the datestamp disambiguates same-titled projects at first
     mint, it does not version (iterations version inside via artifact
     names). Reusing by slug keeps identity stable even when the history
-    index is cleared: the user root is the durable store."""
-    slug = slugify(title or fallback or "scene")
+    index is cleared: the user root is the durable store. The slug is
+    capped at 100 chars so `slug-<datestamp>` always fits the API's
+    120-char project-id pattern (WB-047 #47.2: a long title minted a
+    folder the API could not list or GET)."""
+    slug = slugify(title or fallback or "scene")[:100]
     root = user_root()
     if root.is_dir():
         candidates = sorted(root.glob(f"{slug}-*"),

@@ -24,7 +24,7 @@ from models.interview import (  # noqa: E402
     Interview,
     InterviewSource,
 )
-from models.intent import IntentOutput  # noqa: E402
+from models.intent import IntentItem, IntentOutput  # noqa: E402
 
 REQUIRED_KEYS = ["purpose", "size", "mood", "light", "objects"]
 OPTIONAL_KEYS = ["occupants", "exits", "materials"]
@@ -437,6 +437,29 @@ class SaveTests(EngineTestCase):
                     os.environ.pop("JOTUNHEIM_USER_ROOT", None)
                 else:
                     os.environ["JOTUNHEIM_USER_ROOT"] = old
+
+
+class DescriptionWordBoundaryTests(unittest.TestCase):
+    """WB-047 #47.4: the solver's description cut at 500 mid-word even after
+    STYLE_MAX — the tail of a style sentence vanished letter by letter."""
+
+    def test_long_styles_cut_at_a_word_boundary(self):
+        from engine import creator
+
+        st = creator.new_interview("t")
+        long_style = ("a warm and inviting atmosphere with candles " * 8)[:200]
+        for key in ("mood", "light", "materials"):
+            st.aspects[key].status = "yours"
+            st.aspects[key].value = long_style
+        intent = IntentOutput(items=[IntentItem(type="table")],
+                              style=[long_style] * 3)   # ~600 joined
+        from engine.solver import solve_intent
+        result = solve_intent(intent, user_prompt="a tavern")
+        desc = result.scene_dict["description"]
+        self.assertLessEqual(len(desc), 500)
+        self.assertTrue(desc.endswith("…"))
+        cut_word = desc.rsplit(" ", 2)[-2]
+        self.assertTrue(cut_word.isalpha() or cut_word.endswith(","))  # whole word
 
 
 if __name__ == "__main__":

@@ -98,20 +98,43 @@ class Page(BaseModel):
     next_cursor: Optional[str] = None
 
 
+def stamp_key(id_text: str) -> tuple:
+    """WB-047 #47.1 fix: history-shaped ids are `<slug>-<YYYYMMDD>[-<HHMMSS>[-n]]`,
+    so an id-string sort is alphabetical by NAME ("zoo-…" before a newer
+    "apple-…"). This key sorts by the embedded date/time (and the collision
+    sequence), newest last; ids without a stamp sort first."""
+    import re
+
+    m = re.search(r"(\d{8})-(\d{6})(?:-(\d+))?$", id_text or "")
+    if m:
+        return (m.group(1), m.group(2), int(m.group(3) or 0), id_text)
+    m = re.search(r"(\d{8})$", id_text or "")
+    if m:
+        return (m.group(1), "000000", 0, id_text)
+    return ("00000000", "000000", 0, id_text)
+
+
 def page(items: list, limit: int, cursor: Optional[str], *, key: str = "id",
-         reverse: bool = True) -> dict:
+         reverse: bool = True,
+         sort_key: Optional[Callable[[dict], tuple]] = None) -> dict:
     """One page of `items` (dicts with a unique `key`). `reverse` gives the
-    natural order: newest-first (descending `key`) for history-shaped resources,
-    ascending by path for artifact listings. `cursor` is the previous page's last
-    id; the page starts strictly after it. `limit` is capped at `PAGE_MAX`."""
+    natural order: newest-first for history-shaped resources (by the caller's
+    `sort_key` — the ids' embedded timestamps — not by id string, which would
+    sort alphabetically by name), ascending by path for artifact listings.
+    `cursor` is the previous page's last id; the page starts strictly after it.
+    An unknown (stale) cursor raises ValueError — silently restarting at page
+    one made clients see duplicates or never finish. `limit` is capped at
+    `PAGE_MAX`."""
     limit = max(1, min(int(limit or PAGE_DEFAULT), PAGE_MAX))
-    ordered = sorted(items, key=lambda it: it[key], reverse=reverse)
+    ordered = sorted(items, key=sort_key or (lambda it: it[key]),
+                     reverse=reverse)
     if cursor:
         for i, it in enumerate(ordered):
             if it[key] == cursor:
                 ordered = ordered[i + 1:]
                 break
-        # an unknown (stale) cursor falls through: the answer is the first page
+        else:
+            raise ValueError(f"stale cursor: no row matches {cursor!r}")
     window = ordered[:limit]
     return {"items": window,
             "next_cursor": window[-1][key] if len(ordered) > limit else None}
@@ -243,7 +266,12 @@ def build_router(deps: WBDeps) -> APIRouter:
         if not root.is_dir():
             return {"items": [], "next_cursor": None}
         folders = [d for d in root.iterdir() if d.is_dir() and _PROJECT_ID.match(d.name)]
-        return page([project_summary(f) for f in folders], limit, cursor)
+        # #47.1: newest by the ids' embedded dates, never by id string
+        try:
+            return page([project_summary(f) for f in folders], limit, cursor,
+                        sort_key=lambda it: stamp_key(it["id"]))
+        except ValueError as e:
+            raise Problem("invalid-request", str(e)) from e
 
     @router.get(declare("GET", "/projects/{project_id}"))
     async def get_project(project_id: str, caller=Depends(router.who)):
@@ -260,10 +288,14 @@ def build_router(deps: WBDeps) -> APIRouter:
         the project folder, ascending, cursor-paged by path. No delete, no write."""
         folder = project_dir(deps.projects_root(), project_id)
         summary = artifact_summary(folder)
-        return page(summary["items"], limit, cursor, key="path", reverse=False)
+        try:
+            return page(summary["items"], limit, cursor, key="path",
+                        reverse=False)
+        except ValueError as e:
+            raise Problem("invalid-request", str(e)) from e
 
     # ---- generations (slice 3, spec §4 as amended A-1) -----------------------------------------------
-    @router.post(declare("POST", "/generations"))
+    @router.post(declare("POST", "/generations"), status_code=202)
     async def create_generation(body: dict, caller=Depends(router.who)):
         """Kick off a generation (spec R-12): `description` (one-shot) or
         `prompt` (the intent flow) — exactly one. `202` + the resource; the job
@@ -291,8 +323,11 @@ def build_router(deps: WBDeps) -> APIRouter:
         `?project_id=` filter for the project-scoped listing."""
         if deps.generations is None:
             raise Problem("unavailable", "generations aren't wired in this install")
-        return deps.generations.page_of(limit=limit, cursor=cursor,
-                                        project_id=project_id)
+        try:
+            return deps.generations.page_of(limit=limit, cursor=cursor,
+                                            project_id=project_id)
+        except ValueError as e:
+            raise Problem("invalid-request", str(e)) from e
 
     @router.get(declare("GET", "/generations/{gen_id}"))
     async def get_generation(gen_id: str, caller=Depends(router.who)):
@@ -306,6 +341,10 @@ def build_router(deps: WBDeps) -> APIRouter:
         return found
 
     # ---- interviews (WB-043, spec R-1..R-4) ------------------------------------------------
+    _SSE_RESPONSES = {200: {"content": {"text/event-stream": {
+        "schema": {"type": "string", "description":
+                  "SSE stream: data: {event} lines (start/tick/result/error)"}}}}}
+
     def _sse(events) -> StreamingResponse:
         async def stream():
             async for ev in events:
@@ -341,7 +380,7 @@ def build_router(deps: WBDeps) -> APIRouter:
         interviews.delete(iid)
         return Response(status_code=204)
 
-    @router.post(declare("POST", "/interviews/{iid}/next"))
+    @router.post(declare("POST", "/interviews/{iid}/next"), responses=_SSE_RESPONSES)
     async def interview_next(iid: str, caller=Depends(router.who)):
         """The next question — the LLM ask, streamed (spec R-2.1)."""
         from engine import creator, interviews
@@ -349,7 +388,7 @@ def build_router(deps: WBDeps) -> APIRouter:
         interviews.check_step(iid)
         return _sse(interviews.step(iid, lambda st: creator.ask(st), "ask"))
 
-    @router.post(declare("POST", "/interviews/{iid}/answer"))
+    @router.post(declare("POST", "/interviews/{iid}/answer"), responses=_SSE_RESPONSES)
     async def interview_answer(iid: str, body: dict, caller=Depends(router.who)):
         """Answer / you-decide / skip (spec R-2.2)."""
         from engine import creator, interviews
@@ -367,7 +406,7 @@ def build_router(deps: WBDeps) -> APIRouter:
             raise Problem("invalid-request", "unknown action")
         return _sse(interviews.step(iid, fn, action))
 
-    @router.post(declare("POST", "/interviews/{iid}/deeper"))
+    @router.post(declare("POST", "/interviews/{iid}/deeper"), responses=_SSE_RESPONSES)
     async def interview_deeper(iid: str, caller=Depends(router.who)):
         """The optional-aspect second pass (spec R-2.3)."""
         from engine import creator, interviews
@@ -400,7 +439,7 @@ def build_router(deps: WBDeps) -> APIRouter:
 
         return interviews.review(iid)
 
-    @router.post(declare("POST", "/interviews/{iid}/generate"))
+    @router.post(declare("POST", "/interviews/{iid}/generate"), responses=_SSE_RESPONSES)
     async def interview_generate(iid: str, body: Optional[dict] = None,
                                  caller=Depends(router.who)):
         """Finalize (spec R-4): fill what is open, compile the definition,
